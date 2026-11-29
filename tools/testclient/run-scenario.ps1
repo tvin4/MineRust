@@ -2323,6 +2323,14 @@ function Write-DevGeometryFile {
 		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
 		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
+	if ($Scenarios -contains 's26b') {
+		# Step 26b: one static fixture shared by all 37 cases; both targets
+		# build the same command list (vanilla in Invoke-S26b over console).
+		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's26b-*.json' | Select-Object -First 1
+		if (-not $scenarioFile) { throw 'no s26b scenario file to build the geometry from' }
+		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
+		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
+	}
 	if ($lines.Count -eq 0) { throw 'no dev geometry for the selected scenarios' }
 	$lines | Set-Content -LiteralPath $Path -Encoding utf8
 	Write-Host ("  [info] dev geometry: {0} commands written to {1}" -f $lines.Count, $Path)
@@ -4742,6 +4750,223 @@ function Invoke-S24b {
 	$script:s7Facts.Add("S24b artifact: $artifactPath")
 }
 
+# --- S26b (Step 26b): stair shapes, trapdoor placement and interaction ------
+# The scenario file carries one static fixture (vanilla builds it over its
+# console after the forceload, our server from -OursDevGeometry at startup)
+# and 37 cases. Every case teleports A to a hand-traced stand, checks the
+# crosshair on the traced block, pre-reads each fixture cell against
+# `initial`, taps use (`taps` times for the trapdoor toggles) and reads the
+# cells back. Vanilla run r1 fills `expect`/`expectMid` with the states below;
+# run r2 replays them and our server must produce the same strings
+# (name + sorted properties, resolved to a state id by the same report
+# Resolve-BlockStateId uses). The samples artifact keeps the per-case states
+# and the wire rows for the neighbour-announce rules.
+function Invoke-S26b {
+	param($Cfg, $Result)
+	$ours = -not $isVanilla
+	$portA = [int]$Cfg.controlPortA
+	$portB = [int]$Cfg.controlPortB
+	$nickA = [string]$Cfg.playerA
+	$nickB = [string]$Cfg.playerB
+	$settle = [int]$Cfg.settleMs
+	$inv = [Globalization.CultureInfo]::InvariantCulture
+	$prefix = if ($ours) { 'S26b ours' } else { 'S26b' }
+	if ($ours -and -not $OursDevGeometry) {
+		Add-Check $Result 'S26b ours: the fixture blocks reached our store' $false `
+			'pass -OursDevGeometry <file>: the runner writes the s26b commands before start'
+		return
+	}
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	$null = Start-Client $nickB $portB (Get-Date)
+	$null = Wait-ObserverChunksStable $portB 30
+	if ($ours) {
+		$mode = (Invoke-TestCmd $portA (New-ObserveCmd 's26b-mode')).result.gameMode
+		Add-Check $Result 'S26b ours: A is in creative' ($mode -eq 'creative') "mode=$mode"
+	} else {
+		Invoke-VanillaConsole ("gamemode creative {0}" -f $nickA) | Out-Null
+		Invoke-VanillaConsole ("gamemode creative {0}" -f $nickB) | Out-Null
+		Invoke-VanillaConsole 'gamerule doMobSpawning false' | Out-Null
+		# The `t-water` fixture cell is water; the template biome is cold enough
+		# that random ticks turn it to ice between runs (vanilla r4: `minecraft:ice`
+		# instead of `minecraft:water[level=0]`). No random ticks, no freezing.
+		Invoke-VanillaConsole 'gamerule randomTickSpeed 0' | Out-Null
+		$fl = @($Cfg.forceload)
+		if ($fl.Count -eq 4) {
+			Invoke-VanillaConsole ("forceload add {0} {1} {2} {3}" -f $fl[0], $fl[1], $fl[2], $fl[3]) | Out-Null
+		}
+		Start-Sleep -Seconds 2
+		foreach ($cmd in @($Cfg.geometry)) { Invoke-VanillaConsole $cmd | Out-Null }
+		Start-Sleep -Seconds 2
+	}
+	Start-Sleep -Seconds 1
+	if ($ours -and @($Cfg.cases).Count -gt 0) {
+		# Our fixture is pre-applied at startup, so the actor gets no console
+		# settle time; warm the first case's chunk stream or its very first
+		# crosshair check is a cold-load MISS (the ray falls through unloaded
+		# terrain and ends far below the traced block).
+		$warm = @($Cfg.cases)[0].stand
+		$null = Invoke-TestCmd $portA (New-TpCmd 's26b-warmup' `
+			([double]$warm[0]) ([double]$warm[1]) ([double]$warm[2]) ([double]$warm[3]) ([double]$warm[4]))
+		Start-Sleep -Milliseconds 1200
+	}
+
+	# A block as the scenario file spells it: name plus the sorted property
+	# map (air/water/stone carry no properties).
+	function Format-S26bCell {
+		param($Block)
+		$props = Format-BlockProperties $Block.properties
+		if ($props) { return ('{0}[{1}]' -f $Block.id, $props) }
+		return [string]$Block.id
+	}
+	function Read-S26bCells {
+		param([string]$Tag, $CellKeys)
+		$state = [ordered]@{}
+		foreach ($key in @($CellKeys)) {
+			$xyz = @($key -split ',')
+			$b = (Invoke-TestCmd $portA (New-BlockCmd ("s26b-$Tag-$key") `
+				([int]$xyz[0]) ([int]$xyz[1]) ([int]$xyz[2]))).result.block
+			$state[$key] = Format-S26bCell $b
+		}
+		return $state
+	}
+	function Compare-S26bState {
+		param($Actual, $ExpectedMap, $Label)
+		$bad = New-Object System.Collections.ArrayList
+		foreach ($key in @($ExpectedMap.PSObject.Properties.Name)) {
+			$want = [string]$ExpectedMap.$key
+			$got = [string]$Actual[$key]
+			if ($got -ne $want) { $bad.Add("$Label $key`: got=$got want=$want") | Out-Null }
+		}
+		return $bad
+	}
+
+	$caseFacts = New-Object System.Collections.ArrayList
+	foreach ($case in @($Cfg.cases)) {
+		$name = [string]$case.name
+		$stand = @($case.stand)
+		$hit = @($case.hit)
+		$reads = @($case.reads)
+		$taps = [int]$case.taps
+		if ($taps -lt 1) { $taps = 1 }
+
+		# One stand per case (feet + yaw/pitch); the item goes to hotbar1,
+		# the empty-hand toggles select hotbar2, which no case ever fills.
+		if ($ours) {
+			$null = Invoke-TestCmd $portA (New-TpCmd "s26b-$name-tp" `
+				([double]$stand[0]) ([double]$stand[1]) ([double]$stand[2]) ([double]$stand[3]) ([double]$stand[4]))
+		} else {
+			$tp = [string]::Format($inv, "tp {0} {1} {2} {3} {4} {5}", $nickA, `
+				[double]$stand[0], [double]$stand[1], [double]$stand[2], [double]$stand[3], [double]$stand[4])
+			Invoke-VanillaConsole $tp | Out-Null
+		}
+		Start-Sleep -Milliseconds 400
+		if ($null -eq $case.item) {
+			$null = Invoke-TestCmd $portA (New-KeyCmd "s26b-$name-sel" 'hotbar2' 'tap')
+		} else {
+			$null = Invoke-TestCmd $portA (New-CreativeCmd ("s26b-$name-item") $case.item 36)
+			$null = Invoke-TestCmd $portA (New-KeyCmd "s26b-$name-sel" 'hotbar1' 'tap')
+		}
+		Start-Sleep -Milliseconds 300
+
+		# The traced ray must stop on the block the case was built against:
+		# a miss here means the fixture or the aim is wrong, not the rules.
+		$aim = (Invoke-TestCmd $portA (New-ObserveCmd "s26b-$name-aim")).result
+		$aimed = ($aim.hitType -eq 'BLOCK' -and $null -ne $aim.hitBlock -and
+			[int]$aim.hitBlock.x -eq [int]$hit[0] -and [int]$aim.hitBlock.y -eq [int]$hit[1] -and
+			[int]$aim.hitBlock.z -eq [int]$hit[2])
+		Add-Check $Result ("{0} {1}: crosshair stops on the traced block" -f $prefix, $name) $aimed `
+			("hit={0} ({1},{2},{3}) expected=({4},{5},{6})" -f $aim.hitType, $aim.hitBlock.x, $aim.hitBlock.y, `
+				$aim.hitBlock.z, $hit[0], $hit[1], $hit[2])
+
+		# The pre-read validates the fixture itself before the click.
+		$pre = Read-S26bCells "$name-pre" $reads
+		$preBad = Compare-S26bState $pre $case.initial 'pre'
+		Add-Check $Result ("{0} {1}: fixture matches the scenario file" -f $prefix, $name) ($preBad.Count -eq 0) `
+			($preBad -join '; ')
+
+		$null = Invoke-TestCmd $portA (New-KeyCmd "s26b-$name-use1" 'use' 'tap' 100)
+		Start-Sleep -Milliseconds $settle
+		$after1 = Read-S26bCells "$name-post1" $reads
+		$after2 = $null
+		if ($taps -ge 2) {
+			$null = Invoke-TestCmd $portA (New-KeyCmd "s26b-$name-use2" 'use' 'tap' 100)
+			Start-Sleep -Milliseconds $settle
+			$after2 = Read-S26bCells "$name-post2" $reads
+		}
+		$final = if ($null -ne $after2) { $after2 } else { $after1 }
+
+		if ($null -ne $case.expect) {
+			$bad = Compare-S26bState $final $case.expect 'post'
+			Add-Check $Result ("{0} {1}: final state matches vanilla" -f $prefix, $name) ($bad.Count -eq 0) `
+				($bad -join '; ')
+			if ($taps -ge 2 -and $null -ne $case.expectMid) {
+				$badMid = Compare-S26bState $after1 $case.expectMid 'mid'
+				Add-Check $Result ("{0} {1}: first-tap state matches vanilla" -f $prefix, $name) ($badMid.Count -eq 0) `
+					($badMid -join '; ')
+			}
+		} else {
+			# r1 material: the actual states are recorded so expect can be
+			# filled from this run; the check stays green by design.
+			$joined = @($final.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join '; '
+			Add-Check $Result ("{0} {1}: post-click state captured for expect" -f $prefix, $name) $true $joined
+		}
+
+		$caseFacts.Add([PSCustomObject]@{
+			name = $name; kind = [string]$case.kind; approach = [string]$case.approach
+			stand = $stand; hitBlock = $aim.hitBlock; item = [string]$case.item; taps = $taps
+			initial = $pre; after1 = $after1; after2 = $after2
+		}) | Out-Null
+	}
+
+	Start-Sleep -Seconds 1
+	try { $null = Invoke-TestCmd $portA (New-SessionCmd 's26b-off-a' 'disconnect') } catch { }
+	try { $null = Invoke-TestCmd $portB (New-SessionCmd 's26b-off-b' 'disconnect') } catch { }
+	Start-Sleep -Seconds 3
+	$files = @(Get-NewTraceFiles $traceDir $watermark)
+	$aTrace = Select-TraceByPattern $files 'minecraft:(use_item_on|set_creative_mode_slot)'
+	$bTrace = if ($aTrace) { @($files | Where-Object { $_.FullName -ne $aTrace.FullName } | Select-Object -First 1) } else { $null }
+	$packetNames = @(
+		'minecraft:use_item_on', 'minecraft:use_item', 'minecraft:set_creative_mode_slot', 'minecraft:set_carried_item',
+		'minecraft:block_update', 'minecraft:block_changed_ack', 'minecraft:light_update', 'minecraft:section_blocks_update',
+		'minecraft:container_set_slot', 'minecraft:container_set_content', 'minecraft:set_held_slot', 'minecraft:set_cursor_item',
+		'minecraft:level_event', 'minecraft:sound'
+	)
+	$wire = New-Object System.Collections.ArrayList
+	foreach ($trace in @($aTrace, $bTrace)) {
+		if ($null -eq $trace) { continue }
+		foreach ($row in @(Read-TraceMatches $trace.FullName $packetNames)) {
+			$wire.Add([PSCustomObject]@{
+				trace = $trace.Name; seq = [int]$row.seq; ms = [double]$row.read_ms
+				state = [string]$row.state; dir = [string]$row.dir; id = [int]$row.id
+				name = [string]$row.name; b64 = [string]$row.b64
+			}) | Out-Null
+		}
+	}
+	$useRows = @($wire | Where-Object { $_.dir -eq 'serverbound' -and $_.name -eq 'minecraft:use_item_on' })
+	$ackRows = @($wire | Where-Object { $_.dir -eq 'clientbound' -and $_.name -eq 'minecraft:block_changed_ack' })
+	# 33 placement taps + 2 taps on each of the 4 toggles = 41 use_item_on.
+	Add-Check $Result ("{0}: the trace carries use_item_on taps" -f $prefix) ($useRows.Count -ge 33) `
+		("count={0} expected>=33 (33 placements + 8 toggle taps)" -f $useRows.Count)
+	Add-Check $Result ("{0}: block_changed_ack answers every use_item_on" -f $prefix) ($ackRows.Count -ge $useRows.Count) `
+		("use={0} ack={1}" -f $useRows.Count, $ackRows.Count)
+	Add-Check $Result ("{0}: neighbour/announce rows recorded (data only)" -f $prefix) $true `
+		("block_update={0} section_blocks_update={1} level_event={2} sound={3}" -f `
+			@($wire | Where-Object { $_.name -eq 'minecraft:block_update' }).Count, `
+			@($wire | Where-Object { $_.name -eq 'minecraft:section_blocks_update' }).Count, `
+			@($wire | Where-Object { $_.name -eq 'minecraft:level_event' }).Count, `
+			@($wire | Where-Object { $_.name -eq 'minecraft:sound' }).Count)
+
+	$artifact = [PSCustomObject]@{
+		generated = (Get-Date).ToString('o')
+		facts = @($caseFacts)
+		wire = @($wire)
+	}
+	$artifactPath = Join-Path $traceDir 's26b-samples.json'
+	$artifact | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $artifactPath -Encoding utf8
+	$script:s7Facts.Add("S26b artifact: $artifactPath")
+}
+
 # --- S15 (РЁР°Рі 20a): duplicate login on one name ---------------------------
 # The scenario opens a second connection with the same player name and
 # records what the first connection receives. The vanilla trace is the
@@ -5453,15 +5678,21 @@ try {
 			if (-not $OursSaveIgnoreWorldMismatch) { $OursSaveIgnoreWorldMismatch = 'false' }
 			if ($OursGameMode -lt 0) { $OursGameMode = 1 }
 		}
+		# Step 26b: every case places/toggles through the real use path, so our
+		# server needs the same creative mode the vanilla console grants.
+		if ($Scenarios -contains 's26b') {
+			if ($OursGameMode -lt 0) { $OursGameMode = 1 }
+		}
 		Write-Host ("save root: {0} (player autosave {1}, world autosave {2}, ignore mismatch '{3}')" -f `
 			$OursSaveDir, $OursAutosaveTicks, $OursWorldAutosaveTicks, $OursSaveIgnoreWorldMismatch)
 	}
 	# Step 26a: S22 always needs the pad geometry on our server; default the
 	# path inside the run directory when the caller did not pass one.
-	if (-not $isVanilla -and (-not $OursDevGeometry) -and ($Scenarios -contains 's22')) {
-		$OursDevGeometry = Join-Path $RunDir 's22-dev-geometry.txt'
+	# Step 26b: same for the s26b fixture (both ids in one file when combined).
+	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's22') -or ($Scenarios -contains 's26b'))) {
+		$OursDevGeometry = Join-Path $RunDir ("{0}-dev-geometry.txt" -f ($Scenarios -join '-'))
 	}
-	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22'))) {
+	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b'))) {
 		Write-DevGeometryFile $OursDevGeometry
 	}
 	Start-Stand
@@ -5515,6 +5746,7 @@ try {
 			's18' { Invoke-S18 $cfg $result }
 			's24a' { Invoke-S24a $cfg $result }
 			's24b' { Invoke-S24b $cfg $result }
+			's26b' { Invoke-S26b $cfg $result }
 			's19' { Invoke-S19 $cfg $result }
 			's20' { Invoke-S20 $cfg $result }
 			's21' { Invoke-S21 $cfg $result }

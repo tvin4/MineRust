@@ -1,0 +1,243 @@
+{
+  "id": "s26b",
+  "title": "stair shapes, trapdoor placement and interaction (step 26b)",
+  "playerA": "StairA",
+  "playerB": "StairB",
+  "controlPortA": 25573,
+  "controlPortB": 25574,
+  "settleMs": 900,
+  "forceload": [296, -54, 346, 2],
+  "observerStand": [341, 201, -8, 0, 0],
+  "geometryNotes": "Static fixture built once: vanilla applies this list over its console after the forceload, our server applies the same list from -OursDevGeometry at startup. y=200 floor (feet 201, eye 202.62), stair/trapdoor cells at y=201..203 per case. Each case owns a unique grid cell (X=300+8*col, Z=-52+8*row); stands live in the 8-block gaps. The client ray for every case was traced by hand: cells the ray passes through stay air (water cells are transparent to the collision ray; never fixture cells with a solid shape), the ray ends on the case's support block, so placement lands in the intended cell.",
+  "geometry": [
+    "fill 296 200 -53 344 200 1 minecraft:stone",
+
+    "setblock 300 201 -52 minecraft:stone",
+    "setblock 308 201 -52 minecraft:stone",
+    "setblock 308 202 -53 minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]",
+    "setblock 316 201 -52 minecraft:stone",
+    "setblock 316 202 -53 minecraft:oak_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]",
+    "setblock 324 201 -52 minecraft:stone",
+    "setblock 324 202 -53 minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]",
+    "setblock 332 201 -52 minecraft:stone",
+    "setblock 332 202 -53 minecraft:oak_stairs[facing=west,half=bottom,shape=straight,waterlogged=false]",
+    "setblock 340 201 -52 minecraft:stone",
+    "setblock 339 202 -52 minecraft:oak_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]",
+
+    "setblock 300 201 -44 minecraft:stone",
+    "setblock 299 202 -44 minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]",
+    "setblock 308 201 -44 minecraft:stone",
+    "setblock 309 202 -44 minecraft:oak_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]",
+    "setblock 316 201 -44 minecraft:stone",
+    "setblock 317 202 -44 minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]",
+    "setblock 324 201 -44 minecraft:stone",
+    "setblock 324 202 -45 minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]",
+    "setblock 323 202 -44 minecraft:oak_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]",
+    "setblock 332 201 -44 minecraft:stone",
+    "setblock 332 202 -45 minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]",
+    "setblock 333 202 -44 minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]",
+    "setblock 340 201 -44 minecraft:stone",
+    "setblock 339 202 -44 minecraft:oak_stairs[facing=west,half=bottom,shape=straight,waterlogged=false]",
+    "setblock 340 202 -45 minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]",
+
+    "setblock 307 201 -36 minecraft:stone",
+    "setblock 315 201 -36 minecraft:stone",
+    "setblock 316 201 -37 minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]",
+    "setblock 323 201 -36 minecraft:stone",
+    "setblock 324 201 -37 minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]",
+    "setblock 331 201 -36 minecraft:stone",
+    "setblock 332 201 -35 minecraft:oak_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]",
+    "setblock 339 201 -36 minecraft:stone",
+    "setblock 340 201 -35 minecraft:oak_stairs[facing=west,half=bottom,shape=straight,waterlogged=false]",
+    "setblock 299 201 -36 minecraft:stone",
+    "setblock 300 201 -37 minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]",
+    "setblock 300 201 -35 minecraft:oak_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]",
+
+    "setblock 300 203 -28 minecraft:stone",
+    "setblock 308 203 -28 minecraft:stone",
+    "setblock 308 202 -29 minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]",
+    "setblock 316 203 -28 minecraft:stone",
+    "setblock 316 202 -29 minecraft:oak_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]",
+    "setblock 324 203 -28 minecraft:stone",
+    "setblock 323 202 -28 minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]",
+    "setblock 332 203 -28 minecraft:stone",
+    "setblock 333 202 -28 minecraft:oak_stairs[facing=west,half=bottom,shape=straight,waterlogged=false]",
+
+    "setblock 340 201 -28 minecraft:stone",
+    "setblock 300 201 -20 minecraft:stone",
+    "setblock 308 201 -20 minecraft:stone",
+    "setblock 316 201 -20 minecraft:stone",
+    "setblock 323 202 -20 minecraft:stone",
+    "setblock 331 202 -20 minecraft:stone",
+    "setblock 340 202 -19 minecraft:stone",
+
+    "setblock 300 202 -13 minecraft:stone",
+    "setblock 308 203 -12 minecraft:stone",
+    "setblock 316 201 -12 minecraft:stone",
+    "setblock 316 202 -12 minecraft:water",
+    "setblock 315 202 -12 minecraft:stone",
+    "setblock 317 202 -12 minecraft:stone",
+    "setblock 316 202 -13 minecraft:stone",
+    "setblock 316 201 -10 minecraft:stone",
+    "setblock 316 202 -10 minecraft:stone",
+    "setblock 323 201 -12 minecraft:stone",
+    "setblock 324 201 -12 minecraft:oak_trapdoor[facing=east,half=bottom,open=true,powered=false,waterlogged=false]",
+    "setblock 331 201 -12 minecraft:stone",
+    "setblock 332 201 -12 minecraft:oak_trapdoor[facing=east,half=bottom,open=true,powered=false,waterlogged=false]",
+    "setblock 340 201 -12 minecraft:oak_trapdoor[facing=north,half=bottom,open=true,powered=false,waterlogged=false]",
+    "setblock 300 201 -4 minecraft:oak_trapdoor[facing=north,half=top,open=true,powered=false,waterlogged=false]"
+  ],
+  "cases": [
+    {"name": "b-lone", "kind": "stair", "approach": "top", "stand": [300.5, 201, -49.5, 180, 17.2], "hit": [300, 201, -52], "place": [300, 202, -52], "item": "minecraft:oak_stairs",
+     "reads": ["300,202,-52", "300,201,-52", "300,202,-51", "300,202,-50"],
+     "initial": {"300,202,-52": "minecraft:air", "300,201,-52": "minecraft:stone", "300,202,-51": "minecraft:air", "300,202,-50": "minecraft:air"}, "expect": {"300,202,-52":"minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]","300,201,-52":"minecraft:stone","300,202,-51":"minecraft:air","300,202,-50":"minecraft:air"}},
+
+    {"name": "b-north-n", "kind": "stair", "approach": "top", "stand": [308.5, 201, -49.5, 180, 17.2], "hit": [308, 201, -52], "place": [308, 202, -52], "item": "minecraft:oak_stairs",
+     "reads": ["308,202,-52", "308,201,-52", "308,202,-53"],
+     "initial": {"308,202,-52": "minecraft:air", "308,201,-52": "minecraft:stone", "308,202,-53": "minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]"}, "expect": {"308,202,-52":"minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]","308,201,-52":"minecraft:stone","308,202,-53":"minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]"}},
+
+    {"name": "b-north-s", "kind": "stair", "approach": "top", "stand": [316.5, 201, -49.5, 180, 17.2], "hit": [316, 201, -52], "place": [316, 202, -52], "item": "minecraft:oak_stairs",
+     "reads": ["316,202,-52", "316,201,-52", "316,202,-53"],
+     "initial": {"316,202,-52": "minecraft:air", "316,201,-52": "minecraft:stone", "316,202,-53": "minecraft:oak_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]"}, "expect": {"316,202,-52":"minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]","316,201,-52":"minecraft:stone","316,202,-53":"minecraft:oak_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]"}},
+
+    {"name": "b-north-e", "kind": "stair", "approach": "top", "stand": [324.5, 201, -49.5, 180, 17.2], "hit": [324, 201, -52], "place": [324, 202, -52], "item": "minecraft:oak_stairs",
+     "reads": ["324,202,-52", "324,201,-52", "324,202,-53"],
+     "initial": {"324,202,-52": "minecraft:air", "324,201,-52": "minecraft:stone", "324,202,-53": "minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]"}, "expect": {"324,202,-52":"minecraft:oak_stairs[facing=north,half=bottom,shape=outer_right,waterlogged=false]","324,201,-52":"minecraft:stone","324,202,-53":"minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]"}},
+
+    {"name": "b-north-w", "kind": "stair", "approach": "top", "stand": [332.5, 201, -49.5, 180, 17.2], "hit": [332, 201, -52], "place": [332, 202, -52], "item": "minecraft:oak_stairs",
+     "reads": ["332,202,-52", "332,201,-52", "332,202,-53"],
+     "initial": {"332,202,-52": "minecraft:air", "332,201,-52": "minecraft:stone", "332,202,-53": "minecraft:oak_stairs[facing=west,half=bottom,shape=straight,waterlogged=false]"}, "expect": {"332,202,-52":"minecraft:oak_stairs[facing=north,half=bottom,shape=outer_left,waterlogged=false]","332,201,-52":"minecraft:stone","332,202,-53":"minecraft:oak_stairs[facing=west,half=bottom,shape=straight,waterlogged=false]"}},
+
+    {"name": "b-west-1", "kind": "stair", "approach": "top", "stand": [340.5, 201, -49.5, 180, 17.2], "hit": [340, 201, -52], "place": [340, 202, -52], "item": "minecraft:oak_stairs",
+     "reads": ["340,202,-52", "340,201,-52", "339,202,-52"],
+     "initial": {"340,202,-52": "minecraft:air", "340,201,-52": "minecraft:stone", "339,202,-52": "minecraft:oak_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]"}, "expect": {"340,202,-52":"minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]","340,201,-52":"minecraft:stone","339,202,-52":"minecraft:oak_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]"}},
+
+    {"name": "b-west-2", "kind": "stair", "approach": "top", "stand": [300.5, 201, -41.5, 180, 17.2], "hit": [300, 201, -44], "place": [300, 202, -44], "item": "minecraft:oak_stairs",
+     "reads": ["300,202,-44", "300,201,-44", "299,202,-44"],
+     "initial": {"300,202,-44": "minecraft:air", "300,201,-44": "minecraft:stone", "299,202,-44": "minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]"}, "expect": {"300,202,-44":"minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]","300,201,-44":"minecraft:stone","299,202,-44":"minecraft:oak_stairs[facing=east,half=bottom,shape=outer_left,waterlogged=false]"}},
+
+    {"name": "b-east-1", "kind": "stair", "approach": "top", "stand": [308.5, 201, -41.5, 180, 17.2], "hit": [308, 201, -44], "place": [308, 202, -44], "item": "minecraft:oak_stairs",
+     "reads": ["308,202,-44", "308,201,-44", "309,202,-44"],
+     "initial": {"308,202,-44": "minecraft:air", "308,201,-44": "minecraft:stone", "309,202,-44": "minecraft:oak_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]"}, "expect": {"308,202,-44":"minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]","308,201,-44":"minecraft:stone","309,202,-44":"minecraft:oak_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]"}},
+
+    {"name": "b-east-2", "kind": "stair", "approach": "top", "stand": [316.5, 201, -41.5, 180, 17.2], "hit": [316, 201, -44], "place": [316, 202, -44], "item": "minecraft:oak_stairs",
+     "reads": ["316,202,-44", "316,201,-44", "317,202,-44"],
+     "initial": {"316,202,-44": "minecraft:air", "316,201,-44": "minecraft:stone", "317,202,-44": "minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]"}, "expect": {"316,202,-44":"minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]","316,201,-44":"minecraft:stone","317,202,-44":"minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]"}},
+
+    {"name": "b-pair-nw", "kind": "stair", "approach": "top", "stand": [324.5, 201, -41.5, 180, 17.2], "hit": [324, 201, -44], "place": [324, 202, -44], "item": "minecraft:oak_stairs",
+     "reads": ["324,202,-44", "324,201,-44", "324,202,-45", "323,202,-44"],
+     "initial": {"324,202,-44": "minecraft:air", "324,201,-44": "minecraft:stone", "324,202,-45": "minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]", "323,202,-44": "minecraft:oak_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]"}, "expect": {"324,202,-44":"minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]","324,201,-44":"minecraft:stone","324,202,-45":"minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]","323,202,-44":"minecraft:oak_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]"}},
+
+    {"name": "b-pair-ne", "kind": "stair", "approach": "top", "stand": [332.5, 201, -41.5, 180, 17.2], "hit": [332, 201, -44], "place": [332, 202, -44], "item": "minecraft:oak_stairs",
+     "reads": ["332,202,-44", "332,201,-44", "332,202,-45", "333,202,-44"],
+     "initial": {"332,202,-44": "minecraft:air", "332,201,-44": "minecraft:stone", "332,202,-45": "minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]", "333,202,-44": "minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]"}, "expect": {"332,202,-44":"minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]","332,201,-44":"minecraft:stone","332,202,-45":"minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]","333,202,-44":"minecraft:oak_stairs[facing=east,half=bottom,shape=inner_left,waterlogged=false]"}},
+
+    {"name": "b-pair-we", "kind": "stair", "approach": "top", "stand": [340.5, 201, -41.5, 180, 17.2], "hit": [340, 201, -44], "place": [340, 202, -44], "item": "minecraft:oak_stairs",
+     "reads": ["340,202,-44", "340,201,-44", "339,202,-44", "340,202,-45"],
+     "initial": {"340,202,-44": "minecraft:air", "340,201,-44": "minecraft:stone", "339,202,-44": "minecraft:oak_stairs[facing=west,half=bottom,shape=straight,waterlogged=false]", "340,202,-45": "minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]"}, "expect": {"340,202,-44":"minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]","340,201,-44":"minecraft:stone","339,202,-44":"minecraft:oak_stairs[facing=west,half=bottom,shape=inner_right,waterlogged=false]","340,202,-45":"minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]"}},
+
+    {"name": "a-lone", "kind": "stair", "approach": "side", "stand": [311.5, 201, -35.5, 90, 19], "hit": [307, 201, -36], "place": [308, 201, -36], "item": "minecraft:oak_stairs",
+     "reads": ["308,201,-36", "307,201,-36", "309,201,-36"],
+     "initial": {"308,201,-36": "minecraft:air", "307,201,-36": "minecraft:stone", "309,201,-36": "minecraft:air"}, "expect": {"308,201,-36":"minecraft:oak_stairs[facing=west,half=bottom,shape=straight,waterlogged=false]","307,201,-36":"minecraft:stone","309,201,-36":"minecraft:air"}},
+
+    {"name": "a-north-1", "kind": "stair", "approach": "side", "stand": [319.5, 201, -35.5, 90, 19], "hit": [315, 201, -36], "place": [316, 201, -36], "item": "minecraft:oak_stairs",
+     "reads": ["316,201,-36", "315,201,-36", "316,201,-37", "317,201,-36"],
+     "initial": {"316,201,-36": "minecraft:air", "315,201,-36": "minecraft:stone", "316,201,-37": "minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]", "317,201,-36": "minecraft:air"}, "expect": {"316,201,-36":"minecraft:oak_stairs[facing=west,half=bottom,shape=straight,waterlogged=false]","315,201,-36":"minecraft:stone","316,201,-37":"minecraft:oak_stairs[facing=north,half=bottom,shape=inner_left,waterlogged=false]","317,201,-36":"minecraft:air"}},
+
+    {"name": "a-north-2", "kind": "stair", "approach": "side", "stand": [327.5, 201, -35.5, 90, 19], "hit": [323, 201, -36], "place": [324, 201, -36], "item": "minecraft:oak_stairs",
+     "reads": ["324,201,-36", "323,201,-36", "324,201,-37", "325,201,-36"],
+     "initial": {"324,201,-36": "minecraft:air", "323,201,-36": "minecraft:stone", "324,201,-37": "minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]", "325,201,-36": "minecraft:air"}, "expect": {"324,201,-36":"minecraft:oak_stairs[facing=west,half=bottom,shape=straight,waterlogged=false]","323,201,-36":"minecraft:stone","324,201,-37":"minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]","325,201,-36":"minecraft:air"}},
+
+    {"name": "a-south-1", "kind": "stair", "approach": "side", "stand": [335.5, 201, -35.5, 90, 19], "hit": [331, 201, -36], "place": [332, 201, -36], "item": "minecraft:oak_stairs",
+     "reads": ["332,201,-36", "331,201,-36", "332,201,-35", "333,201,-36"],
+     "initial": {"332,201,-36": "minecraft:air", "331,201,-36": "minecraft:stone", "332,201,-35": "minecraft:oak_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]", "333,201,-36": "minecraft:air"}, "expect": {"332,201,-36":"minecraft:oak_stairs[facing=west,half=bottom,shape=straight,waterlogged=false]","331,201,-36":"minecraft:stone","332,201,-35":"minecraft:oak_stairs[facing=south,half=bottom,shape=inner_right,waterlogged=false]","333,201,-36":"minecraft:air"}},
+
+    {"name": "a-south-2", "kind": "stair", "approach": "side", "stand": [343.5, 201, -35.5, 90, 19], "hit": [339, 201, -36], "place": [340, 201, -36], "item": "minecraft:oak_stairs",
+     "reads": ["340,201,-36", "339,201,-36", "340,201,-35", "341,201,-36"],
+     "initial": {"340,201,-36": "minecraft:air", "339,201,-36": "minecraft:stone", "340,201,-35": "minecraft:oak_stairs[facing=west,half=bottom,shape=straight,waterlogged=false]", "341,201,-36": "minecraft:air"}, "expect": {"340,201,-36":"minecraft:oak_stairs[facing=west,half=bottom,shape=straight,waterlogged=false]","339,201,-36":"minecraft:stone","340,201,-35":"minecraft:oak_stairs[facing=west,half=bottom,shape=straight,waterlogged=false]","341,201,-36":"minecraft:air"}},
+
+    {"name": "a-pair-ns", "kind": "stair", "approach": "side", "stand": [303.5, 201, -35.5, 90, 19], "hit": [299, 201, -36], "place": [300, 201, -36], "item": "minecraft:oak_stairs",
+     "reads": ["300,201,-36", "299,201,-36", "300,201,-37", "300,201,-35", "301,201,-36"],
+     "initial": {"300,201,-36": "minecraft:air", "299,201,-36": "minecraft:stone", "300,201,-37": "minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]", "300,201,-35": "minecraft:oak_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]", "301,201,-36": "minecraft:air"}, "expect": {"300,201,-36":"minecraft:oak_stairs[facing=west,half=bottom,shape=straight,waterlogged=false]","299,201,-36":"minecraft:stone","300,201,-37":"minecraft:oak_stairs[facing=north,half=bottom,shape=inner_left,waterlogged=false]","300,201,-35":"minecraft:oak_stairs[facing=south,half=bottom,shape=inner_right,waterlogged=false]","301,201,-36":"minecraft:air"}},
+
+    {"name": "c-lone", "kind": "stair", "approach": "bottom", "stand": [300.5, 201, -25.5, 180, -11.5], "hit": [300, 203, -28], "place": [300, 202, -28], "item": "minecraft:oak_stairs",
+     "reads": ["300,202,-28", "300,203,-28", "300,202,-27", "300,202,-26"],
+     "initial": {"300,202,-28": "minecraft:air", "300,203,-28": "minecraft:stone", "300,202,-27": "minecraft:air", "300,202,-26": "minecraft:air"}, "expect": {"300,202,-28":"minecraft:oak_stairs[facing=north,half=top,shape=straight,waterlogged=false]","300,203,-28":"minecraft:stone","300,202,-27":"minecraft:air","300,202,-26":"minecraft:air"}},
+
+    {"name": "c-north-1", "kind": "stair", "approach": "bottom", "stand": [308.5, 201, -25.5, 180, -11.5], "hit": [308, 203, -28], "place": [308, 202, -28], "item": "minecraft:oak_stairs",
+     "reads": ["308,202,-28", "308,203,-28", "308,202,-29", "308,202,-27"],
+     "initial": {"308,202,-28": "minecraft:air", "308,203,-28": "minecraft:stone", "308,202,-29": "minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]", "308,202,-27": "minecraft:air"}, "expect": {"308,202,-28":"minecraft:oak_stairs[facing=north,half=top,shape=straight,waterlogged=false]","308,203,-28":"minecraft:stone","308,202,-29":"minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]","308,202,-27":"minecraft:air"}},
+
+    {"name": "c-north-2", "kind": "stair", "approach": "bottom", "stand": [316.5, 201, -25.5, 180, -11.5], "hit": [316, 203, -28], "place": [316, 202, -28], "item": "minecraft:oak_stairs",
+     "reads": ["316,202,-28", "316,203,-28", "316,202,-29", "316,202,-27"],
+     "initial": {"316,202,-28": "minecraft:air", "316,203,-28": "minecraft:stone", "316,202,-29": "minecraft:oak_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]", "316,202,-27": "minecraft:air"}, "expect": {"316,202,-28":"minecraft:oak_stairs[facing=north,half=top,shape=straight,waterlogged=false]","316,203,-28":"minecraft:stone","316,202,-29":"minecraft:oak_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]","316,202,-27":"minecraft:air"}},
+
+    {"name": "c-west-1", "kind": "stair", "approach": "bottom", "stand": [324.5, 201, -25.5, 180, -11.5], "hit": [324, 203, -28], "place": [324, 202, -28], "item": "minecraft:oak_stairs",
+     "reads": ["324,202,-28", "324,203,-28", "323,202,-28", "324,202,-27"],
+     "initial": {"324,202,-28": "minecraft:air", "324,203,-28": "minecraft:stone", "323,202,-28": "minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]", "324,202,-27": "minecraft:air"}, "expect": {"324,202,-28":"minecraft:oak_stairs[facing=north,half=top,shape=straight,waterlogged=false]","324,203,-28":"minecraft:stone","323,202,-28":"minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]","324,202,-27":"minecraft:air"}},
+
+    {"name": "c-east-1", "kind": "stair", "approach": "bottom", "stand": [332.5, 201, -25.5, 180, -11.5], "hit": [332, 203, -28], "place": [332, 202, -28], "item": "minecraft:oak_stairs",
+     "reads": ["332,202,-28", "332,203,-28", "333,202,-28", "332,202,-27"],
+     "initial": {"332,202,-28": "minecraft:air", "332,203,-28": "minecraft:stone", "333,202,-28": "minecraft:oak_stairs[facing=west,half=bottom,shape=straight,waterlogged=false]", "332,202,-27": "minecraft:air"}, "expect": {"332,202,-28":"minecraft:oak_stairs[facing=north,half=top,shape=straight,waterlogged=false]","332,203,-28":"minecraft:stone","333,202,-28":"minecraft:oak_stairs[facing=west,half=bottom,shape=straight,waterlogged=false]","332,202,-27":"minecraft:air"}},
+
+    {"name": "t-top-s", "kind": "trapdoor", "approach": "top", "stand": [340.5, 201, -25.5, 180, 17.2], "hit": [340, 201, -28], "place": [340, 202, -28], "item": "minecraft:oak_trapdoor",
+     "reads": ["340,202,-28", "340,201,-28", "340,202,-27", "340,202,-26"],
+     "initial": {"340,202,-28": "minecraft:air", "340,201,-28": "minecraft:stone", "340,202,-27": "minecraft:air", "340,202,-26": "minecraft:air"}, "expect": {"340,202,-28":"minecraft:oak_trapdoor[facing=south,half=bottom,open=false,powered=false,waterlogged=false]","340,201,-28":"minecraft:stone","340,202,-27":"minecraft:air","340,202,-26":"minecraft:air"}},
+
+    {"name": "t-top-n", "kind": "trapdoor", "approach": "top", "stand": [300.5, 201, -22.5, 0, 12], "hit": [300, 201, -20], "place": [300, 202, -20], "item": "minecraft:oak_trapdoor",
+     "reads": ["300,202,-20", "300,201,-20", "300,202,-21", "300,202,-22", "300,202,-23"],
+     "initial": {"300,202,-20": "minecraft:air", "300,201,-20": "minecraft:stone", "300,202,-21": "minecraft:air", "300,202,-22": "minecraft:air", "300,202,-23": "minecraft:air"}, "expect": {"300,202,-20":"minecraft:oak_trapdoor[facing=north,half=bottom,open=false,powered=false,waterlogged=false]","300,201,-20":"minecraft:stone","300,202,-21":"minecraft:air","300,202,-22":"minecraft:air","300,202,-23":"minecraft:air"}},
+
+    {"name": "t-top-e", "kind": "trapdoor", "approach": "top", "stand": [310.5, 201, -19.5, 90, 17.2], "hit": [308, 201, -20], "place": [308, 202, -20], "item": "minecraft:oak_trapdoor",
+     "reads": ["308,202,-20", "308,201,-20", "309,202,-20", "310,202,-20"],
+     "initial": {"308,202,-20": "minecraft:air", "308,201,-20": "minecraft:stone", "309,202,-20": "minecraft:air", "310,202,-20": "minecraft:air"}, "expect": {"308,202,-20":"minecraft:oak_trapdoor[facing=east,half=bottom,open=false,powered=false,waterlogged=false]","308,201,-20":"minecraft:stone","309,202,-20":"minecraft:air","310,202,-20":"minecraft:air"}},
+
+    {"name": "t-top-w", "kind": "trapdoor", "approach": "top", "stand": [313.5, 201, -19.5, 270, 12], "hit": [316, 201, -20], "place": [316, 202, -20], "item": "minecraft:oak_trapdoor",
+     "reads": ["316,202,-20", "316,201,-20", "315,202,-20", "314,202,-20", "313,202,-20"],
+     "initial": {"316,202,-20": "minecraft:air", "316,201,-20": "minecraft:stone", "315,202,-20": "minecraft:air", "314,202,-20": "minecraft:air", "313,202,-20": "minecraft:air"}, "expect": {"316,202,-20":"minecraft:oak_trapdoor[facing=west,half=bottom,open=false,powered=false,waterlogged=false]","316,201,-20":"minecraft:stone","315,202,-20":"minecraft:air","314,202,-20":"minecraft:air","313,202,-20":"minecraft:air"}},
+
+    {"name": "t-side-e-low", "kind": "trapdoor", "approach": "side", "stand": [327.5, 201, -19.5, 90, 8], "hit": [323, 202, -20], "place": [324, 202, -20], "item": "minecraft:oak_trapdoor",
+     "reads": ["324,202,-20", "323,202,-20", "326,202,-20", "325,202,-20"],
+     "initial": {"324,202,-20": "minecraft:air", "323,202,-20": "minecraft:stone", "326,202,-20": "minecraft:air", "325,202,-20": "minecraft:air"}, "expect": {"324,202,-20":"minecraft:oak_trapdoor[facing=east,half=bottom,open=false,powered=false,waterlogged=false]","323,202,-20":"minecraft:stone","326,202,-20":"minecraft:air","325,202,-20":"minecraft:air"}},
+
+    {"name": "t-side-e-high", "kind": "trapdoor", "approach": "side", "stand": [335.5, 201, -19.5, 90, -4.6], "hit": [331, 202, -20], "place": [332, 202, -20], "item": "minecraft:oak_trapdoor",
+     "reads": ["332,202,-20", "331,202,-20", "334,202,-20", "333,202,-20"],
+     "initial": {"332,202,-20": "minecraft:air", "331,202,-20": "minecraft:stone", "334,202,-20": "minecraft:air", "333,202,-20": "minecraft:air"}, "expect": {"332,202,-20":"minecraft:oak_trapdoor[facing=east,half=top,open=false,powered=false,waterlogged=false]","331,202,-20":"minecraft:stone","334,202,-20":"minecraft:air","333,202,-20":"minecraft:air"}},
+
+    {"name": "t-side-n", "kind": "trapdoor", "approach": "side", "stand": [340.5, 201, -23, 0, 7], "hit": [340, 202, -19], "place": [340, 202, -20], "item": "minecraft:oak_trapdoor",
+     "reads": ["340,202,-20", "340,202,-19", "340,202,-22", "340,202,-21"],
+     "initial": {"340,202,-20": "minecraft:air", "340,202,-19": "minecraft:stone", "340,202,-22": "minecraft:air", "340,202,-21": "minecraft:air"}, "expect": {"340,202,-20":"minecraft:oak_trapdoor[facing=north,half=bottom,open=false,powered=false,waterlogged=false]","340,202,-19":"minecraft:stone","340,202,-22":"minecraft:air","340,202,-21":"minecraft:air"}},
+
+    {"name": "t-side-s", "kind": "trapdoor", "approach": "side", "stand": [300.5, 201, -9, 180, 7], "hit": [300, 202, -13], "place": [300, 202, -12], "item": "minecraft:oak_trapdoor",
+     "reads": ["300,202,-12", "300,202,-13", "300,202,-10", "300,202,-11"],
+     "initial": {"300,202,-12": "minecraft:air", "300,202,-13": "minecraft:stone", "300,202,-10": "minecraft:air", "300,202,-11": "minecraft:air"}, "expect": {"300,202,-12":"minecraft:oak_trapdoor[facing=south,half=bottom,open=false,powered=false,waterlogged=false]","300,202,-13":"minecraft:stone","300,202,-10":"minecraft:air","300,202,-11":"minecraft:air"}},
+
+    {"name": "t-bottom", "kind": "trapdoor", "approach": "bottom", "stand": [308.5, 201, -9.5, 180, -11.5], "hit": [308, 203, -12], "place": [308, 202, -12], "item": "minecraft:oak_trapdoor",
+     "reads": ["308,202,-12", "308,203,-12", "308,202,-11", "308,202,-10"],
+     "initial": {"308,202,-12": "minecraft:air", "308,203,-12": "minecraft:stone", "308,202,-11": "minecraft:air", "308,202,-10": "minecraft:air"}, "expect": {"308,202,-12":"minecraft:oak_trapdoor[facing=south,half=top,open=false,powered=false,waterlogged=false]","308,203,-12":"minecraft:stone","308,202,-11":"minecraft:air","308,202,-10":"minecraft:air"}},
+
+    {"name": "t-water", "kind": "trapdoor", "approach": "water", "stand": [316.5, 203, -9.5, 180, 52.7], "hit": [316, 201, -12], "place": [316, 202, -12], "item": "minecraft:oak_trapdoor",
+     "reads": ["316,202,-12", "316,201,-12"],
+     "initial": {"316,202,-12": "minecraft:water[level=0]", "316,201,-12": "minecraft:stone"}, "expect": {"316,202,-12":"minecraft:oak_trapdoor[facing=south,half=bottom,open=false,powered=false,waterlogged=true]","316,201,-12":"minecraft:stone"}},
+
+    {"name": "tg-side-block", "kind": "toggle", "approach": "side", "stand": [327.5, 201, -11.5, 90, 22.8], "hit": [324, 201, -12], "item": "minecraft:stone", "taps": 2,
+     "reads": ["324,201,-12", "323,201,-12"],
+     "initial": {"324,201,-12": "minecraft:oak_trapdoor[facing=east,half=bottom,open=true,powered=false,waterlogged=false]", "323,201,-12": "minecraft:stone"},
+     "expect": {"324,201,-12":"minecraft:oak_trapdoor[facing=east,half=bottom,open=true,powered=false,waterlogged=false]","323,201,-12":"minecraft:stone"}, "expectMid": {"324,201,-12":"minecraft:oak_trapdoor[facing=east,half=bottom,open=false,powered=false,waterlogged=false]","323,201,-12":"minecraft:stone"}},
+
+    {"name": "tg-side-empty", "kind": "toggle", "approach": "side", "stand": [335.5, 201, -11.5, 90, 22.8], "hit": [332, 201, -12], "item": null, "taps": 2,
+     "reads": ["332,201,-12", "331,201,-12"],
+     "initial": {"332,201,-12": "minecraft:oak_trapdoor[facing=east,half=bottom,open=true,powered=false,waterlogged=false]", "331,201,-12": "minecraft:stone"},
+     "expect": {"332,201,-12":"minecraft:oak_trapdoor[facing=east,half=bottom,open=true,powered=false,waterlogged=false]","331,201,-12":"minecraft:stone"}, "expectMid": {"332,201,-12":"minecraft:oak_trapdoor[facing=east,half=bottom,open=false,powered=false,waterlogged=false]","331,201,-12":"minecraft:stone"}},
+
+    {"name": "tg-top", "kind": "toggle", "approach": "top", "stand": [340.5, 201, -9.5, 180, 31], "hit": [340, 201, -12], "item": null, "taps": 2,
+     "reads": ["340,201,-12"],
+     "initial": {"340,201,-12": "minecraft:oak_trapdoor[facing=north,half=bottom,open=true,powered=false,waterlogged=false]"},
+     "expect": {"340,201,-12":"minecraft:oak_trapdoor[facing=north,half=bottom,open=true,powered=false,waterlogged=false]"}, "expectMid": {"340,201,-12":"minecraft:oak_trapdoor[facing=north,half=bottom,open=false,powered=false,waterlogged=false]"}},
+
+    {"name": "tg-half-top", "kind": "toggle", "approach": "top", "stand": [300.5, 201, -1.5, 180, 25], "hit": [300, 201, -4], "item": null, "taps": 2,
+     "reads": ["300,201,-4"],
+     "initial": {"300,201,-4": "minecraft:oak_trapdoor[facing=north,half=top,open=true,powered=false,waterlogged=false]"},
+     "expect": {"300,201,-4":"minecraft:oak_trapdoor[facing=north,half=top,open=true,powered=false,waterlogged=false]"}, "expectMid": {"300,201,-4":"minecraft:oak_trapdoor[facing=north,half=top,open=false,powered=false,waterlogged=false]"}}
+  ]
+}
