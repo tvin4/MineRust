@@ -265,6 +265,77 @@ mcproxy, итог `summary.json` в каталоге `E:\MineRust-data\autotests
 ванили за mcproxy (127.0.0.1:25565 → 25566) стоит наш `server.exe` (конфиг
 собирается из рабочего `server.toml` с заменённым `listen`; наш сервер слушает
 25566 напрямую — порт upstream mcproxy берётся из ванильного `server.properties`).
+
+**Конфигурация mcproxy:** перед запуском `mcproxy.exe` переменная
+`MINECRAFT_SERVER_TOML` должна указывать на полный, валидный `server.toml` со
+всеми обязательными полями конфигурации MineRust, включая `motd`, а также с
+правильными путями к `vanilla_server_jar`, `vanilla_server_dir` и
+`packets_report`. Не указывайте урезанный файл только с `listen` и путями:
+`mcproxy` загружает его как полную конфигурацию приложения и завершится с
+ошибкой `missing field motd`. Harness явно передаёт полный конфиг проекта
+процессу mcproxy. Значение `motd` по умолчанию в конфигурации mcproxy отдельно
+не менялось.
+
+### S22: телепортация и окно чанков (Шаг 26a, диагностический прогон)
+
+Запуск сначала на MineRust, затем на ванили:
+
+```powershell
+$env:MINECRAFT_SERVER_TOML = 'E:\MineRust-data\live-repro\server.toml'
+& .\tools\testclient\run-scenario.ps1 -Scenarios s22 -Target ours `
+  -RunDir 'E:\MineRust-data\autotests\step26a-ours-s22'
+
+& .\tools\testclient\run-scenario.ps1 -Scenarios s22 -Target vanilla `
+  -VanillaOpsLevel 2 -VanillaOpsPlayer TpA `
+  -RunDir 'E:\MineRust-data\autotests\step26a-vanilla-s22'
+```
+
+`-VanillaOpsLevel` обязан совпадать с `opLevel` в `s22-teleport-chunks.json`
+(сейчас 2 — столько нужно ванильному `/tp`): harness проверяет это до старта
+клиентов и останавливает прогон с `[FAIL] S22 vanilla operator configuration`.
+
+Оба таргета получают `/tp` одинаково: TpA шлёт команду через control-порт
+клиент-мода (`New-CommandCmd`, тот же путь, что в S21). Ванильная консоль для
+`/tp` не годится — `tp x y z` и `tp <ник>` из консоли отвечают
+`An entity is required to run this command here` (прогон 2026-11-29 vanilla r2:
+ни один из семи телепортов не сработал). Клиент-мод только опрашивает
+публичный `observe.loadedChunks` и подаёт ввод ходьбы. Сценарий записывает
+`summary.json`, `s22-client-chunks.json`, `s22-server-commands.json`, mcproxy
+JSONL трассы; на MineRust дополнительно включается `MINECRAFT_SESSION_TRACE` и
+`RUST_LOG=net=debug` для логов центра, окна, `teleport_id` и чанковых пакетов.
+Сравнить в отчётах нужно повторный `/tp` подряд и перемещения между spawn, целью
+игрока и координатами вне начальной зоны. Серверный код до сравнения этих двух
+прогонов не меняется. Ходьба после телепорта проверяется на 20–30 блоков;
+неуспешный ходовой замер нельзя считать PASS.
+
+**Геометрия S22:** шаблонный мир — это океан с холмами (read-only сканирование
+1224 чанков не нашло ни одного ровного 36-блочного коридора), поэтому сценарий
+строит каменную плиту (`geometry` в `s22-teleport-chunks.json`, верх y=182 —\nна 4 блока выше максимума рельефа в зоне плиты y=178; плита на y=145\nоказалась внутри горы, и ходьба в прогоне vanilla r3 прошла 0.20 блока) за
+пределами начального окна. На MineRust плита подаётся на старте через
+`-OursDevGeometry` (harness сам подставляет путь `<RunDir>\s22-dev-geometry.txt`,
+если флаг не передан); на ванили те же команды выполняются после входа клиента
+через консоль: сначала `forceload add` (блоковые координаты из
+`forceloadBlocks` — ванильный `/forceload add` принимает блоки и сам переводит
+их в чанки; в прогоне r2 передача чанковых координат замарковала `[1,-1]..[1,0]`
+и оба `fill` упали с `That position is not loaded`), затем `fill`. Цели
+телепортов (`insideTarget`, `farTarget`, `farTarget2`, `walkTarget`) задаются в
+том же JSON и проверяются на достижение позиции.
+
+Свежий позиционный старт: для ours-прогона S22 harness автоматически берёт
+`-OursSaveDir <RunDir>\save`, чтобы join-поза совпадала с ванилью (обе —
+world spawn `(96.5,145,-31.5)`), а не повторяла сохранённую позу прошлого
+прогона внутри ствола дерева.
+
+**Конфигурация mcproxy:** перед запуском `mcproxy.exe` переменная
+`MINECRAFT_SERVER_TOML` должна указывать на полный, валидный `server.toml` со
+всеми обязательными полями конфигурации MineRust, включая `motd`, а также с
+правильными путями к `vanilla_server_jar`, `vanilla_server_dir` и
+`packets_report`. Не указывайте урезанный файл только с `listen` и путями:
+`mcproxy` загружает его как полную конфигурацию приложения и завершится с
+ошибкой `missing field motd`. В тестовом harness mcproxy получает полный
+рабочий `server.toml` проекта; его upstream-порт по-прежнему читает из
+`vanilla_server_dir/server.properties`. Значение `motd` по умолчанию в
+конфигурации mcproxy отдельно не менялось.
 У нашего сервера нет RCON и playerdata, поэтому `save-all flush` и `gamemode`
 в этом режиме пропускаются с явной записью пробела в отчёт, а join-gate идёт по
 self-`observe` (`inGame`), а не по логу ванили.

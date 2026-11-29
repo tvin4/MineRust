@@ -169,6 +169,14 @@ function Start-OursServer {
 	$startInfo.RedirectStandardInput = $true
 	$startInfo.RedirectStandardOutput = $true
 	$startInfo.RedirectStandardError = $true
+	if ($Scenarios -contains 's22') {
+		$script:s22DiagnosticTrace = Join-Path $RunDir ("ours-session-{0:d2}.json" -f $generation)
+		$startInfo.EnvironmentVariables['MINECRAFT_SESSION_TRACE'] = $script:s22DiagnosticTrace
+		$startInfo.EnvironmentVariables['RUST_LOG'] = 'net=debug'
+	} else {
+		$startInfo.EnvironmentVariables.Remove('MINECRAFT_SESSION_TRACE')
+		$startInfo.EnvironmentVariables.Remove('RUST_LOG')
+	}
 	$process = New-Object System.Diagnostics.Process
 	$process.StartInfo = $startInfo
 	if (-not $process.Start()) { throw "could not start ours generation $generation" }
@@ -513,7 +521,28 @@ function Start-Stand {
 				$config = $config.TrimEnd() + "`r`nops = [$items]`r`n"
 			}
 		}
+		if ($Scenarios -contains 's22') {
+			$s22Scenario = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's22-*.json' | Select-Object -First 1
+			if (-not $s22Scenario) { throw 'S22 scenario file is missing' }
+			$s22Nick = [string](Get-Content $s22Scenario.FullName -Raw | ConvertFrom-Json).playerA
+			$opsMatch = [regex]::Match($config, '(?m)^ops\s*=\s*\[([^\]]*)\]')
+			$opsNames = @()
+			if ($opsMatch.Success -and $opsMatch.Groups[1].Value.Trim()) {
+				$opsNames = @([regex]::Matches($opsMatch.Groups[1].Value, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+			}
+			if ($s22Nick -notin $opsNames) { $opsNames += $s22Nick }
+			$opsItems = ($opsNames | ForEach-Object { '"' + $_ + '"' }) -join ', '
+			if ($config -match '(?m)^ops\s*=') {
+				$config = $config -replace '(?m)^ops\s*=.*$', "ops = [$opsItems]"
+			} else {
+				$config = $config.TrimEnd() + "`r`nops = [$opsItems]`r`n"
+			}
+		}
 		$config | Set-Content $oursConfig -Encoding utf8
+		$script:oursConfigViewDistance = 10
+		if ($config -match '(?m)^view_distance\s*=\s*(\d+)') {
+			$script:oursConfigViewDistance = [int]$Matches[1]
+		}
 		$null = Start-OursServer
 	}
 	for ($i = 0; $i -lt 120; $i++) {
@@ -530,10 +559,19 @@ function Start-Stand {
 			Start-Sleep -Seconds 1
 		}
 	}
-	Start-Process -FilePath $mcproxyExe -ArgumentList '--listen', '127.0.0.1:25565', '--out', $traceDir `
-		-RedirectStandardOutput (Join-Path $RunDir 'mcproxy-live.log') `
-		-RedirectStandardError (Join-Path $RunDir 'mcproxy-err.log') -PassThru |
-		ForEach-Object { $script:mcproxyPid = $_.Id }
+	if (-not (Test-Path -LiteralPath $repoServerToml)) {
+		throw "mcproxy requires the full server config at '$repoServerToml'"
+	}
+	$previousServerToml = $env:MINECRAFT_SERVER_TOML
+	try {
+		$env:MINECRAFT_SERVER_TOML = $repoServerToml
+		Start-Process -FilePath $mcproxyExe -ArgumentList '--listen', '127.0.0.1:25565', '--out', $traceDir `
+			-RedirectStandardOutput (Join-Path $RunDir 'mcproxy-live.log') `
+			-RedirectStandardError (Join-Path $RunDir 'mcproxy-err.log') -PassThru |
+			ForEach-Object { $script:mcproxyPid = $_.Id }
+	} finally {
+		$env:MINECRAFT_SERVER_TOML = $previousServerToml
+	}
 	Start-Sleep -Seconds 2
 }
 
@@ -1089,6 +1127,293 @@ function Wait-ObserverChunksStable {
 		loadedChunks = $last
 		reads = $reads
 	}
+}
+
+# --- S22: teleport and client-observed chunk streaming diagnostics ---------
+# The server-side command path is used on both servers. Client cache counts are
+# read only through the mod's public observe API; mcproxy traces supply packet
+# order and payloads after both connections are closed.
+function Get-S22Observe {
+	param([int]$Port, [string]$Id)
+	$response = Invoke-TestCmd $Port (New-ObserveCmd $Id) 8000
+	if (-not $response.ok -or -not $response.result.inGame) {
+		throw "S22 observe failed on port ${Port}: $($response.error)"
+	}
+	return $response.result
+}
+
+function Wait-S22ChunksStable {
+	param([int]$Port, [string]$Label, [int]$TimeoutSec, [int]$PollMs, $Samples)
+	$deadline = (Get-Date).AddSeconds($TimeoutSec)
+	$previous = -1
+	$stable = 0
+	$last = $null
+	while ((Get-Date) -lt $deadline) {
+		$last = Get-S22Observe $Port ("s22-{0}-poll-{1}" -f $Label, $Samples.Count)
+		$Samples.Add([PSCustomObject]@{
+			phase = $Label; at = (Get-Date).ToString('o'); x = [double]$last.pos.x
+			y = [double]$last.pos.y; z = [double]$last.pos.z; loadedChunks = [int]$last.loadedChunks
+		}) | Out-Null
+		if ([int]$last.loadedChunks -eq $previous) { $stable++ } else { $stable = 0 }
+		$previous = [int]$last.loadedChunks
+		if ($stable -ge 3) {
+			$last | Add-Member -NotePropertyName chunkCountStable -NotePropertyValue $true -Force
+			return $last
+		}
+		Start-Sleep -Milliseconds $PollMs
+	}
+	if ($last) { $last | Add-Member -NotePropertyName chunkCountStable -NotePropertyValue $false -Force }
+	return $last
+}
+
+function Wait-S22Position {
+	param([int]$Port, [string]$Label, [double]$X, [double]$Y, [double]$Z,
+		[int]$TimeoutSec, [int]$PollMs, $Samples)
+	$deadline = (Get-Date).AddSeconds($TimeoutSec)
+	$last = $null
+	while ((Get-Date) -lt $deadline) {
+		$last = Get-S22Observe $Port ("s22-{0}-poll-{1}" -f $Label, $Samples.Count)
+		$Samples.Add([PSCustomObject]@{
+			phase = $Label; at = (Get-Date).ToString('o'); x = [double]$last.pos.x
+			y = [double]$last.pos.y; z = [double]$last.pos.z; loadedChunks = [int]$last.loadedChunks
+		}) | Out-Null
+		if ([Math]::Abs([double]$last.pos.x - $X) -le 0.1 -and
+			[Math]::Abs([double]$last.pos.y - $Y) -le 0.1 -and
+			[Math]::Abs([double]$last.pos.z - $Z) -le 0.1) {
+			$last | Add-Member -NotePropertyName positionReached -NotePropertyValue $true -Force
+			return $last
+		}
+		Start-Sleep -Milliseconds $PollMs
+	}
+	if ($last) { $last | Add-Member -NotePropertyName positionReached -NotePropertyValue $false -Force }
+	return $last
+}
+
+function Send-S22Teleport {
+	param([string]$Id, [string]$Command)
+	$before = Get-Date
+	# Both targets take the same wire path: TpA's own chat command through the
+	# mod's control port (S21's New-CommandCmd). Vanilla's console cannot run
+	# a coordinate `/tp` at all — run 2026-11-29 vanilla r2 got seven
+	# "An entity is required to run this command here" and zero teleports —
+	# while a player source works on both servers and keeps the serverbound
+	# side of the trace identical for the comparison.
+	$reply = Invoke-TestCmd $script:s22ControlPort (New-CommandCmd $Id $Command)
+	$sent = $reply.ok -and $reply.result.sent
+	$errorText = [string]$reply.error
+	$serverSide = $false
+	Add-Check $script:s22Result ("S22 /{0} command sent" -f $Command) ([bool]$sent) `
+		("serverSide={0} sent={1} error={2}" -f $serverSide, $sent, $errorText)
+	$script:s22Marks.Add([PSCustomObject]@{ command = $Command; at = $before; phase = $Id; serverSide = $serverSide }) | Out-Null
+	$script:s22ServerMarks.Add([PSCustomObject]@{ command = $Command; at = $before.ToString('o'); phase = $Id; serverSide = $serverSide }) | Out-Null
+	return [bool]$sent
+}
+
+function Invoke-S22 {
+	param($Cfg, $Result)
+	$script:s22Result = $Result
+	$portA = [int]$Cfg.controlPortA
+	$portB = [int]$Cfg.controlPortB
+	$nickA = [string]$Cfg.playerA
+	$nickB = [string]$Cfg.playerB
+	$pollMs = [int]$Cfg.pollMs
+	$timeout = [int]$Cfg.settleTimeoutSec
+	$script:s22Samples = New-Object System.Collections.ArrayList
+	$script:s22Marks = New-Object System.Collections.ArrayList
+	if ($isVanilla) { $script:s22DiagnosticTrace = $null }
+	$script:s22ServerMarks = New-Object System.Collections.ArrayList
+	$script:s22ControlPort = $portA
+
+	if ($isVanilla) {
+		$runnerLevel = [Math]::Max(0, $VanillaOpsLevel)
+		if ([int]$Cfg.opLevel -ne $runnerLevel -or $VanillaOpsPlayer -ne $nickA) {
+			Add-Check $Result 'S22 vanilla operator configuration matches the scenario' $false `
+				("scenario={0} runner={1} player='{2}' expected='{3}'" -f $Cfg.opLevel, $runnerLevel, $VanillaOpsPlayer, $nickA)
+			return
+		}
+	}
+	$start = Get-Date
+	$null = Start-Client $nickA $portA $start
+	$aTrace = Get-FreshTrace $start
+	$null = Start-Client $nickB $portB (Get-Date)
+	$bTrace = Get-FreshTrace $start
+	if (-not $aTrace -or -not $bTrace) {
+		Add-Check $Result 'S22 both client traces exist' $false ("A={0} B={1}" -f $aTrace, $bTrace)
+		return
+	}
+	if ($isVanilla) {
+		Invoke-VanillaConsole ("say S22_START target=$Target traces=$($aTrace.Name),$($bTrace.Name)") | Out-Null
+	}
+	$initial = Wait-S22ChunksStable $portA 'initial' $timeout $pollMs $script:s22Samples
+	$observerInitial = Wait-S22ChunksStable $portB 'observer-initial' $timeout $pollMs $script:s22Samples
+	Add-Check $Result 'S22 initial client chunk windows settle' `
+		($initial.loadedChunks -gt 0 -and $observerInitial.loadedChunks -gt 0 -and
+		 $initial.chunkCountStable -and $observerInitial.chunkCountStable) `
+		("A loadedChunks={0} stable={1}; B loadedChunks={2} stable={3}" -f `
+			$initial.loadedChunks, $initial.chunkCountStable, $observerInitial.loadedChunks, $observerInitial.chunkCountStable)
+	$startX = [double]$initial.pos.x
+	$startY = [double]$initial.pos.y
+	$startZ = [double]$initial.pos.z
+	$startChunkX = [int][Math]::Floor($startX / 16.0)
+	$startChunkZ = [int][Math]::Floor($startZ / 16.0)
+	# Step 26a: build the stone pad (geometry from the scenario file) before any
+	# teleport uses it. The pad chunks are outside the initial window, so this
+	# does not disturb the settle counts above. Ours receives the same commands
+	# at startup through -OursDevGeometry; vanilla has no pre-start hook and
+	# builds over its console now that a client is connected (S10 pattern:
+	# forceload first, /fill needs the chunks loaded).
+	$geometry = @($Cfg.geometry)
+	if ($isVanilla) {
+		# Vanilla's `/forceload add` takes BLOCK positions (run r2 sent chunk
+		# coordinates and the server force-loaded [1,-1]..[1,0] instead of
+		# chunks 17..21, so both fills failed with "not loaded").
+		$fl = @($Cfg.forceloadBlocks)
+		if ($fl.Count -eq 4) {
+			Invoke-VanillaConsole ("forceload add {0} {1} {2} {3}" -f $fl[0], $fl[1], $fl[2], $fl[3]) | Out-Null
+			Start-Sleep -Milliseconds 1500
+		}
+		foreach ($cmd in $geometry) {
+			Invoke-VanillaConsole $cmd | Out-Null
+			$script:s22ServerMarks.Add([PSCustomObject]@{ command = $cmd; at = (Get-Date).ToString('o'); phase = 'geometry'; serverSide = $true }) | Out-Null
+		}
+		Start-Sleep -Seconds 2
+		$script:s7Facts.Add("S22 vanilla geometry built: $($geometry -join '; ')")
+	} elseif ($OursDevGeometry) {
+		$script:s7Facts.Add("S22 dev geometry applied at startup: $OursDevGeometry ($($geometry.Count) commands: $($geometry -join '; '))")
+	} else {
+		Add-Check $Result 'S22 dev geometry is available on our server' $false `
+			'the runner defaults -OursDevGeometry into the run directory for s22; pass it explicitly to override'
+		try { $null = Invoke-TestCmd $portA (New-SessionCmd 's22-geometry-off' 'disconnect') } catch { }
+		try { $null = Invoke-TestCmd $portB (New-SessionCmd 's22-geometry-offb' 'disconnect') } catch { }
+		Start-Sleep -Seconds 3
+		return
+	}
+	# The far target must be outside the initial chunk window; otherwise the
+	# scenario would not exercise streaming at all (template-only worlds made
+	# "far" targets void in earlier runs, so the pad is built explicitly).
+	$farCfg = $Cfg.farTarget
+	$farChunkX = [int][Math]::Floor([double]$farCfg.x / 16.0)
+	$farChunkZ = [int][Math]::Floor([double]$farCfg.z / 16.0)
+	$viewDistance = [int]$Cfg.viewDistance
+	$farOutside = ([Math]::Abs($farChunkX - $startChunkX) -gt $viewDistance) -or
+		([Math]::Abs($farChunkZ - $startChunkZ) -gt $viewDistance)
+	Add-Check $Result 'S22 far target lies outside the initial chunk window' $farOutside `
+		("far chunk=({0},{1}); start chunk=({2},{3}); viewDistance={4}" -f `
+			$farChunkX, $farChunkZ, $startChunkX, $startChunkZ, $viewDistance)
+	# Coordinate teleport inside the current chunk, followed by polling. The
+	# target stands on the oak crown next to the spawn (leaves top y=144),
+	# which a read-only block probe confirmed as a stable, clear pose.
+	$insideCfg = $Cfg.insideTarget
+	$insideX = [double]$insideCfg.x
+	$insideY = [double]$insideCfg.y
+	$insideZ = [double]$insideCfg.z
+	$inside = 'tp ' + ([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', $insideX)) + ' ' + `
+		([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', $insideY)) + ' ' + `
+		([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', $insideZ))
+	$insideSent = Send-S22Teleport 's22-tp-inside' $inside
+	$insideObs = Wait-S22Position $portA 'inside-coordinate' $insideX $insideY $insideZ $timeout $pollMs $script:s22Samples
+	Add-Check $Result 'S22 coordinate teleport inside same chunk window settles' `
+		($insideSent -and $insideObs.positionReached -and $insideObs.loadedChunks -gt 0) `
+		("sent={0}; position=({1:0.00},{2:0.00},{3:0.00}) loadedChunks={4}" -f `
+			$insideSent, $insideObs.pos.x, $insideObs.pos.y, $insideObs.pos.z, $insideObs.loadedChunks)
+	# Player-target teleport must use the server command, not client-local tp.
+	$nearCommand = 'tp ' + $nickB
+	$playerSent = Send-S22Teleport 's22-tp-player' $nearCommand
+	$playerObs = Wait-S22Position $portA 'player-target' ([double]$observerInitial.pos.x) ([double]$observerInitial.pos.y) ([double]$observerInitial.pos.z) $timeout $pollMs $script:s22Samples
+	Add-Check $Result 'S22 /tp <player> settles to target position' `
+		($playerSent -and $playerObs.positionReached -and [Math]::Abs([double]$playerObs.pos.x - [double]$observerInitial.pos.x) -le 2.0 -and
+		 [Math]::Abs([double]$playerObs.pos.z - [double]$observerInitial.pos.z) -le 2.0) `
+		("sent={0}; A=({1:0.00},{2:0.00},{3:0.00}) B=({4:0.00},{5:0.00},{6:0.00}) loadedChunks={7}" -f `
+			$playerSent, $playerObs.pos.x, $playerObs.pos.y, $playerObs.pos.z, $observerInitial.pos.x, $observerInitial.pos.y, $observerInitial.pos.z, $playerObs.loadedChunks)
+	# Two immediate far teleports probe command/ack ordering and cache progress.
+	# Both land on the built pad outside the initial window (chunk 19,-4 and
+	# 19,0 vs the start window around chunk 6,-2 at viewDistance 10).
+	$farX = [double]$Cfg.farTarget.x
+	$farY = [double]$Cfg.farTarget.y
+	$farZ = [double]$Cfg.farTarget.z
+	$farCommand = 'tp ' + ([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', $farX)) + ' ' + `
+		([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', $farY)) + ' ' + `
+		([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', $farZ))
+	$farSent1 = Send-S22Teleport 's22-tp-far-1' $farCommand
+	Start-Sleep -Milliseconds 100
+	$secondFarX = [double]$Cfg.farTarget2.x
+	$secondFarY = [double]$Cfg.farTarget2.y
+	$secondFarZ = [double]$Cfg.farTarget2.z
+	$secondFarCommand = 'tp ' + ([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', $secondFarX)) + ' ' + `
+		([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', $secondFarY)) + ' ' + `
+		([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', $secondFarZ))
+	$farSent2 = Send-S22Teleport 's22-tp-far-2' $secondFarCommand
+	$farX = $secondFarX
+	$farY = $secondFarY
+	$farZ = $secondFarZ
+	$farObs = Wait-S22Position $portA 'far-coordinate' $farX $farY $farZ $timeout $pollMs $script:s22Samples
+	Add-Check $Result 'S22 repeated coordinate teleports leave client at target position' `
+		($farSent1 -and $farSent2 -and $farObs.positionReached -and $farObs.loadedChunks -gt 0) `
+		("sent1={0} sent2={1}; target=({2:0.0},{3:0.0}) observed=({4:0.00},{5:0.00},{6:0.00}) loadedChunks={7}" -f `
+			$farSent1, $farSent2, $farX, $farZ, $farObs.pos.x, $farObs.pos.y, $farObs.pos.z, $farObs.loadedChunks)
+	# Return to the known generated spawn area, then teleport onto the pad for
+	# the movement test: walking at the spawn would cross the oak crown (run
+	# 2026-11-21_1253 recorded distance=0 there), while the pad is flat stone.
+	$spawnCommand = 'tp ' + ([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', $startX)) + ' ' + `
+		([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', $startY)) + ' ' + `
+		([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', $startZ))
+	$backSent = Send-S22Teleport 's22-tp-back-to-spawn' $spawnCommand
+	$backObs = Wait-S22Position $portA 'back-to-spawn' $startX $startY $startZ $timeout $pollMs $script:s22Samples
+	Add-Check $Result 'S22 teleport back to initial area acknowledged' `
+		($backSent -and $backObs.positionReached -and [Math]::Abs([double]$backObs.pos.x - $startX) -le 0.1) `
+		("sent={0}; initialX={1:0.00}; observedX={2:0.00}; loadedChunks={3}" -f `
+			$backSent, $startX, $backObs.pos.x, $backObs.loadedChunks)
+	$walkCfg = $Cfg.walkTarget
+	$walkTx = [double]$walkCfg.x
+	$walkTy = [double]$walkCfg.y
+	$walkTz = [double]$walkCfg.z
+	$walkTpCommand = 'tp ' + ([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', $walkTx)) + ' ' + `
+		([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', $walkTy)) + ' ' + `
+		([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', $walkTz))
+	$walkTpSent = Send-S22Teleport 's22-tp-walk-start' $walkTpCommand
+	$walkStart = Wait-S22Position $portA 'walk-start' $walkTx $walkTy $walkTz $timeout $pollMs $script:s22Samples
+	Add-Check $Result 'S22 teleport to the walk start on the pad acknowledged' `
+		($walkTpSent -and $walkStart.positionReached -and $walkStart.loadedChunks -gt 0) `
+		("sent={0}; target=({1:0.00},{2:0.00},{3:0.00}); observed=({4:0.00},{5:0.00},{6:0.00}); loadedChunks={7}" -f `
+			$walkTpSent, $walkTx, $walkTy, $walkTz, $walkStart.pos.x, $walkStart.pos.y, $walkStart.pos.z, $walkStart.loadedChunks)
+	# Then exercise the real client input path for 6.5 seconds.
+	$null = Invoke-TestCmd $portA (New-KeyCmd 's22-walk-down' 'up' 'down')
+	Start-Sleep -Milliseconds 6500
+	$walkEnd = Get-S22Observe $portA 's22-walk-end'
+	$null = Invoke-TestCmd $portA (New-KeyCmd 's22-walk-release' 'up' 'up')
+	$dx = [double]$walkEnd.pos.x - [double]$walkStart.pos.x
+	$dz = [double]$walkEnd.pos.z - [double]$walkStart.pos.z
+	$walkDistance = [Math]::Sqrt(($dx * $dx) + ($dz * $dz))
+	$walkObs = $walkEnd
+	Add-Check $Result 'S22 walk 20-30 blocks after teleport advances client position' `
+		($walkDistance -ge 20.0 -and $walkDistance -le 30.0 -and $walkObs.loadedChunks -gt 0) `
+		("distance={0:0.00} blocks; before=({1:0.00},{2:0.00},{3:0.00}) after=({4:0.00},{5:0.00},{6:0.00}) loadedChunks={7}" -f `
+			$walkDistance, $walkStart.pos.x, $walkStart.pos.y, $walkStart.pos.z, $walkEnd.pos.x, $walkEnd.pos.y, $walkEnd.pos.z, $walkObs.loadedChunks)
+	$script:s22ServerMarks.Add([PSCustomObject]@{ command = 'walk 20-30 blocks after teleport'; at = (Get-Date).ToString('o'); phase = 'walk-after-teleport'; distance = $walkDistance }) | Out-Null
+	try { $null = Invoke-TestCmd $portA (New-SessionCmd 's22-disconnect-a' 'disconnect') } catch { }
+	try { $null = Invoke-TestCmd $portB (New-SessionCmd 's22-disconnect-b' 'disconnect') } catch { }
+	Start-Sleep -Seconds 3
+	$aRows = @(Read-TraceMatches $aTrace.FullName @('minecraft:player_position','minecraft:set_chunk_cache_center','minecraft:forget_level_chunk','minecraft:chunk_batch_start','minecraft:level_chunk_with_light','minecraft:chunk_batch_finished','minecraft:chunk_batch_received','minecraft:chat_command','minecraft:chat_command_signed','minecraft:move_player_pos','minecraft:move_player_pos_rot','minecraft:accept_teleportation'))
+	$bRows = @(Read-TraceMatches $bTrace.FullName @('minecraft:set_chunk_cache_center','minecraft:forget_level_chunk','minecraft:chunk_batch_start','minecraft:level_chunk_with_light','minecraft:chunk_batch_finished'))
+	$script:s22Samples | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $RunDir 's22-client-chunks.json') -Encoding utf8
+	$script:s22ServerMarks | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $RunDir 's22-server-commands.json') -Encoding utf8
+	if ($isVanilla) { Invoke-VanillaConsole 'say S22_REPORT complete' | Out-Null }
+	$script:s7Facts.Add(("S22 target={0} traces A={1} B={2} serverDiagnostic={3}" -f $Target, $aTrace.Name, $bTrace.Name, $script:s22DiagnosticTrace)) | Out-Null
+	foreach ($label in @('minecraft:player_position','minecraft:set_chunk_cache_center','minecraft:forget_level_chunk','minecraft:chunk_batch_start','minecraft:level_chunk_with_light','minecraft:chunk_batch_finished')) {
+		$countA = @($aRows | Where-Object { $_.name -eq $label -and $_.dir -eq 'clientbound' }).Count
+		$countB = @($bRows | Where-Object { $_.name -eq $label -and $_.dir -eq 'clientbound' }).Count
+		$script:s7Facts.Add(("S22 packets {0}: A={1} B={2}" -f $label, $countA, $countB)) | Out-Null
+	}
+	$tpRows = @($aRows | Where-Object { $_.dir -eq 'clientbound' -and $_.name -eq 'minecraft:player_position' })
+	$centers = @($aRows | Where-Object { $_.dir -eq 'clientbound' -and $_.name -eq 'minecraft:set_chunk_cache_center' })
+	$forgets = @($aRows | Where-Object { $_.dir -eq 'clientbound' -and $_.name -eq 'minecraft:forget_level_chunk' })
+	Add-Check $Result 'S22 trace has server teleports and cache-center updates' `
+		($tpRows.Count -ge 4 -and $centers.Count -ge 2) `
+		("player_position={0}; set_center={1}; forget={2}; chunk_packets={3}; serverDiagnostic={4}" -f `
+			$tpRows.Count, $centers.Count, $forgets.Count, @($aRows | Where-Object { $_.name -eq 'minecraft:level_chunk_with_light' }).Count, $script:s22DiagnosticTrace)
+	$Result | Add-Member -NotePropertyName clientSamples -NotePropertyValue @($script:s22Samples) -Force
+	$Result | Add-Member -NotePropertyName serverCommands -NotePropertyValue @($script:s22ServerMarks) -Force
+	$Result | Add-Member -NotePropertyName serverDiagnosticTrace -NotePropertyValue $script:s22DiagnosticTrace -Force
 }
 
 # --- S5: sneak and sprint flags seen by B (stage 10, encoder B reference) ---
@@ -1987,6 +2312,16 @@ function Write-DevGeometryFile {
 		if (-not $scenarioFile) { throw "no $id scenario file to build the geometry from" }
 		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
 		foreach ($cmd in (Get-PlacementGeometry $cfg)) { $lines.Add([string]$cmd) }
+	}
+	if ($Scenarios -contains 's22') {
+		# Step 26a: the walk pad sits outside the initial chunk window, and the
+		# template world has no walkable land corridor (read-only scan:
+		# 0 corridors over 1224 chunks), so both targets build the same stone
+		# pad - ours from this file at startup, vanilla over its console.
+		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's22-*.json' | Select-Object -First 1
+		if (-not $scenarioFile) { throw 'no s22 scenario file to build the geometry from' }
+		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
+		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
 	if ($lines.Count -eq 0) { throw 'no dev geometry for the selected scenarios' }
 	$lines | Set-Content -LiteralPath $Path -Encoding utf8
@@ -5089,7 +5424,12 @@ $allResults = @()
 try {
 	Prepare-RunWorld
 	$s16Requested = (($Scenarios -contains 's16a') -or ($Scenarios -contains 's16b') -or ($Scenarios -contains 's18'))
-	if (-not $isVanilla -and (($Scenarios -contains 's13') -or ($Scenarios -contains 's13-stop') -or ($Scenarios -contains 's13-gamemode') -or $s16Requested)) {
+	# Step 26a: S22 must join both targets at the same fresh pose (the world
+	# spawn), so its player root is per-run too - a shared save root replays
+	# the previous run's teleport landing (inside a tree in run
+	# 2026-11-21_1253) and makes ours and vanilla start in different places.
+	$s22Requested = ($Scenarios -contains 's22')
+	if (-not $isVanilla -and (($Scenarios -contains 's13') -or ($Scenarios -contains 's13-stop') -or ($Scenarios -contains 's13-gamemode') -or $s16Requested -or $s22Requested)) {
 		# РЁР°Рі 19a: the player save root lives inside the run directory. The
 		# gamemode variant reuses the directory of the preceding s13 run, so
 		# its file (with the patched mode) is still there.
@@ -5116,7 +5456,12 @@ try {
 		Write-Host ("save root: {0} (player autosave {1}, world autosave {2}, ignore mismatch '{3}')" -f `
 			$OursSaveDir, $OursAutosaveTicks, $OursWorldAutosaveTicks, $OursSaveIgnoreWorldMismatch)
 	}
-	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18'))) {
+	# Step 26a: S22 always needs the pad geometry on our server; default the
+	# path inside the run directory when the caller did not pass one.
+	if (-not $isVanilla -and (-not $OursDevGeometry) -and ($Scenarios -contains 's22')) {
+		$OursDevGeometry = Join-Path $RunDir 's22-dev-geometry.txt'
+	}
+	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22'))) {
 		Write-DevGeometryFile $OursDevGeometry
 	}
 	Start-Stand
@@ -5176,6 +5521,7 @@ try {
 			's21-nonop' { Invoke-S21 $cfg $result }
 			's21-l2' { Invoke-S21 $cfg $result }
 			's21-l4' { Invoke-S21 $cfg $result }
+			's22' { Invoke-S22 $cfg $result }
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}
 		Stop-ClientByName $cfg.playerA

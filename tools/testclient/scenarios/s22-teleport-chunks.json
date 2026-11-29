@@ -1,0 +1,23 @@
+{
+  "id": "s22",
+  "title": "teleport chunk streaming diagnostics (step 26a)",
+  "playerA": "TpA",
+  "playerB": "TpB",
+  "controlPortA": 25571,
+  "controlPortB": 25572,
+  "settleMs": 900,
+  "opLevel": 2,
+  "viewDistance": 10,
+  "pollMs": 250,
+  "settleTimeoutSec": 30,
+  "insideTarget": { "x": 100.5, "y": 145.0, "z": -31.5 },
+  "farTarget": { "x": 312.5, "y": 183.0, "z": -56.5 },
+  "farTarget2": { "x": 312.5, "y": 183.0, "z": 7.5 },
+  "walkTarget": { "x": 312.5, "y": 183.0, "z": -56.5 },
+  "forceloadBlocks": [280, -88, 344, 16],
+  "geometry": [
+    "fill 280 182 -88 344 182 -36 minecraft:stone",
+    "fill 280 182 -35 344 182 16 minecraft:stone"
+  ],
+  "geometryNotes": "The template world is ocean plus hills: a read-only scan found no 36-block land corridor, so the walk surface is a built stone pad (top y=182, feet y=183). Pad spans chunks 17..21 x -6..1, outside the initial window of a player spawning at chunk 6,-2 with viewDistance 10. The pad sits above the terrain: a full block-by-block scan of the pad footprint (x 280..344, z -88..16) found a maximum ground height of y=178 (snow on hills), so an earlier pad at y=145 was buried inside the mountain and the walk test moved only 0.20 blocks (vanilla run r3). Walk start (312.5,-56.5) crosses at least two chunk boundaries in 27 blocks in every cardinal direction and stays on the pad for a 45-degree walk. forceloadBlocks are BLOCK coordinates covering the same chunks (17..21, -6..1): vanilla's /forceload add converts blocks to chunks, and passing chunk coordinates in run r2 force-loaded [1,-1]..[1,0] instead, leaving both fills unloaded."
+}
