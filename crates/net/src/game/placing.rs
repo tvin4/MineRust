@@ -235,6 +235,13 @@ pub(super) fn place<W: std::io::Write>(
         );
         return;
     }
+    // Right-clicking a trapdoor toggles it, with or without an item in hand
+    // (the S26b tg-* cases): block interaction comes before placement, but
+    // still after the reach check above.
+    if is_trapdoor(blocks, hit_state) {
+        toggle_trapdoor(scheduler, id, position, hit_state, blocks, store, sequence);
+        return;
+    }
     if occupied(scheduler, target) {
         // The S24b own-cell case: the client predicts the block, vanilla
         // refuses and corrects both cells.
@@ -286,12 +293,17 @@ pub(super) fn place<W: std::io::Write>(
         player.position().yaw,
         target,
         target_state,
+        clicked_replaceable,
     ) else {
         ack(scheduler, id, sequence);
         return;
     };
     match store.set_block(target.x, target.y, target.z, new_state) {
         Ok(_) => {
+            // A new stair can change the shape of its horizontal neighbours;
+            // write those before announcing, so the actor's own reads agree.
+            let neighbour_updates =
+                recompute_stair_neighbours(store, blocks, target, target_state, new_state);
             // The S24b answer order: the hit cell, the cell the client's
             // prediction sized up (the clicked face's neighbour), then the
             // actual destination, then the ack. When the destination is the
@@ -318,6 +330,7 @@ pub(super) fn place<W: std::io::Write>(
                 predicted_after,
                 target,
                 new_state,
+                &neighbour_updates,
                 sequence,
             );
         }
@@ -375,6 +388,7 @@ fn placed_state(
     yaw: f32,
     target: Position,
     target_state: i32,
+    clicked_replaceable: bool,
 ) -> Option<i32> {
     let default = blocks.default_id(name)?;
     let properties = blocks.properties(default).cloned().unwrap_or_default();
@@ -387,7 +401,14 @@ fn placed_state(
     }
     if name.ends_with("_stairs") {
         let facing = facing_of_yaw(yaw);
-        let half = if cursor_y < 0.5 { "bottom" } else { "top" };
+        // SOURCE: S26b. A stair clicked from above is `bottom`, from below is
+        // `top`; only a horizontal click uses the cursor height (`> 0.5`).
+        let half = match face {
+            0 => "top",
+            1 => "bottom",
+            _ if cursor_y > 0.5 => "top",
+            _ => "bottom",
+        };
         overrides.insert("facing".to_owned(), facing.to_owned());
         overrides.insert("half".to_owned(), half.to_owned());
         overrides.insert(
@@ -395,10 +416,120 @@ fn placed_state(
             stair_shape(blocks, lookup, target, facing, half).to_owned(),
         );
     }
+    if name.ends_with("_trapdoor") && properties.contains_key("open") {
+        let (door_facing, door_half) =
+            trapdoor_facing_half(face, cursor_y, yaw, clicked_replaceable);
+        overrides.insert("facing".to_owned(), door_facing.to_owned());
+        overrides.insert("half".to_owned(), door_half.to_owned());
+        // A placed trapdoor always starts closed; only the toggle path opens it.
+        overrides.insert("open".to_owned(), "false".to_owned());
+    }
     if properties.contains_key("waterlogged") && blocks.is_water(target_state) {
         overrides.insert("waterlogged".to_owned(), "true".to_owned());
     }
     blocks.state_id_with_overrides(name, &overrides)
+}
+
+/// Toggles a trapdoor in place (right-click interaction, S26b `tg-*`).
+///
+/// Only `open` flips; facing, half, powered and waterlogged stay as they were.
+/// The actor sees the new state and the ack, every observer sees it once.
+fn toggle_trapdoor(
+    scheduler: &mut Scheduler,
+    actor: PlayerId,
+    position: Position,
+    hit_state: i32,
+    blocks: &BlockStates,
+    store: &ChunkStore,
+    sequence: i32,
+) {
+    let Some(name) = blocks.block_name(hit_state) else {
+        ack(scheduler, actor, sequence);
+        return;
+    };
+    let Some(mut properties) = blocks.properties(hit_state).cloned() else {
+        ack(scheduler, actor, sequence);
+        return;
+    };
+    let open = properties.get("open").map(String::as_str) == Some("true");
+    properties.insert("open".to_owned(), (!open).to_string());
+    let Some(new_state) = blocks.state_id(name, Some(&properties)) else {
+        ack(scheduler, actor, sequence);
+        return;
+    };
+    if store
+        .set_block(position.x, position.y, position.z, new_state)
+        .is_err()
+    {
+        ack(scheduler, actor, sequence);
+        return;
+    }
+    deliver(
+        scheduler,
+        actor,
+        ServerMessage::BlockUpdate {
+            position,
+            state: new_state,
+        },
+    );
+    announce_to_observers(scheduler, actor, position, new_state);
+    ack(scheduler, actor, sequence);
+}
+
+/// Re-computes the `shape` of the horizontal stair neighbours of a fresh
+/// placement and writes the ones that changed (vanilla's neighbour update).
+///
+/// SOURCE: the S26b trace. The shape of an already placed stair changes when a
+/// new stair lands beside it (`b-pair-ne` → `inner_left`, `b-pair-we` →
+/// `inner_right`, `a-pair-ns` → both inner shapes). Only stairs can change; any
+/// other neighbour is skipped. The return value lists the cells that were
+/// written so the caller can announce them.
+fn recompute_stair_neighbours(
+    store: &ChunkStore,
+    blocks: &BlockStates,
+    target: Position,
+    old_state: i32,
+    new_state: i32,
+) -> Vec<(Position, i32)> {
+    if !is_stairs_state(blocks, old_state) && !is_stairs_state(blocks, new_state) {
+        return Vec::new();
+    }
+    let mut changed = Vec::new();
+    for direction in ["north", "south", "west", "east"] {
+        let Some(cell) = shifted(target, direction, 1) else {
+            continue;
+        };
+        let Some(state) = store.block(cell.x, cell.y, cell.z) else {
+            continue;
+        };
+        let Some((facing, half)) = stairs_facing_half(blocks, state) else {
+            continue;
+        };
+        let shape = {
+            let lookup = |cell: Position| store.block(cell.x, cell.y, cell.z);
+            stair_shape(blocks, &lookup, cell, facing, half)
+        };
+        let Some(name) = blocks.block_name(state) else {
+            continue;
+        };
+        let Some(mut properties) = blocks.properties(state).cloned() else {
+            continue;
+        };
+        properties.insert("shape".to_owned(), shape.to_owned());
+        let Some(updated) = blocks.state_id(name, Some(&properties)) else {
+            continue;
+        };
+        if updated != state {
+            changed.push((cell, updated));
+        }
+    }
+    let mut applied = Vec::new();
+    for (cell, state) in changed {
+        if store.set_block(cell.x, cell.y, cell.z, state).is_ok() {
+            applied.push((cell, state));
+        }
+    }
+    applied
 }
 
 /// The `axis` a log-like block takes from the clicked face.
@@ -435,15 +566,20 @@ fn facing_of_yaw(yaw: f32) -> &'static str {
     }
 }
 
-/// The `shape` of a placed stair from its neighbours.
+/// The `shape` of a stair from its neighbours.
 ///
-/// SOURCE: the S24b table (`docs/BLOCK-PLACING.md` §3): a lone stair, a stair
-/// with a perpendicular neighbour in front **or** behind, are all `straight`;
-/// only a stair with both a front and a behind neighbour facing the same
-/// perpendicular direction moves off `straight`, and the measured case is
-/// `outer_left` (front and behind face the placed stair's counter-clockwise
-/// side). Everything else stays `straight` — vanilla's `inner_*` and
-/// `outer_right` cases are not measured and are recorded as debt.
+/// This follows vanilla `StairBlock.getStairShape`:
+/// - a perpendicular stair **in front** (the cell the stair faces) makes an
+///   `outer_*` shape, unless the cell on that neighbour's far side is a stair
+///   matching this one (the corner is filled);
+/// - otherwise a perpendicular stair **behind** makes an `inner_*` shape under
+///   the same side check;
+/// - anything else is `straight`.
+///
+/// SOURCE: the S26b vanilla table. The placed-stair cases measure the outer
+/// shapes (`b-north-e` → `outer_right`, `b-north-w` → `outer_left`); the inner
+/// shapes are measured as the re-computed shape of an already placed neighbour
+/// (`b-pair-ne`, `b-pair-we`, `a-*`) after the new stair changes its corner.
 fn stair_shape(
     blocks: &BlockStates,
     lookup: &dyn Fn(Position) -> Option<i32>,
@@ -451,26 +587,39 @@ fn stair_shape(
     facing: &str,
     half: &str,
 ) -> &'static str {
-    let Some(front) = shifted(target, facing, 1) else {
-        return "straight";
-    };
-    let Some(behind) = shifted(target, facing, -1) else {
-        return "straight";
-    };
-    let Some(front_state) = lookup(front) else {
-        return "straight";
-    };
-    let Some(behind_state) = lookup(behind) else {
-        return "straight";
-    };
-    let clockwise = counter_clockwise(facing);
-    if is_stairs_towards(blocks, front_state, half, clockwise)
-        && is_stairs_towards(blocks, behind_state, half, clockwise)
-    {
-        "outer_left"
-    } else {
-        "straight"
+    if let Some(front) = shifted(target, facing, 1) {
+        if let Some((front_facing, front_half)) =
+            lookup(front).and_then(|state| stairs_facing_half(blocks, state))
+        {
+            if front_half == half
+                && perpendicular(facing, front_facing)
+                && is_different_stairs(blocks, lookup, target, opposite(front_facing), facing, half)
+            {
+                return if front_facing == counter_clockwise(facing) {
+                    "outer_left"
+                } else {
+                    "outer_right"
+                };
+            }
+        }
     }
+    if let Some(behind) = shifted(target, facing, -1) {
+        if let Some((behind_facing, behind_half)) =
+            lookup(behind).and_then(|state| stairs_facing_half(blocks, state))
+        {
+            if behind_half == half
+                && perpendicular(facing, behind_facing)
+                && is_different_stairs(blocks, lookup, target, behind_facing, facing, half)
+            {
+                return if behind_facing == counter_clockwise(facing) {
+                    "inner_left"
+                } else {
+                    "inner_right"
+                };
+            }
+        }
+    }
+    "straight"
 }
 
 /// The cell `distance` steps from `position` along a horizontal `facing`.
@@ -499,21 +648,99 @@ fn counter_clockwise(facing: &str) -> &'static str {
     }
 }
 
-/// Whether `state` is a stair of the same half facing `facing`.
-fn is_stairs_towards(blocks: &BlockStates, state: i32, half: &str, facing: &str) -> bool {
-    let Some(name) = blocks.block_name(state) else {
-        return false;
-    };
+/// The `(facing, half)` of a stair state, or `None` for any other block.
+fn stairs_facing_half(blocks: &BlockStates, state: i32) -> Option<(&str, &str)> {
+    let name = blocks.block_name(state)?;
     if !name.ends_with("_stairs") {
-        return false;
+        return None;
     }
-    let Some(properties) = blocks.properties(state) else {
-        return false;
-    };
-    properties.get("half").is_some_and(|value| value == half)
-        && properties
-            .get("facing")
-            .is_some_and(|value| value == facing)
+    let properties = blocks.properties(state)?;
+    Some((
+        properties.get("facing")?.as_str(),
+        properties.get("half")?.as_str(),
+    ))
+}
+
+/// Whether the cell one step along `direction` is not a stair matching the
+/// placed stair's `facing` and `half` (vanilla `StairBlock.isDifferentStairs`).
+///
+/// Debt: vanilla also requires the same stair block type (oak vs stone); the
+/// S26b trace only uses `oak_stairs`, so any stair is treated as matching.
+fn is_different_stairs(
+    blocks: &BlockStates,
+    lookup: &dyn Fn(Position) -> Option<i32>,
+    target: Position,
+    direction: &str,
+    facing: &str,
+    half: &str,
+) -> bool {
+    let side = shifted(target, direction, 1).and_then(lookup);
+    match side.and_then(|state| stairs_facing_half(blocks, state)) {
+        Some((side_facing, side_half)) => side_facing != facing || side_half != half,
+        None => true,
+    }
+}
+
+/// Whether two horizontal directions lie on different axes.
+fn perpendicular(a: &str, b: &str) -> bool {
+    let along_z = |direction: &str| matches!(direction, "north" | "south");
+    along_z(a) != along_z(b)
+}
+
+/// The horizontal direction opposite to `facing`.
+fn opposite(facing: &str) -> &'static str {
+    match facing {
+        "north" => "south",
+        "south" => "north",
+        "west" => "east",
+        _ => "west",
+    }
+}
+
+/// The horizontal direction of a clicked face (`2..=5`).
+fn face_direction(face: i32) -> &'static str {
+    match face {
+        2 => "north",
+        3 => "south",
+        4 => "west",
+        _ => "east",
+    }
+}
+
+/// The `(facing, half)` a placed trapdoor takes.
+///
+/// SOURCE: the S26b trapdoor table:
+/// - a horizontal click on a non-replaceable cell uses the clicked face and the
+///   cursor height (`t-side-*`);
+/// - otherwise the facing is the opposite of the player's horizontal look and
+///   the half is `bottom` for an up click, `top` for a down click
+///   (`t-top-*`, `t-bottom`, `t-water`).
+fn trapdoor_facing_half(
+    face: i32,
+    cursor_y: f32,
+    yaw: f32,
+    clicked_replaceable: bool,
+) -> (&'static str, &'static str) {
+    if !clicked_replaceable && matches!(face, 2..=5) {
+        let half = if cursor_y < 0.5 { "bottom" } else { "top" };
+        return (face_direction(face), half);
+    }
+    let half = if face == 1 { "bottom" } else { "top" };
+    (opposite(facing_of_yaw(yaw)), half)
+}
+
+/// Whether `state` is a trapdoor (the block the toggle path handles).
+fn is_trapdoor(blocks: &BlockStates, state: i32) -> bool {
+    blocks
+        .block_name(state)
+        .is_some_and(|name| name.ends_with("_trapdoor"))
+}
+
+/// Whether `state` is a stair (the block whose neighbours carry a shape).
+fn is_stairs_state(blocks: &BlockStates, state: i32) -> bool {
+    blocks
+        .block_name(state)
+        .is_some_and(|name| name.ends_with("_stairs"))
 }
 
 /// Euclidean distance between two points.
@@ -568,6 +795,7 @@ fn announce(
     predicted_state: i32,
     target: Position,
     new_state: i32,
+    neighbours: &[(Position, i32)],
     sequence: i32,
 ) {
     deliver(
@@ -594,6 +822,16 @@ fn announce(
             state: new_state,
         },
     );
+    for (position, state) in neighbours {
+        deliver(
+            scheduler,
+            actor,
+            ServerMessage::BlockUpdate {
+                position: *position,
+                state: *state,
+            },
+        );
+    }
     let others: Vec<PlayerId> = scheduler
         .regions()
         .iter()
@@ -609,8 +847,40 @@ fn announce(
                 state: new_state,
             },
         );
+        for (position, state) in neighbours {
+            deliver(
+                scheduler,
+                id,
+                ServerMessage::BlockUpdate {
+                    position: *position,
+                    state: *state,
+                },
+            );
+        }
     }
     ack(scheduler, actor, sequence);
+}
+
+/// Sends one `block_update` to every player except the actor.
+fn announce_to_observers(
+    scheduler: &mut Scheduler,
+    actor: PlayerId,
+    position: Position,
+    state: i32,
+) {
+    let others: Vec<PlayerId> = scheduler
+        .regions()
+        .iter()
+        .flat_map(|region| region.player_ids())
+        .filter(|id| *id != actor)
+        .collect();
+    for id in others {
+        deliver(
+            scheduler,
+            id,
+            ServerMessage::BlockUpdate { position, state },
+        );
+    }
 }
 
 /// A refused placement: correct the clicked cell and the untouched target for
@@ -655,6 +925,7 @@ mod tests {
     const OAK_LOG: &str = "minecraft:oak_log";
     const OAK_SLAB: &str = "minecraft:oak_slab";
     const OAK_STAIRS: &str = "minecraft:oak_stairs";
+    const OAK_TRAPDOOR: &str = "minecraft:oak_trapdoor";
 
     /// A report slice the placement tests can resolve.
     pub(super) fn blocks() -> BlockStates {
@@ -687,6 +958,15 @@ mod tests {
                 {"id": 5518, "properties": {"facing": "north", "half": "bottom", "shape": "straight", "waterlogged": "false"}},
                 {"id": 5519, "properties": {"facing": "east", "half": "bottom", "shape": "straight", "waterlogged": "false"}},
                 {"id": 5520, "properties": {"facing": "east", "half": "bottom", "shape": "outer_left", "waterlogged": "false"}}
+              ]},
+              "minecraft:oak_trapdoor": {"states": [
+                {"id": 8799, "default": true, "properties": {"facing": "north", "half": "bottom", "open": "false", "powered": "false", "waterlogged": "false"}},
+                {"id": 8814, "properties": {"facing": "south", "half": "bottom", "open": "false", "powered": "false", "waterlogged": "true"}},
+                {"id": 8815, "properties": {"facing": "south", "half": "bottom", "open": "false", "powered": "false", "waterlogged": "false"}},
+                {"id": 8831, "properties": {"facing": "west", "half": "bottom", "open": "false", "powered": "false", "waterlogged": "false"}},
+                {"id": 8832, "properties": {"facing": "west", "half": "top", "open": "false", "powered": "false", "waterlogged": "false"}},
+                {"id": 8839, "properties": {"facing": "east", "half": "top", "open": "false", "powered": "false", "waterlogged": "false"}},
+                {"id": 8847, "properties": {"facing": "east", "half": "bottom", "open": "false", "powered": "false", "waterlogged": "false"}}
               ]}
             }"#,
             "placement fixture".to_owned(),
@@ -717,6 +997,7 @@ mod tests {
             0.0,
             position(0, 0, 0),
             1,
+            false,
         )
         .expect("a log state");
         assert_eq!(blocks.block_name(state), Some(OAK_LOG));
@@ -740,6 +1021,7 @@ mod tests {
             0.0,
             position(0, 0, 0),
             1,
+            false,
         )
         .expect("a slab state");
         assert_eq!(low, 15180);
@@ -752,15 +1034,17 @@ mod tests {
             0.0,
             position(0, 0, 0),
             1,
+            false,
         )
         .expect("a slab state");
         assert_eq!(high, 15181);
     }
 
     /// The S17 `stairs-south-view` and `stairs-west-view` cases: yaw picks the
-    /// facing, the cursor the half.
+    /// facing; a horizontal click picks the half by the cursor, a top click is
+    /// always `bottom` and a bottom click always `top` (S26b `b-*`/`c-*`).
     #[test]
-    fn stairs_take_facing_from_yaw_and_half_from_the_cursor() {
+    fn stairs_take_facing_from_yaw_and_half_from_the_face_and_cursor() {
         let blocks = blocks();
         let neighbours = no_neighbours();
         let south = placed_state(
@@ -772,6 +1056,7 @@ mod tests {
             0.0,
             position(0, 0, 0),
             1,
+            false,
         )
         .expect("a stair state");
         assert_eq!(south, 5494);
@@ -780,13 +1065,17 @@ mod tests {
             &neighbours,
             OAK_STAIRS,
             5,
-            0.5,
+            0.6,
             90.0,
             position(0, 0, 0),
             1,
+            false,
         )
         .expect("a stair state");
-        assert_eq!(west, 5517, "the cursor at 0.5 is the top half");
+        assert_eq!(
+            west, 5517,
+            "a horizontal click above the middle is the top half"
+        );
         let west_low = placed_state(
             &blocks,
             &neighbours,
@@ -796,9 +1085,38 @@ mod tests {
             90.0,
             position(0, 0, 0),
             1,
+            false,
         )
         .expect("a stair state");
         assert_eq!(west_low, 5514);
+        // A top click is always `bottom` (S26b `b-*`), a bottom click `top`
+        // (`c-*`), even when the cursor sits near the far end.
+        let top_click = placed_state(
+            &blocks,
+            &neighbours,
+            OAK_STAIRS,
+            1,
+            0.95,
+            0.0,
+            position(0, 0, 0),
+            1,
+            false,
+        )
+        .expect("a stair state");
+        assert_eq!(top_click, 5494, "face UP is bottom");
+        let bottom_click = placed_state(
+            &blocks,
+            &neighbours,
+            OAK_STAIRS,
+            0,
+            0.05,
+            0.0,
+            position(0, 0, 0),
+            1,
+            false,
+        )
+        .expect("a stair state");
+        assert_eq!(bottom_click, 5496, "face DOWN is top");
     }
 
     /// The S24b waterlogged stair: a stair placed into water becomes
@@ -818,6 +1136,7 @@ mod tests {
             180.0,
             position(0, 0, 0),
             89,
+            false,
         )
         .expect("a slab state");
         assert_eq!(
@@ -851,9 +1170,139 @@ mod tests {
             270.0,
             position(0, 0, 0),
             1,
+            false,
         )
         .expect("a stair state");
         assert_eq!(state, 5520);
+    }
+
+    /// The S26b outer shapes: a perpendicular same-half stair in front moves the
+    /// placed stair off `straight` to the side that stair faces (S26b `b-north-e`
+    /// → `outer_right`, `b-north-w` → `outer_left`).
+    #[test]
+    fn a_perpendicular_front_stair_gives_an_outer_shape() {
+        let blocks = blocks();
+        let front_east = |cell: Position| {
+            (cell == position(0, 0, -1)).then_some(5519) // east/bottom/straight
+        };
+        assert_eq!(
+            stair_shape(&blocks, &front_east, position(0, 0, 0), "north", "bottom"),
+            "outer_right"
+        );
+        let front_west = |cell: Position| {
+            (cell == position(0, 0, -1)).then_some(5514) // west/bottom/straight
+        };
+        assert_eq!(
+            stair_shape(&blocks, &front_west, position(0, 0, 0), "north", "bottom"),
+            "outer_left"
+        );
+    }
+
+    /// The S26b inner shapes: a perpendicular same-half stair behind gives an
+    /// `inner_*` on the side it faces (S26b `b-pair-ne` → `inner_left`,
+    /// `b-pair-we` → `inner_right`).
+    #[test]
+    fn a_perpendicular_behind_stair_gives_an_inner_shape() {
+        let blocks = blocks();
+        let behind_north = |cell: Position| {
+            (cell == position(-1, 0, 0)).then_some(5518) // north/bottom/straight
+        };
+        assert_eq!(
+            stair_shape(&blocks, &behind_north, position(0, 0, 0), "east", "bottom"),
+            "inner_left"
+        );
+        let behind_south = |cell: Position| {
+            (cell == position(-1, 0, 0)).then_some(5494) // south/bottom/straight
+        };
+        assert_eq!(
+            stair_shape(&blocks, &behind_south, position(0, 0, 0), "east", "bottom"),
+            "inner_right"
+        );
+    }
+
+    /// A filled corner keeps the stair `straight`: a perpendicular front stair
+    /// whose far side already holds a matching stair is vanilla's
+    /// `!isDifferentStairs` case and does not bend the shape.
+    #[test]
+    fn a_filled_corner_keeps_the_stair_straight() {
+        let blocks = blocks();
+        let filled = |cell: Position| match cell {
+            c if c == position(0, 0, -1) => Some(5519), // east/bottom/straight in front
+            c if c == position(-1, 0, 0) => Some(5518), // matching stair fills the checked side
+            _ => None,
+        };
+        assert_eq!(
+            stair_shape(&blocks, &filled, position(0, 0, 0), "north", "bottom"),
+            "straight"
+        );
+    }
+
+    /// The S26b trapdoor table: a horizontal face uses the clicked face and the
+    /// cursor height; an up/down face uses the opposite look direction.
+    #[test]
+    fn a_trapdoor_takes_facing_from_the_face_and_half_from_the_cursor() {
+        // `t-side-e-low`/`t-side-e-high`: face EAST, cursor below/above the middle.
+        assert_eq!(
+            trapdoor_facing_half(5, 0.25, 90.0, false),
+            ("east", "bottom")
+        );
+        assert_eq!(trapdoor_facing_half(5, 0.75, 90.0, false), ("east", "top"));
+        // `t-water` (up click, yaw north) and `t-bottom` (down click).
+        assert_eq!(
+            trapdoor_facing_half(1, 0.5, 180.0, false),
+            ("south", "bottom")
+        );
+        assert_eq!(trapdoor_facing_half(0, 0.5, 180.0, false), ("south", "top"));
+    }
+
+    /// The S26b trapdoor placement end to end: `t-water` clicks the top of a
+    /// stone block whose cell is water, `t-side-e-*` clicks the east face.
+    #[test]
+    fn a_placed_trapdoor_uses_the_table_and_waterlogs() {
+        let blocks = blocks();
+        let neighbours = no_neighbours();
+        // `t-water`: face UP, yaw north, the target cell was water.
+        let water = placed_state(
+            &blocks,
+            &neighbours,
+            OAK_TRAPDOOR,
+            1,
+            0.5,
+            180.0,
+            position(0, 0, 0),
+            89,
+            false,
+        )
+        .expect("a trapdoor state");
+        assert_eq!(water, 8814, "south/bottom, waterlogged=true");
+        // `t-side-e-low`: a horizontal click on the east face, cursor low.
+        let side_low = placed_state(
+            &blocks,
+            &neighbours,
+            OAK_TRAPDOOR,
+            5,
+            0.25,
+            90.0,
+            position(0, 0, 0),
+            1,
+            false,
+        )
+        .expect("a trapdoor state");
+        assert_eq!(side_low, 8847, "east/bottom");
+        // `t-side-e-high`: the same face with a high cursor is the top half.
+        let side_high = placed_state(
+            &blocks,
+            &neighbours,
+            OAK_TRAPDOOR,
+            5,
+            0.75,
+            90.0,
+            position(0, 0, 0),
+            1,
+            false,
+        )
+        .expect("a trapdoor state");
+        assert_eq!(side_high, 8839, "east/top");
     }
 
     /// The reach boundary of §24.0b: the S24b hit point at 4.5 is inside the
