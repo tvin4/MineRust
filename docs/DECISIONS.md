@@ -1420,3 +1420,28 @@ back-to-spawn FAIL. С пересортировкой чанк-центр при
 (`crates/net/src/game/commands.rs`); живой S22: ours r7 = 15/15 PASS
 (`step26a-ours-s22-r7`) против vanilla r4 = 15/15
 (`step26a-vanilla-s22-r4`).
+
+## Шаг 26b: полная форма лестниц и ловушки — по ванильной таблице, а не по одному наблюдению
+
+**Решение.** `placing.rs` реализует ванильный `StairBlock.getStairShape` целиком:
+`straight`/`outer_left`/`outer_right`/`inner_left`/`inner_right` по
+перпендикулярному соседу спереди/сзади с проверкой «угол занят»
+(`isDifferentStairs`), плюс пере-компьют `shape` горизонтальных
+соседей-лестниц после постановки. Постановка `*_trapdoor` берёт
+`facing`/`half` по таблице S26b и всегда ставит `open=false`,
+`waterlogged` — по воде в целевой клетке; клик ПКМ по ловушке
+**переключает** `open` (с предметом или пустой рукой) вместо постановки.
+
+**Почему не «только измеренное».** S17 дал один off-`straight` случай
+(`outer_left`), S24b — эталон waterlogged; строить по этим двум кускам
+значит угадывать `inner_*`/`outer_right`. S26b снял полную таблицу (23
+кейса `b-*`/`a-*`/`c-*`), и она совпала с публичным алгоритмом
+`getStairShape` на всех случаях — поэтому в коде именно алгоритм, а не
+таблица исключений. Долг: `isDifferentStairs` сравнивает только `*_stairs`,
+не тип лестницы (в трейсе везде `oak_stairs`).
+
+**Проверка.** Юнит-тесты на outer/inner/«угол занят» и на таблицу
+`trapdoor` (`crates/net/src/game/placing.rs`); живой S26b: vanilla r3 = **0
+FAIL** (37 кейсов, `use=41 ack=41`), ours r1 — см. `docs/MECHANICS.md`
+«26b». Сценарий и авто-заполнение `expect`/`expectMid` —
+`scenarios/s26b-stairs-trapdoors.json` + `tools/testclient/scenario-fill-expect.ps1`.

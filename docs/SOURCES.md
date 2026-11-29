@@ -168,7 +168,7 @@ Update Tags, а состав тегов проверяется парити-те
 | Гипотеза «`tail` = `on_ground`, sync при смене `on_ground`» | **парити**: 12 periodic sync C2/C4, окно 300 мс до каждого | **опровергнуто**: все 300 movement `on_ground=true`, 6 sync при `tail=0`; кода нет |
 | Постановка блока в творческом режиме: поток, «блок → state id», замена | **ванильные живые трейсы S17** r1/r2/r4 + generated `blocks.json`/`registries.json` | реализовано в 24a/24b; 12 положительных кейсов побайтно равны ванили, 2 негативных клиент не отправляет — см. таблицу 7 |
 | `set_creative_mode_slot` в 26.3 в pick-флоу | **ванильный трейс S17** | 0 пакетов; pick шлёт `pick_item_from_block`, предмет кладёт сервер |
-| `stairs.shape`/`waterlogged`, `light_update`, `heightmaps` при постановке | **ванильный трейс S17** | частично: одиночная/«за собой» — `straight`, `front_north`+`behind_north` — `outer_left`; `light_update` 118 пакетов (только данные); `heightmaps`/коллизии не обновляются — см. таблицу 7 |
+| `stairs.shape`/`waterlogged`, `trapdoor`-постановка и клик, `light_update`, `heightmaps` при постановке | **ванильные трейсы S17 + S26b** (S26b: 37 кейсов, vanilla r3 **0 FAIL**) | `shape` закрыт полностью: `straight`/`outer_left`/`outer_right`/`inner_left`/`inner_right` по ванильному `getStairShape` + пере-компьют горизонтальных соседей; `*_trapdoor`: `facing`/`half`/`open`/`waterlogged` по таблице S26b, ПКМ переключает `open` вместо постановки; `light_update` — только данные; `heightmaps`/коллизии не обновляются — см. таблицу 7 |
 
 ## Таблица 7 — механики Шага 24
 

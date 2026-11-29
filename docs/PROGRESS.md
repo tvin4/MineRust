@@ -3,7 +3,7 @@
 Полный план: `ARCHITECTURE.md` (раздел 8 — этапы M0–M10).
 Правила для агента: `AGENTS.md`.
 
-**Текущий этап: M4.5, Шаг 26 — телепортация и чанки (26a, 29.11.2026), 26a закрыт; 26b/26c не начаты.** 26a: гейт движения до `accept_teleportation` (откат позы после `/tp`), единственный писатель `window_center`, пересортировка очереди чанков при каждом сдвиге окна (чанк-центр первым, как в трейсах ванили); S22 ours r7 = 15/15 PASS против vanilla r4 = 15/15, регрессия 26d (S16a/S17/S18/S21) — 4/4 зелёные, 164 проверки, 0 FAIL. Подробности: раздел «Шаг 26» ниже, `docs/MECHANICS.md` «26a», `docs/DECISIONS.md` «Шаг 26a», `docs/ARCH-M4.md` (буллеты `Player.window_center`, `PendingBatch::move_window`).
+**Текущий этап: M4.5, Шаг 26 — телепортация и чанки (29.11–30.11.2026), закрыты 26a, 26b и 26d; остался 26c.** 26a: гейт движения до `accept_teleportation` (откат позы после `/tp`), единственный писатель `window_center`, пересортировка очереди чанков при каждом сдвиге окна; S22 ours r7 = 15/15 PASS против vanilla r4 = 15/15, регрессия 26d — 4/4 зелёные, 164 проверки, 0 FAIL. 26b: полная ванильная таблица `stairs.shape` + пере-компьют соседей, постановка люков и ПКМ-toggle; S26b ours r2 = **0 FAIL** (37 кейсов, `use=41 ack=41`). Подробности: раздел «Шаг 26» ниже, `docs/MECHANICS.md` «26a»/«26b», `docs/DECISIONS.md` «Шаг 26a»/«26b», `docs/BLOCK-PLACING.md` §3.1–3.2, `docs/ARCH-M4.md`.
 
 **Закрытые ранее:** Шаг 25 — чат и команды (18–19.11.2026): 25.0 (ванильные
 трейсы S19/S20/S21), 25a (чат и вход/выход), 25b (дерево команд, права,
@@ -3689,18 +3689,52 @@ hex — из ванильных трейсов 25.0.
 Итого 4/4 основных сценария, 164 проверки (с вариантами S21 — 6/6, 239
 проверок), 0 FAIL; `entity_stream_parity` не менялся.
 
+### 26b — ступеньки и люки
+
+Ванильный эталон для форм снят прогоном S26b (`s26b-stairs-trapdoors.json`,
+37 кейсов, ветка `Invoke-S26b`). Механика:
+
+- **`stairs.shape` полностью.** `stair_shape` реализует ванильный
+  `StairBlock.getStairShape` (`straight`, `outer_left/right`,
+  `inner_left/right`, «угол занят» через `isDifferentStairs`);
+  `recompute_stair_neighbours` пересчитывает форму горизонтальных соседей
+  после постановки. Подтверждены все 23 off-`straight` кейса.
+- **`half` лестницы по грани.** `UP`→`bottom`, `DOWN`→`top`, горизонтальная
+  грань→курсор `>0.5`. Первая версия считала только по курсору и роняла все
+  `b-*` в `top` — исправлено.
+- **Люки.** `placed_state` ставит `facing`/`half` по таблице, `open=false`,
+  `waterlogged` по воде в клетке; ПКМ (`toggle_trapdoor`, после проверки
+  дистанции) флипает только `open`, остальные свойства сохраняются.
+
+**Результат:** vanilla r3 `2026-11-30_s26b-vanilla-r3` — 0 FAIL
+(`use=41 ack=41`); эталон перенесён в `expect`/`expectMid` скриптом
+`scenario-fill-expect.ps1`; vanilla r5 `2026-11-30_s26b-vanilla-r5` —
+**0 FAIL** (валидация; r4 поймал замерзание воды в лёд, исправлено
+`gamerule randomTickSpeed 0`); ours r2 `2026-11-30_s26b-ours-r2` — **0 FAIL**,
+все 37 кейсов, `use=41 ack=41`, `block_update=162`.
+
+**Инструменты и грабли:** `scenario-fill-expect.ps1` (автозаполнение
+`expect`/`expectMid` из `*-samples.json`); `run-scenario.ps1` **не собирает**
+бинарники — прогон на устаревшем `server.exe` дал ложную лавину FAIL
+(запись в `problems.md`); warm-up `tp` только для ours, чтобы первый кейс не
+ловил cold-load MISS.
+
 ### Коммиты Шага 26
 
 - `52f1457` test: add S22 teleport/chunk-window scenario (step 26a)
 - `8b5191e` fix: re-sort the chunk queue on a window move and gate movement until accept_teleportation (step 26a)
 - `7fdf01c` docs: record step 26a teleport gate and chunk-queue order
-- этот коммит — docs: record step 26d regression results (step 26d).
+- `6308420` docs: record step 26d regression results (step 26d)
+- эти коммиты (26b) — `feat: full stair shapes and trapdoor placement/toggle (step 26b)`,
+  `test: add S26b stair/trapdoor scenario and expect filler (step 26b)`,
+  `docs: record step 26b stairs/trapdoors`.
 
 ### Проверка и замеры (Шаг 26)
 
 - Gate: `cargo fmt --check` — 0; `cargo clippy --workspace --all-targets --
-  -D warnings` — 0; `cargo test --workspace` — 0 failed (net --lib 274
-  passed, +2 теста 26a).
+  -D warnings` — 0; `cargo test --workspace` — 0 failed (net --lib 279
+  passed, +5 тестов 26b: outer/inner/«угол занят»/trapdoor-таблица/`half` по
+  грани).
 - `graphify update .` после кода и после коммитов.
 
 ### Не установлено / долги Шага 26

@@ -1,13 +1,13 @@
 # HANDOFF (state for the next session)
 
-**Текущий этап: Шаг 26 (29.11.2026) — телепортация и чанки.** 26a (S22:
-телепорт между зонами чанков) и 26d (регрессия) выполнены; 26b (ступеньки/
-люки) и 26c (автодополнение команд) не начаты. Коммиты: `52f1457`
-(тест-харнесс S22), `8b5191e` (фикс), `7fdf01c` (docs 26a), этот
-(доки 26d). Полная запись — `docs/PROGRESS.md` «Шаг 26»; секция —
-`docs/MECHANICS.md` «26a»; решения — `docs/DECISIONS.md` «Шаг 26a»;
-инварианты — `docs/ARCH-M4.md` (буллеты `Player.window_center`,
-`PendingBatch::move_window`).
+**Текущий этап: Шаг 26 (29–30.11.2026) — телепортация и чанки.** Закрыты 26a
+(S22: телепорт между зонами чанков), 26b (ступеньки/люки) и 26d (регрессия);
+остался 26c (автодополнение команд). Коммиты: `52f1457` (тест-харнесс S22),
+`8b5191e` (фикс), `7fdf01c` (docs 26a), `6308420` (docs 26d), 26b — три
+коммита (feat/test/docs, см. `docs/PROGRESS.md`). Полная запись —
+`docs/PROGRESS.md` «Шаг 26»; секции — `docs/MECHANICS.md` «26a»/«26b»;
+решения — `docs/DECISIONS.md` «Шаг 26a»/«26b»; таблицы постановки —
+`docs/BLOCK-PLACING.md` §3.1–3.2.
 
 - **26a** (`8b5191e`): три дефекта, найденных прогонами S22 r4–r6 и
   закрытых: (1) откат позы — `Player::teleport` ставит
@@ -18,15 +18,24 @@
   центру (чанк-центр первым, `SOURCE: our vanilla 26.3 traces`). Результат:
   ours r7 **15/15 PASS** (эталон vanilla r4 15/15); чанк-центр ~5.8 мс
   (ваниль 90 мс). Не объяснено: payload чанка вдвое тяжелее ванили.
+- **26b** (`placing.rs`): `stair_shape` — полный ванильный
+  `getStairShape` (`straight`/`outer_*`/`inner_*`, «угол занят») плюс
+  `recompute_stair_neighbours` после постановки; `half` лестницы по грани
+  (`UP`→bottom, `DOWN`→top, горизонт→курсор `>0.5`); постановка
+  `*_trapdoor` по таблице (`open=false`, `waterlogged` по воде) и ПКМ-toggle
+  (после проверки дистанции) флипает только `open`. S26b ours r2 — **0 FAIL**
+  (37 кейсов, `use=41 ack=41`) против vanilla r3/r5. Долг: `isDifferentStairs`
+  не сравнивает тип лестницы; sneak-приоритет не реализован.
 - **26d**: регрессия S16a 18/18, S17 104/104, S18 24/24, S21 (3 файла)
   18/18 + 37/37 + 38/38 — 0 FAIL; `entity_stream_parity` не менялся.
 - **Gate:** `cargo fmt --check`, `cargo clippy --workspace --all-targets --
-  -D warnings`, `cargo test --workspace` — exit 0 (net --lib 274 passed,
-  +2 теста 26a).
+  -D warnings`, `cargo test --workspace` — exit 0 (net --lib 279 passed,
+  +5 тестов 26b: outer/inner/«угол занят»/trapdoor/`half` по грани).
 
-**Дальше:** 26b — ступеньки/люки (`docs/BLOCK-PLACING.md`), 26c —
-автодополнение команд. Долги Шага 26 — `docs/PROGRESS.md` «Не установлено /
-долги Шага 26» (payload чанка, пейсинг батчей, число forget).
+**Дальше:** 26c — автодополнение команд. Долги Шага 26 — `docs/PROGRESS.md`
+«Не установлено / долги Шага 26» (payload чанка, пейсинг батчей, число
+forget), `docs/BLOCK-PLACING.md` (тип лестницы в `isDifferentStairs`,
+sneak-приоритет).
 
 **Шаг 25 (закрыт): чат и команды (18–19.11.2026).** Коммиты: `83b2063`
 (25.0), `b1d7117` (25a), `90eae64` (25b), `477cfcd` (25c), `eb95b0d`
