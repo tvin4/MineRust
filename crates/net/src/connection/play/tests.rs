@@ -1278,3 +1278,84 @@ async fn a_window_move_writes_the_centre_then_the_forgets_in_order() {
         "no chunk was sent twice in one flush"
     );
 }
+
+/// Шаг 26a (S22): a window move re-orders what is still queued — the
+/// vanilla trace after every `set_chunk_cache_center` sends the new centre
+/// chunk first and then by growing distance from it, so a client teleported
+/// back to a forgotten area gets its own chunk (the collision under its
+/// feet) before the old window's leftovers. Without the re-order the lens
+/// of the two windows drains in the OLD centre's order and the centre chunk
+/// arrives last (ours r6: 667 ms late, the player fell from y=145 to y=136).
+#[tokio::test]
+async fn a_window_move_reorders_the_queue_around_the_new_centre() {
+    let ids = PacketIds::compiled();
+    let ready = walk_world();
+    let radius = 8;
+    let mut pace = ChunkPace::default();
+    pace.ack(2.0); // two a tick: the old window stays mostly queued
+    let mut batch = PendingBatch::new(Arc::clone(&ready), 0, 0, radius);
+
+    let (client, server) = tokio::io::duplex(1 << 20);
+    let (_client_read, mut server_write) = tokio::io::split(server);
+    let mut client = BufReader::new(client);
+
+    // The opening goes in the old centre's order (centre first, then a
+    // neighbour); the lens of the future window stays queued behind them.
+    batch
+        .send_next(&mut server_write, &ids, &pace)
+        .await
+        .expect("the opening sub-batch");
+    assert!(!batch.is_idle(), "the old window is still mostly queued");
+    let opening = read_flush_coords(&mut client, &ids).await;
+    assert_eq!(opening.len(), 2, "two chunks a tick");
+
+    let (add, remove) = crate::window_difference((0, 0), (5, 0), radius);
+    assert!(
+        !add.is_empty() && !remove.is_empty(),
+        "the window really moves"
+    );
+    // Only leaving chunks already on the wire are forgotten; the queued
+    // ones are dropped silently (both sent chunks here stay in-window).
+    let leaving_sent: Vec<(i32, i32)> = remove
+        .iter()
+        .copied()
+        .filter(|cell| batch.sent().contains(cell))
+        .collect();
+    write_window_move(&mut server_write, &ids, &mut batch, (5, 0), &add, &remove)
+        .await
+        .expect("the window move");
+
+    // Drain the centre and the forgets the move wrote (their order is
+    // covered by `a_window_move_writes_the_centre_then_the_forgets_in_order`).
+    let (id, _) = next_packet(&mut client).await;
+    assert_eq!(id, ids.id(SetCenterChunk::KEY), "the centre goes first");
+    for _ in 0..leaving_sent.len() {
+        let (id, _) = next_packet(&mut client).await;
+        assert_eq!(id, ids.id(ForgetLevelChunk::KEY), "a forget follows");
+    }
+
+    // The next flush opens with the new centre chunk and never falls in
+    // distance from it — the traced vanilla order.
+    batch
+        .send_next(&mut server_write, &ids, &pace)
+        .await
+        .expect("the first sub-batch after the move");
+    let sent = read_flush_coords(&mut client, &ids).await;
+    assert_eq!(
+        sent.first().copied(),
+        Some((5, 0)),
+        "the new centre chunk goes first, not the old window's leftovers: {sent:?}"
+    );
+    let keys: Vec<(i64, i32, i32)> = sent
+        .iter()
+        .map(|&(x, z)| {
+            let dx = i64::from(x - 5);
+            let dz = i64::from(z);
+            (dx * dx + dz * dz, x, z)
+        })
+        .collect();
+    assert!(
+        keys.windows(2).all(|pair| pair[0] <= pair[1]),
+        "the flush grows in distance from the new centre: {sent:?}"
+    );
+}

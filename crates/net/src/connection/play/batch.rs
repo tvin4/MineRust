@@ -79,7 +79,8 @@ pub(super) enum Stage {
 /// It owns the one copy of the streaming bookkeeping:
 ///
 /// * `queue` — the chunk coordinates still to write, in send order (the join
-///   window first, every later `add` appended in the order the tick gave);
+///   window first, then re-ordered by distance from the current centre on
+///   every window move — see [`PendingBatch::move_window`]);
 /// * `sent` — the coordinates already on the wire, so a later move never
 ///   sends a chunk twice and knows which leaving chunks to forget;
 /// * `center` — the client's current cache centre, the reference the window
@@ -203,8 +204,13 @@ impl PendingBatch {
     /// ascending `(x, z)` — the traced order (ШАГ 1): a leaving chunk still
     /// queued is dropped silently (the client never saw it), one already sent
     /// is returned to be forgotten, and one neither queued nor sent is
-    /// ignored. The entering chunks join the back of the queue in the order
-    /// the tick gave, each only if the ready world holds it.
+    /// ignored. The entering chunks join the queue, each only if the ready
+    /// world holds it, and the whole queue is then re-ordered by growing
+    /// squared distance from the NEW centre (Шаг 26a): the vanilla trace
+    /// sends the centre chunk first after every `set_chunk_cache_center`, so
+    /// a client teleported back to a forgotten area gets the collision under
+    /// its feet before the old window's leftovers drain — without the
+    /// re-order ours delivered the centre 21st, 667 ms late (S22 r6).
     ///
     /// Invariant (M4.4 B): after every move, `sent ∪ queue` holds no chunk
     /// outside `window(center)` — asserted in debug builds.
@@ -253,6 +259,14 @@ impl PendingBatch {
                 "window move: chunks missing from the ready cache"
             );
         }
+        // Re-order the whole queue around the new centre: the leftovers of
+        // the old window would otherwise drain first in the OLD centre's
+        // order and push the new centre chunk far back (Шаг 26a, S22 r6).
+        self.queue
+            .make_contiguous()
+            .sort_unstable_by_key(|&(chunk_x, chunk_z)| {
+                order_key(chunk_x, chunk_z, center.0, center.1)
+            });
         if was_idle && !self.queue.is_empty() {
             // A new burst begins: its log line counts these chunks only.
             self.written = 0;

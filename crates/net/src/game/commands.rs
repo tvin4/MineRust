@@ -596,14 +596,21 @@ mod tests {
     use super::*;
     use crate::game::messages::{KickFlag, MoveSlot, PlayerConnection};
     use crate::game::region::PlayerPos;
+    use crate::game::test_support::pos_move;
     use crate::game::{PlayerJoin, Region, SINGLE_REGION};
     use protocol::Position;
     use std::sync::Arc;
     use tokio::sync::mpsc;
 
-    /// A scheduler with one player at the spawn, returning its receiver.
-    fn one_player(name: &str, op_level: i32) -> (Scheduler, mpsc::Receiver<ServerMessage>) {
+    /// A scheduler with one player at the spawn, returning its receiver and
+    /// the movement slot the connection writes into (Шаг 26a needs to queue
+    /// a stale `move_player_pos` by hand).
+    fn one_player_with_slot(
+        name: &str,
+        op_level: i32,
+    ) -> (Scheduler, mpsc::Receiver<ServerMessage>, Arc<MoveSlot>) {
         let (outbound, receiver) = mpsc::channel(64);
+        let slot = Arc::new(MoveSlot::default());
         let join = PlayerJoin {
             id: 1,
             name: name.to_owned(),
@@ -619,11 +626,17 @@ mod tests {
             connection: PlayerConnection {
                 outbound,
                 kick: Arc::new(KickFlag::default()),
-                last_move: Arc::new(MoveSlot::default()),
+                last_move: slot.clone(),
             },
         };
         let mut scheduler = Scheduler::new(vec![Region::new(SINGLE_REGION)]);
         scheduler.insert_player(join);
+        (scheduler, receiver, slot)
+    }
+
+    /// A scheduler with one player at the spawn, returning its receiver.
+    fn one_player(name: &str, op_level: i32) -> (Scheduler, mpsc::Receiver<ServerMessage>) {
+        let (scheduler, receiver, _slot) = one_player_with_slot(name, op_level);
         (scheduler, receiver)
     }
 
@@ -634,6 +647,18 @@ mod tests {
             out.push(message);
         }
         out
+    }
+
+    /// Ticks the scheduler once and delivers that tick's window moves exactly
+    /// like the live loop does ([`super::deliver_streams`]), returning what
+    /// the connection was handed.
+    fn tick_and_drain(
+        scheduler: &mut Scheduler,
+        receiver: &mut mpsc::Receiver<ServerMessage>,
+    ) -> Vec<ServerMessage> {
+        let outcome = scheduler.tick(0, std::time::Instant::now());
+        super::super::deliver_streams(scheduler, &outcome.streams);
+        drain(receiver)
     }
 
     /// Every system-chat component of a drained batch.
@@ -736,6 +761,137 @@ mod tests {
         }
         let player = scheduler.player(1).expect("player");
         assert_eq!((player.position().x, player.position().z), (8.5, 8.5));
+    }
+
+    /// Шаг 26a: a `/tp` far away has to move the client's chunk cache too.
+    /// The command itself carries `player_position` and the success line (the
+    /// S21 sequence); the window event belongs to the tick, because the centre
+    /// may only change where a `StreamChunks` is emitted — the connection
+    /// applies window moves from the centre it currently has.
+    #[test]
+    fn a_far_teleport_streams_the_new_window_centre_on_the_next_tick() {
+        let (mut scheduler, mut receiver) = one_player("CmdA", 2);
+        scheduler.confirm_teleport(1);
+        // (500.5, -499.5) → floor(500.5/16) = 31, floor(-499.5/16) = -32.
+        apply(&mut scheduler, 1, 1, "tp 500 64 -500");
+        let command = drain(&mut receiver);
+        assert_eq!(command.len(), 2, "position and line only, got {command:?}");
+
+        let messages = tick_and_drain(&mut scheduler, &mut receiver);
+        match &messages[..] {
+            [ServerMessage::StreamChunks {
+                center,
+                add,
+                remove,
+            }] => {
+                assert_eq!(*center, (31, -32), "the chunk of the destination");
+                let (want_add, want_remove) = crate::window_difference((0, 0), (31, -32), 10);
+                assert_eq!(add, &want_add, "the difference from the join centre");
+                assert_eq!(remove, &want_remove);
+            }
+            other => panic!("expected one window move, got {other:?}"),
+        }
+    }
+
+    /// Шаг 26a: two `/tp`s in a row, before the client walked anywhere. Each
+    /// window event has to start from the centre the previous one ended at,
+    /// otherwise the connection computes its difference from a base it no
+    /// longer has (the ours r4 panic: `debug_assert!` in `batch.rs`).
+    #[test]
+    fn consecutive_teleports_chain_their_window_bases() {
+        let (mut scheduler, mut receiver) = one_player("CmdA", 2);
+        scheduler.confirm_teleport(1);
+        apply(&mut scheduler, 1, 1, "tp 500 64 -500");
+        drain(&mut receiver);
+        let first = tick_and_drain(&mut scheduler, &mut receiver);
+        match &first[..] {
+            [ServerMessage::StreamChunks { center, .. }] => {
+                assert_eq!(*center, (31, -32), "the first destination");
+            }
+            other => panic!("expected the first window move, got {other:?}"),
+        }
+
+        // (-299.5, 700.5) → floor(-299.5/16) = -19, floor(700.5/16) = 43.
+        apply(&mut scheduler, 1, 1, "tp -300 64 700");
+        drain(&mut receiver);
+        let second = tick_and_drain(&mut scheduler, &mut receiver);
+        match &second[..] {
+            [ServerMessage::StreamChunks {
+                center,
+                add,
+                remove,
+            }] => {
+                assert_eq!(*center, (-19, 43), "the second destination");
+                let (want_add, want_remove) = crate::window_difference((31, -32), (-19, 43), 10);
+                assert_eq!(add, &want_add, "the base is the previous centre");
+                assert_eq!(remove, &want_remove);
+            }
+            other => panic!("expected the second window move, got {other:?}"),
+        }
+    }
+
+    /// Шаг 26a: a `move_player_pos` that arrived **before** the `/tp` must
+    /// not be applied after it. Vanilla keeps movement untrusted until the
+    /// client sends `accept_teleportation` for the new position; without
+    /// that gate the tick applies the queued pre-teleport move, rolls the
+    /// pose back and drags the chunk window with it (the ours r5 bounce:
+    /// centre `(19,-4)` → `(6,-2)` right after the teleport event).
+    #[test]
+    fn a_teleport_drops_a_queued_move_until_the_client_acks() {
+        let (mut scheduler, mut receiver, slot) = one_player_with_slot("CmdA", 2);
+        scheduler.confirm_teleport(1);
+        // The client's newest packet predates the command: it still carries
+        // the old position near the spawn.
+        slot.store(pos_move(9.5, 64.0, 9.5));
+        apply(&mut scheduler, 1, 1, "tp 500 64 -500");
+        drain(&mut receiver);
+
+        let messages = tick_and_drain(&mut scheduler, &mut receiver);
+        let windows: Vec<(i32, i32)> = messages
+            .iter()
+            .filter_map(|message| match message {
+                ServerMessage::StreamChunks { center, .. } => Some(*center),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            windows,
+            [(31, -32)],
+            "one window event, to the destination; the stale move must not \
+             bounce the centre back to the spawn"
+        );
+        let player = scheduler.player(1).expect("player");
+        assert_eq!(
+            (
+                player.position().x,
+                player.position().y,
+                player.position().z
+            ),
+            (500.5, 64.0, -499.5),
+            "the queued pre-teleport move did not roll the pose back"
+        );
+        assert!(
+            !player.teleport_confirmed(),
+            "movement stays untrusted until accept_teleportation"
+        );
+
+        // The ack re-arms movement: the client's post-teleport packet
+        // applies and, staying inside chunk (31, -32), moves no window.
+        scheduler.confirm_teleport(1);
+        slot.store(pos_move(501.5, 64.0, -498.5));
+        let after = tick_and_drain(&mut scheduler, &mut receiver);
+        assert!(
+            !after
+                .iter()
+                .any(|message| matches!(message, ServerMessage::StreamChunks { .. })),
+            "the post-ack move stays in the destination chunk, got {after:?}"
+        );
+        let player = scheduler.player(1).expect("player");
+        assert_eq!(
+            (player.position().x, player.position().z),
+            (501.5, -498.5),
+            "the acknowledged move applies"
+        );
     }
 
     #[test]

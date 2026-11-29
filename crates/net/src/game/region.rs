@@ -189,8 +189,10 @@ pub struct Player {
     /// Food saturation the join carried (Шаг 18a).
     saturation: f32,
     /// Chunk the client's chunk-cache centre is at (M4.4 B): the join spawn
-    /// chunk first, then the chunk of the newest applied move. The tick
-    /// derives a [`StreamChunks`] event whenever this changes.
+    /// chunk first, then the chunk of the newest applied move or `/tp`. The
+    /// tick derives a [`StreamChunks`] event whenever this changes, and
+    /// [`Player::window_move`] is the only writer (Шаг 26a) — so the centre
+    /// the connection holds and the base of the next difference stay equal.
     window_center: (i32, i32),
     /// Other players this one currently sees, with their offline UUIDs
     /// (M4.5 Шаг 3). Part of the player, so a transfer carries it; the tick's
@@ -343,16 +345,51 @@ impl Player {
         self.op_level
     }
 
-    /// Teleports the player to an absolute position (Шаг 25b `/tp`): the
-    /// pose and the chunk-cache centre move, and the next visibility pass is
-    /// forced to broadcast the new position (a large jump becomes
-    /// `entity_position_sync`).
+    /// Teleports the player to an absolute position (Шаг 25b `/tp`): the pose
+    /// moves and the next visibility pass is forced to broadcast the new
+    /// position (a large jump becomes `entity_position_sync`).
+    ///
+    /// The chunk-cache centre deliberately does **not** move here (Шаг 26a):
+    /// it may only change where a [`StreamChunks`] is emitted, otherwise the
+    /// connection would compute its next window difference from a centre it
+    /// no longer has. [`Player::window_move`] does that on the next tick.
+    ///
+    /// Movement becomes untrusted again (Шаг 26a): a `move_player_pos` that
+    /// arrived before the command still carries the old position, and
+    /// applying it after the teleport would roll the pose — and the window
+    /// with it — back (the ours r5 bounce). Vanilla gates movement on
+    /// `accept_teleportation` after every teleport, not only the entry one;
+    /// [`Region::tick`] drops the queued packet until the client acks.
     pub fn teleport(&mut self, x: f64, y: f64, z: f64) {
         self.position.x = x;
         self.position.y = y;
         self.position.z = z;
-        self.window_center = chunk_of_position(x, z);
         self.ticks_since_broadcast = super::entities::UPDATE_INTERVAL;
+        self.teleport_confirmed = false;
+    }
+
+    /// The window event for the centre this player's position implies, or
+    /// `None` when the centre already matches (M4.4 B, Шаг 26a).
+    ///
+    /// This is the only writer of [`Player::window_center`]: the centre and
+    /// the [`StreamChunks`] that carries it change together, so the base of
+    /// the next difference is always the centre the connection already has.
+    pub(crate) fn window_move(&mut self, region: RegionId, seq: u32) -> Option<StreamChunks> {
+        let position = self.position;
+        let center = chunk_of_position(position.x, position.z);
+        if center == self.window_center {
+            return None;
+        }
+        let (add, remove) = window_difference(self.window_center, center, self.view_distance());
+        self.window_center = center;
+        Some(StreamChunks {
+            region,
+            player: self.id,
+            seq,
+            center,
+            add,
+            remove,
+        })
     }
 
     /// The player's inventory (Шаг 24a).
@@ -406,13 +443,14 @@ impl Player {
         self.spawn
     }
 
-    /// Whether the client confirmed the entry teleport. Movement is only
-    /// meaningful after it, so M4.2 applies positions only then.
+    /// Whether the client confirmed the newest teleport (the entry one at
+    /// join, or a later `/tp`). Movement is only meaningful after it, so
+    /// M4.2 applies positions only then.
     pub fn teleport_confirmed(&self) -> bool {
         self.teleport_confirmed
     }
 
-    /// Marks the entry teleport as confirmed.
+    /// Marks the newest teleport as confirmed (`accept_teleportation`).
     pub fn confirm_teleport(&mut self) {
         self.teleport_confirmed = true;
     }
@@ -941,8 +979,9 @@ impl Region {
     /// detects the boundary crossings those moves caused.
     ///
     /// A movement packet is applied only after the client confirmed the
-    /// entry teleport ([`Player::teleport_confirmed`]); until then it is
-    /// dropped (ARCH-M4 §0). No movement is validated in M4. Kicks are not
+    /// newest teleport ([`Player::teleport_confirmed`] — the entry one at
+    /// join and every later `/tp`, Шаг 26a); until then it is dropped
+    /// (ARCH-M4 §0). No movement is validated in M4. Kicks are not
     /// produced here — they come from [`Region::deliver`], which M4.4's
     /// streaming calls.
     ///
@@ -969,6 +1008,16 @@ impl Region {
         // `BTreeMap` iterates keyed by id; the borrow ends before the transfer
         // is pushed, so the region stays the sole owner of the players.
         for (&id, player) in self.players.iter_mut() {
+            // The window follows the position even when no movement packet
+            // arrived: a `/tp` moves the pose on its own (Шаг 26a), and the
+            // client's chunk cache would otherwise keep the old area until
+            // the player walks. One event per tick from the centre the
+            // connection has; the move path below adds the crossings the
+            // moves themselves cause.
+            if let Some(stream) = player.window_move(self.id, seq) {
+                outcome.streams.push(stream);
+                seq += 1;
+            }
             // Input flags and punches are independent of movement (M4.5
             // step 8): a tick with no movement packet still applies them.
             // The connection's slot is the queue; the player's fields are
@@ -994,7 +1043,9 @@ impl Region {
                 continue;
             }
             if !player.teleport_confirmed() {
-                // Movement is untrusted until the entry teleport is acked.
+                // Movement is untrusted until the client acks the newest
+                // teleport (`accept_teleportation`); the queued packet was
+                // taken above and is dropped (Шаг 26a).
                 continue;
             }
             // The angles are applied first (Шаг 19a). When the movement packet
@@ -1043,24 +1094,12 @@ impl Region {
                         seq += 1;
                     }
                     // The move may also have carried the player into another
-                    // cache chunk: the window wants to move with it. One event
-                    // per tick compares the centre at the tick's start with the
-                    // final one, so several chunk steps in a tick still give
-                    // one window difference (M4.4 B, ШАГ 2).
-                    let center = chunk_of_position(position.x, position.z);
-                    let previous = player.window_center;
-                    if center != previous {
-                        let (add, remove) =
-                            window_difference(previous, center, player.view_distance());
-                        outcome.streams.push(StreamChunks {
-                            region: self.id,
-                            player: id,
-                            seq,
-                            center,
-                            add,
-                            remove,
-                        });
-                        player.window_center = center;
+                    // cache chunk: the window wants to move with it (M4.4 B,
+                    // ШАГ 2). The same writer as the teleport path at the top
+                    // of the loop, so both events chain from the centre the
+                    // connection already has.
+                    if let Some(stream) = player.window_move(self.id, seq) {
+                        outcome.streams.push(stream);
                         seq += 1;
                     }
                 }
