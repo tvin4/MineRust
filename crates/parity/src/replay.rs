@@ -175,6 +175,44 @@ pub fn truncate_after_uses(schedule: &mut Vec<ReplayPacket>, limit: usize) {
     }
 }
 
+/// Rewrites the offsets of `schedule` for an idle-compressed replay (step
+/// 28c).
+///
+/// The recording is paced by the live client's wall clock: long stretches with
+/// no serverbound packet are dead time for the bot, which already answers the
+/// transport probes (`player_position`, `chunk_batch_finished`) itself. The
+/// compression is a pure function of the recorded gaps:
+///
+/// * every gap between two consecutive replayed packets is capped at
+///   `max_gap_ticks` ticks (a tick is 50 ms); `None` keeps the gap;
+/// * the capped schedule is then divided by `speed`.
+///
+/// `speed = 1.0` with no cap is the identity, so a tick-aligned movement stays
+/// tick-aligned; the first packet keeps offset zero. A non-finite or
+/// non-positive `speed` is treated as `1.0`, and `max_gap_ticks = 0` collapses
+/// every gap to zero.
+pub fn compress_schedule(schedule: &mut [ReplayPacket], speed: f64, max_gap_ticks: Option<u32>) {
+    let cap = max_gap_ticks.map(|ticks| Duration::from_millis(u64::from(ticks) * 50));
+    let speed = if speed.is_finite() && speed > 0.0 {
+        speed
+    } else {
+        1.0
+    };
+    let mut elapsed = Duration::ZERO;
+    let mut previous = Duration::ZERO;
+    for (index, packet) in schedule.iter_mut().enumerate() {
+        if index > 0 {
+            let mut gap = packet.offset.saturating_sub(previous);
+            if let Some(cap) = cap {
+                gap = gap.min(cap);
+            }
+            elapsed += gap;
+        }
+        previous = packet.offset;
+        packet.offset = Duration::from_secs_f64(elapsed.as_secs_f64() / speed);
+    }
+}
+
 /// Builds a [`Trace`] from JSONL rows (the mcproxy schema).
 pub fn trace_from_rows(rows: &[TraceRow], target: &str) -> Result<Trace, ReplayError> {
     let mut trace = Trace::new(target);
@@ -679,6 +717,162 @@ mod tests {
         let mut schedule = schedule_from_rows(&rows);
         truncate_after_uses(&mut schedule, 99);
         assert_eq!(schedule.len(), 5);
+    }
+
+    #[test]
+    fn compress_without_a_cap_is_the_identity() {
+        let rows = vec![
+            row(
+                0,
+                "serverbound",
+                "play",
+                "minecraft:client_tick_end",
+                0.0,
+                "",
+            ),
+            row(
+                1,
+                "serverbound",
+                "play",
+                "minecraft:use_item_on",
+                50.0,
+                "Ag==",
+            ),
+            row(
+                2,
+                "serverbound",
+                "play",
+                "minecraft:use_item_on",
+                120.0,
+                "Aw==",
+            ),
+        ];
+        let mut schedule = schedule_from_rows(&rows);
+        let original: Vec<Duration> = schedule.iter().map(|packet| packet.offset).collect();
+        compress_schedule(&mut schedule, 1.0, None);
+        let kept: Vec<Duration> = schedule.iter().map(|packet| packet.offset).collect();
+        assert_eq!(
+            kept, original,
+            "speed 1 and no cap keeps the recorded timing"
+        );
+    }
+
+    #[test]
+    fn the_gap_cap_limits_dead_time_between_packets() {
+        let rows = vec![
+            row(
+                0,
+                "serverbound",
+                "play",
+                "minecraft:client_tick_end",
+                0.0,
+                "",
+            ),
+            // 500 ms gap (waiting for a chunk batch).
+            row(
+                1,
+                "serverbound",
+                "play",
+                "minecraft:use_item_on",
+                500.0,
+                "Ag==",
+            ),
+            // 1000 ms gap (waiting for a teleport).
+            row(
+                2,
+                "serverbound",
+                "play",
+                "minecraft:use_item_on",
+                1500.0,
+                "Aw==",
+            ),
+            // 50 ms tick, below the cap.
+            row(
+                3,
+                "serverbound",
+                "play",
+                "minecraft:client_tick_end",
+                1550.0,
+                "",
+            ),
+        ];
+        let mut schedule = schedule_from_rows(&rows);
+        // Cap at 4 ticks = 200 ms.
+        compress_schedule(&mut schedule, 1.0, Some(4));
+        let offsets: Vec<u64> = schedule
+            .iter()
+            .map(|packet| packet.offset.as_millis() as u64)
+            .collect();
+        // 0, then 200 + 200 (capped), then 50 (uncapped).
+        assert_eq!(offsets, vec![0, 200, 400, 450]);
+    }
+
+    #[test]
+    fn speed_divides_every_offset() {
+        let rows = vec![
+            row(
+                0,
+                "serverbound",
+                "play",
+                "minecraft:client_tick_end",
+                0.0,
+                "",
+            ),
+            row(
+                1,
+                "serverbound",
+                "play",
+                "minecraft:use_item_on",
+                100.0,
+                "Ag==",
+            ),
+            row(
+                2,
+                "serverbound",
+                "play",
+                "minecraft:use_item_on",
+                300.0,
+                "Aw==",
+            ),
+        ];
+        let mut schedule = schedule_from_rows(&rows);
+        compress_schedule(&mut schedule, 2.0, None);
+        let offsets: Vec<u64> = schedule
+            .iter()
+            .map(|packet| packet.offset.as_millis() as u64)
+            .collect();
+        assert_eq!(offsets, vec![0, 50, 150]);
+    }
+
+    #[test]
+    fn a_bad_speed_falls_back_to_one() {
+        let rows = vec![
+            row(
+                0,
+                "serverbound",
+                "play",
+                "minecraft:client_tick_end",
+                0.0,
+                "",
+            ),
+            row(
+                1,
+                "serverbound",
+                "play",
+                "minecraft:use_item_on",
+                100.0,
+                "Ag==",
+            ),
+        ];
+        for speed in [0.0, -2.0, f64::NAN, f64::INFINITY] {
+            let mut schedule = schedule_from_rows(&rows);
+            compress_schedule(&mut schedule, speed, None);
+            assert_eq!(
+                schedule[1].offset,
+                Duration::from_millis(100),
+                "speed {speed}"
+            );
+        }
     }
 
     #[test]

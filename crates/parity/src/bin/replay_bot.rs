@@ -3,7 +3,8 @@
 //!
 //! ```text
 //! replay-bot --trace <proxy-conn.jsonl> --port 25566 --out <replay.jsonl> \
-//!            [--max-uses 10] [--max-ms 60000] [--compare <vanilla.jsonl>] \
+//!            [--max-uses 10] [--max-ms 60000] [--speed 2.0] \
+//!            [--max-gap-ticks 4] [--compare <vanilla.jsonl>] \
 //!            [--port2 25567 --out2 <replay2.jsonl>] \
 //!            [--ids <reports/packets.json>] [--json]
 //! ```
@@ -16,6 +17,12 @@
 //! (entity ids, teleport ids and `update_attributes` order normalised;
 //! `block_changed_ack` excluded because servers coalesce it).
 //!
+//! `--speed` divides every replayed offset and `--max-gap-ticks` caps the
+//! idle gap between two packets (a tick is 50 ms) before that division
+//! (step 28c): the bot already answers the transport probes itself, so the
+//! recorded wait for them is dead time. Both default to off, which replays
+//! at the recorded pace and keeps tick-aligned movement tick-aligned.
+//!
 //! With `--port2`/`--out2`, the same stream drives **two servers at once**
 //! on one relative clock, and the two recordings are diffed against each
 //! other: vanilla vs ours in a single wall-clock pass, or ours vs ours as the
@@ -26,7 +33,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use parity::{
-    load_parity_env, render_report, replay_diff, run_replay_at, run_replay_pair,
+    compress_schedule, load_parity_env, render_report, replay_diff, run_replay_at, run_replay_pair,
     schedule_from_rows, trace_from_jsonl, truncate_after_uses, truncate_schedule, ParityEnv,
     ReplayPacket, ReplayReport,
 };
@@ -53,6 +60,8 @@ struct Args {
     port2: Option<u16>,
     max_uses: Option<usize>,
     max_ms: Option<u64>,
+    speed: f64,
+    max_gap_ticks: Option<u32>,
     json: bool,
 }
 
@@ -69,7 +78,13 @@ fn run() -> Result<(), String> {
 
     let env = load_parity_env().map_err(|error| format!("parity environment: {error}"))?;
     let ids = load_ids(&env, args.ids.as_deref())?;
-    let schedule = load_schedule(&trace, args.max_uses, args.max_ms)?;
+    let schedule = load_schedule(
+        &trace,
+        args.max_uses,
+        args.max_ms,
+        args.speed,
+        args.max_gap_ticks,
+    )?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -110,11 +125,14 @@ fn load_ids(env: &ParityEnv, explicit: Option<&Path>) -> Result<Arc<data::Packet
     }
 }
 
-/// Reads the trace and turns it into a bounded replay schedule.
+/// Reads the trace and turns it into a bounded, optionally compressed replay
+/// schedule.
 fn load_schedule(
     trace: &Path,
     max_uses: Option<usize>,
     max_ms: Option<u64>,
+    speed: f64,
+    max_gap_ticks: Option<u32>,
 ) -> Result<Vec<ReplayPacket>, String> {
     let rows = parity::dump::read_rows(trace)
         .map_err(|error| format!("trace {}: {error}", trace.display()))?;
@@ -123,6 +141,9 @@ fn load_schedule(
         truncate_after_uses(&mut schedule, limit);
     }
     truncate_schedule(&mut schedule, max_ms);
+    // Truncation is by recorded offset, so it runs before the compression
+    // rewrites the offsets.
+    compress_schedule(&mut schedule, speed, max_gap_ticks);
     if schedule.is_empty() {
         return Err(format!(
             "trace {} has no replayed serverbound play packets",
@@ -204,7 +225,10 @@ fn print_report(report: ReplayReport) {
 
 /// Parses `--flag value` pairs.
 fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
-    let mut parsed = Args::default();
+    let mut parsed = Args {
+        speed: 1.0,
+        ..Args::default()
+    };
     let mut pending: Option<String> = None;
     for arg in args {
         if let Some(flag) = pending.take() {
@@ -232,6 +256,20 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
                     parsed.max_ms =
                         Some(value.parse().map_err(|_| format!("bad --max-ms {value}"))?)
                 }
+                "--speed" => {
+                    let speed: f64 = value.parse().map_err(|_| format!("bad --speed {value}"))?;
+                    if !speed.is_finite() || speed <= 0.0 {
+                        return Err(format!("--speed must be positive, got {value}"));
+                    }
+                    parsed.speed = speed;
+                }
+                "--max-gap-ticks" => {
+                    parsed.max_gap_ticks = Some(
+                        value
+                            .parse()
+                            .map_err(|_| format!("bad --max-gap-ticks {value}"))?,
+                    )
+                }
                 other => return Err(format!("unknown flag {other}")),
             }
             continue;
@@ -241,8 +279,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--help" | "-h" => {
                 println!(
                     "replay-bot --trace <jsonl> --port <n> --out <jsonl> \
-                     [--max-uses n] [--max-ms n] [--compare <jsonl>] \
-                     [--port2 n --out2 <jsonl>] [--ids <json>] [--json]"
+                     [--max-uses n] [--max-ms n] [--speed x] [--max-gap-ticks n] \
+                     [--compare <jsonl>] [--port2 n --out2 <jsonl>] [--ids <json>] [--json]"
                 );
                 std::process::exit(0);
             }
