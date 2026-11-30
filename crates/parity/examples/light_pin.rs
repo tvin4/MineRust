@@ -17,7 +17,9 @@
 //! Only the light block is compared, chunk coordinate by chunk coordinate:
 //! the four masks and the `2048`-byte arrays. This pins the step-28a mask
 //! rule and the step-29a.4 off-by-one fix against vanilla pixels without a
-//! live stand.
+//! live stand. The arrays that still differ are classified by layer and
+//! chunk: the step-29a.4 note records the sky cluster (stale NBT sky against
+//! vanilla's live recompute) and accepts it, per the owner's NBT decision.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -29,17 +31,29 @@ use parity::from_base64;
 use protocol::{LevelChunkWithLight, LightData, PacketReader};
 
 type AnalError = Box<dyn std::error::Error + Send + Sync>;
+type VanillaLight = BTreeMap<(i32, i32), LightData>;
+type ChunkCoords = BTreeSet<(i32, i32)>;
 
 /// The light block of every recorded `level_chunk_with_light`, by chunk
-/// coordinate.
-fn load_vanilla(path: &str) -> Result<BTreeMap<(i32, i32), LightData>, AnalError> {
+/// coordinate, plus the chunk coordinates the vanilla run later patched with
+/// `light_update` (the final light of a chunk is chunk + updates).
+fn load_vanilla(path: &str) -> Result<(VanillaLight, ChunkCoords), AnalError> {
     let rows = read_rows(Path::new(path))?;
     let mut out = BTreeMap::new();
+    let mut updates = BTreeSet::new();
     for row in rows {
-        if row.state != "play"
-            || row.dir != "clientbound"
-            || row.name != "minecraft:level_chunk_with_light"
-        {
+        if row.state != "play" || row.dir != "clientbound" {
+            continue;
+        }
+        if row.name == "minecraft:light_update" {
+            let bytes = from_base64(&row.b64).ok_or("bad base64 in trace row")?;
+            let mut reader = PacketReader::new(&bytes);
+            let chunk_x = reader.read_varint()?;
+            let chunk_z = reader.read_varint()?;
+            updates.insert((chunk_x, chunk_z));
+            continue;
+        }
+        if row.name != "minecraft:level_chunk_with_light" {
             continue;
         }
         let bytes = from_base64(&row.b64).ok_or("bad base64 in trace row")?;
@@ -50,7 +64,7 @@ fn load_vanilla(path: &str) -> Result<BTreeMap<(i32, i32), LightData>, AnalError
         }
         out.insert((chunk.chunk_x, chunk.chunk_z), chunk.light);
     }
-    Ok(out)
+    Ok((out, updates))
 }
 
 /// The light block our production path builds for the template world, by
@@ -126,6 +140,25 @@ struct Diff {
     shape_differs: Vec<(i32, i32)>,
     array_diff_chunks: std::collections::BTreeSet<(i32, i32)>,
     array_diff_sample: Vec<String>,
+    sky_diff_sample: Vec<String>,
+    sky_diff_chunks: BTreeSet<(i32, i32)>,
+    sky_differs: usize,
+    block_differs: usize,
+    block_slots: BTreeMap<usize, usize>,
+    sky_max_delta: u8,
+    block_max_delta: u8,
+}
+
+fn max_nibble_delta(a: &[u8], b: &[u8]) -> u8 {
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| {
+            let low = (x & 0xF).abs_diff(y & 0xF);
+            let high = (x >> 4).abs_diff(y >> 4);
+            low.max(high)
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 fn nibble_sum(array: &[u8]) -> u32 {
@@ -177,6 +210,28 @@ fn compare_chunk(vanilla: &LightData, ours: &LightData, acc: &mut Diff, coord: (
                     (Some(a), Some(b)) => {
                         acc.array_differs += 1;
                         acc.array_diff_chunks.insert(coord);
+                        if kind == "sky" {
+                            acc.sky_differs += 1;
+                            acc.sky_diff_chunks.insert(coord);
+                            acc.sky_max_delta = acc.sky_max_delta.max(max_nibble_delta(a, b));
+                            if acc.sky_diff_sample.len() < 12 {
+                                acc.sky_diff_sample.push(format!(
+                                    "({},{}) {kind} slot {slot}: nibble v={} o={} max-delta {} first-diff-byte {} v={:#04x} o={:#04x}",
+                                    coord.0,
+                                    coord.1,
+                                    nibble_sum(a),
+                                    nibble_sum(b),
+                                    max_nibble_delta(a, b),
+                                    first_byte_diff(a, b),
+                                    a[first_byte_diff(a, b)],
+                                    b[first_byte_diff(a, b)],
+                                ));
+                            }
+                        } else {
+                            acc.block_differs += 1;
+                            *acc.block_slots.entry(*slot).or_default() += 1;
+                            acc.block_max_delta = acc.block_max_delta.max(max_nibble_delta(a, b));
+                        }
                         if acc.array_diff_sample.len() < 12 {
                             acc.array_diff_sample.push(format!(
                                 "({},{}) {kind} slot {slot}: nibble v={} o={} first-diff-byte {} v={:#04x} o={:#04x}",
@@ -210,7 +265,7 @@ fn main() -> Result<(), AnalError> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("server.toml"));
 
-    let vanilla = load_vanilla(&vanilla_path)?;
+    let (vanilla, updates) = load_vanilla(&vanilla_path)?;
     let ours = load_ours(&server_toml)?;
 
     let common: Vec<(i32, i32)> = vanilla
@@ -249,8 +304,54 @@ fn main() -> Result<(), AnalError> {
         acc.array_diff_chunks.len(),
         common.len()
     );
+    println!(
+        "array diffs by layer:   sky {} (max delta {}) / block {} (max delta {})",
+        acc.sky_differs, acc.sky_max_delta, acc.block_differs, acc.block_max_delta
+    );
+    let slots: Vec<String> = acc
+        .block_slots
+        .iter()
+        .map(|(slot, count)| format!("{slot}:{count}"))
+        .collect();
+    println!("block diff slots:       {}", slots.join(" "));
+    let patched = acc
+        .array_diff_chunks
+        .iter()
+        .filter(|coord| updates.contains(coord))
+        .count();
+    println!(
+        "diff chunks with light_update: {patched} / {} (light_update chunks in trace: {})",
+        acc.array_diff_chunks.len(),
+        updates.len()
+    );
+    let sky_coords: Vec<String> = acc
+        .sky_diff_chunks
+        .iter()
+        .map(|coord| format!("({},{})", coord.0, coord.1))
+        .collect();
+    println!(
+        "sky diff chunks ({}): {}",
+        acc.sky_diff_chunks.len(),
+        sky_coords.join(" ")
+    );
+    let update_coords: Vec<String> = updates
+        .iter()
+        .map(|coord| format!("({},{})", coord.0, coord.1))
+        .collect();
+    println!(
+        "light_update coords: {}",
+        update_coords
+            .iter()
+            .take(8)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
     for line in &acc.array_diff_sample {
         println!("  array diff {line}");
+    }
+    for line in &acc.sky_diff_sample {
+        println!("  sky diff {line}");
     }
     for key in acc.shape_differs.iter().take(20) {
         let v = &vanilla[key];
