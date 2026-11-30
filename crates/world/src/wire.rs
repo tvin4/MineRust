@@ -340,7 +340,9 @@ mod tests {
         // default sky 15 / block 0).
         assert!(decoded.light.sky_arrays.is_empty());
         assert!(decoded.light.block_arrays.is_empty());
-        assert_eq!(decoded.light.sky_mask, vec![0, 0, 0]);
-        assert_eq!(decoded.light.empty_sky_mask, vec![0, 0, 0]);
+        assert!(decoded.light.sky_mask.is_empty());
+        assert!(decoded.light.empty_sky_mask.is_empty());
+        assert!(decoded.light.block_mask.is_empty());
+        assert!(decoded.light.empty_block_mask.is_empty());
     }
 }

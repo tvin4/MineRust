@@ -156,7 +156,7 @@ fn add(path: &str, acc: &mut Acc) -> Result<(), AnalError> {
                 );
                 let mut per_section = vec![0_usize; chunk.sections.len()];
                 for value in values.iter().filter(|value| **value > 0) {
-                    let slot = ((value - 1 + 64) / 16) as usize;
+                    let slot = ((value - 1) / 16) as usize;
                     if let Some(cell) = per_section.get_mut(slot) {
                         *cell += 1;
                     }
@@ -165,7 +165,9 @@ fn add(path: &str, acc: &mut Acc) -> Result<(), AnalError> {
             }
         }
         for (index, section) in chunk.sections.iter().enumerate() {
-            let bit = index;
+            // Bit i+1: the light masks carry one padding section below the
+            // world (step 29a.4).
+            let bit = index + 1;
             let sky = array_at(&chunk.light.sky_arrays, bit, &sky_bits);
             let block = array_at(&chunk.light.block_arrays, bit, &block_bits);
             let content = match section.non_air {
@@ -184,8 +186,8 @@ fn add(path: &str, acc: &mut Acc) -> Result<(), AnalError> {
             acc.sections += 1;
             if acc.chunks == 0 && std::env::var_os("LIGHT_MASKS_FIRST").is_some() {
                 println!(
-                    "  slot {bit:>2} y={:>3} non_air={:>4} fluid={:>4} sky={:<5} emptyS={:<5} block={:<5} emptyB={}",
-                    -64 + bit as i32 * 16,
+                    "  slot {index:>2} y={:>3} non_air={:>4} fluid={:>4} sky={:<5} emptyS={:<5} block={:<5} emptyB={}",
+                    -64 + index as i32 * 16,
                     section.non_air,
                     section.fluid,
                     sky.label(),
@@ -198,10 +200,12 @@ fn add(path: &str, acc: &mut Acc) -> Result<(), AnalError> {
                 *acc.sky_mixed_positions.entry(bit > 3).or_insert(0) += 1;
             }
             if let Some(values) = &surface {
-                let base = -64 + bit as i32 * 16;
+                // Heightmap words are y+64+1 (the cell above the surface);
+                // section base is the block y.
+                let base = -64 + index as i32 * 16;
                 let top = base + 15;
                 let columns = values.iter().filter(|v| **v > 0).count();
-                let above = values.iter().filter(|v| **v > 0 && **v - 1 > top).count();
+                let above = values.iter().filter(|v| **v > 0 && **v - 65 > top).count();
                 let key = (sky, columns == 0 || above == columns);
                 *acc.above_surface.entry(key).or_insert(0) += 1;
             }

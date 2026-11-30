@@ -16,17 +16,22 @@
 //! * inside that range a sky section with any non-zero nibble carries an
 //!   array (all-`0xFF` included), an all-zero sky section is marked in
 //!   `empty_sky` and sends no array; the block layer works the same way;
-//! * a section without stored `SkyLight` is sky 0 below the solid top and
-//!   sky 15 in the two slots above it (the vanilla engine's full-15
-//!   boundary arrays); a section without stored `BlockLight` is block 0.
+//! * a section without stored `SkyLight` that is inside the range and has no
+//!   non-air cell is sky 15 (the vanilla engine's full-15 boundary array,
+//!   typically the single slot above the solid top); a section without
+//!   stored `BlockLight` is block 0.
 //!
 //! The client keeps its default (sky 15 / block 0) for a section outside
 //! every mask; the step-28a.3 client check measures that
 //! (`tools/testclient` light command), it is not assumed here.
 //!
-//! The four masks index the sections bottom-up: section Y −4 is bit 0, so
-//! the template's 24 slots are bits 0..23 (the recorded 3x3 light framing
-//! test `parity/light_framing` pinned the order).
+//! The four masks index the light sections bottom-up with one padding
+//! section below the world: a world section index `i` (0 = the section at
+//! Y=-64) is bit `i + 1`. Step 29a.4 pinned this against the template NBT:
+//! chunk (-5,-8) stores `SkyLight` at Y=3/Y=4 and the vanilla wire carries
+//! bits 8/9, `BlockLight` at Y=-3,-2,0,1 = bits 2,3,5,6. The last template
+//! section (Y=19, bit 24) is outside the three mask bytes and carries no
+//! stored light in the template.
 //!
 //! This replaces the temporary §141 rule (every section got a synthesized
 //! all-`0xFF` sky array), which made the chunk payload twice the vanilla
@@ -42,7 +47,8 @@ use crate::wire_section::{Prepared, SLOT_COUNT};
 const MASK_BYTES: usize = 3;
 
 /// Slots above the highest non-air section that still carry the engine's
-/// full-15 sky layer (step-28a trace table: `top present - top solid` = 2).
+/// full-15 sky layer. In mask-bit terms the top is `top_solid + 2`; because a
+/// world section `i` is bit `i + 1`, that is one section above the solid top.
 const FULL_SKY_SLOTS: usize = 2;
 
 /// Builds the light block of this ready-checked chunk from the prepared
@@ -59,9 +65,26 @@ pub(crate) fn light(
         vec![0_u8; MASK_BYTES],
         vec![0_u8; MASK_BYTES],
     );
+    // The padding light section below the world (bit 0) is inside every
+    // engine range that has a top at all and never stores light, so both
+    // layers mark it empty. Step 29a.4 pinned this against the vanilla wire:
+    // chunk (-5,-8) carries empty sky `0..=7` and empty block `0,1,4,7,8,9`
+    // (both include bit 0), while a section `i` is bit `i + 1` above it.
+    if top.is_some() {
+        set_bit(&mut masks.2, 0);
+        set_bit(&mut masks.3, 0);
+    }
     let mut sky_arrays: Vec<(usize, Vec<u8>)> = Vec::with_capacity(SLOT_COUNT);
     let mut block_arrays: Vec<(usize, Vec<u8>)> = Vec::with_capacity(SLOT_COUNT);
-    for (bit, prepared) in sections.iter().enumerate() {
+    for (index, prepared) in sections.iter().enumerate() {
+        let bit = index + 1;
+        if bit >= MASK_BYTES * 8 {
+            // The padding offset puts the last world section (Y=19, index 23)
+            // at bit 24, outside the 24-bit masks. The template stores no
+            // light there and the client default (sky 15) is correct above
+            // the world; drop it rather than emit a 4-byte mask.
+            continue;
+        }
         let section = stored_at(chunk, prepared.y)?;
         let sky = stored(chunk, prepared.y, &section.sky_light, "SkyLight")?;
         place_sky(
@@ -76,13 +99,25 @@ pub(crate) fn light(
         place_block(bit, top, block, &mut masks, &mut block_arrays);
     }
     Ok(LightData {
-        sky_mask: masks.0,
-        block_mask: masks.1,
-        empty_sky_mask: masks.2,
-        empty_block_mask: masks.3,
+        sky_mask: trimmed(masks.0),
+        block_mask: trimmed(masks.1),
+        empty_sky_mask: trimmed(masks.2),
+        empty_block_mask: trimmed(masks.3),
         sky_arrays: in_bit_order(sky_arrays),
         block_arrays: in_bit_order(block_arrays),
     })
+}
+
+/// Java `BitSet.toByteArray` keeps no trailing zero bytes, and the vanilla
+/// wire sends exactly that: chunk (-5,-8) carries a 2-byte sky mask (bits
+/// 8,9) and a 1-byte block mask (bits 2,3,5,6), not the fixed 3 the template
+/// slots would allow. Step 29a.4 pinned this by comparing the raw mask
+/// lengths, not only the set bits.
+fn trimmed(mut mask: Vec<u8>) -> Vec<u8> {
+    while mask.last() == Some(&0) {
+        mask.pop();
+    }
+    mask
 }
 
 /// Highest slot the light engine covers: the highest non-air slot plus the
@@ -217,28 +252,35 @@ mod tests {
     fn an_all_air_chunk_sends_no_light_masks() {
         let chunk = wire_fixture::chunk();
         let light = frame(&chunk);
-        assert_eq!(light.sky_mask, vec![0; MASK_BYTES]);
-        assert_eq!(light.empty_sky_mask, vec![0; MASK_BYTES]);
-        assert_eq!(light.block_mask, vec![0; MASK_BYTES]);
-        assert_eq!(light.empty_block_mask, vec![0; MASK_BYTES]);
+        assert!(light.sky_mask.is_empty());
+        assert!(light.empty_sky_mask.is_empty());
+        assert!(light.block_mask.is_empty());
+        assert!(light.empty_block_mask.is_empty());
         assert!(light.sky_arrays.is_empty());
         assert!(light.block_arrays.is_empty());
     }
 
     #[test]
-    fn the_solid_top_gets_two_full_sky_slots_and_empty_sky_below() {
+    fn the_solid_top_gets_one_full_sky_slot_and_empty_sky_below() {
         let chunk = wire_fixture::packed_chunk();
         let light = frame(&chunk);
-        // Bottom section is solid (two non-air cells): top = 0 + 2.
-        assert_eq!(light.empty_sky_mask, vec![0x01, 0, 0], "solid top is sky 0");
-        assert_eq!(light.sky_mask, vec![0x06, 0, 0], "two full-15 slots above");
-        assert_eq!(light.sky_arrays.len(), 2, "one array per full-15 slot");
+        // Bottom section is solid (two non-air cells): its own bit is 1
+        // (one padding light section below the world), the full-15 section
+        // above it is bit 2, and bit 0 (the padding section) is empty.
+        assert_eq!(
+            light.empty_sky_mask,
+            vec![0x03],
+            "padding + solid top are sky 0"
+        );
+        assert_eq!(light.sky_mask, vec![0x04], "one full-15 slot above");
+        assert_eq!(light.sky_arrays.len(), 1, "one array per full-15 slot");
         assert!(light
             .sky_arrays
             .iter()
             .all(|array| array == &vec![0xFF; LIGHT_ARRAY_BYTES]));
-        // Block light: empty inside the range, outside every mask above it.
-        assert_eq!(light.empty_block_mask, vec![0x07, 0, 0]);
+        // Block light: empty inside the range (padding included), outside
+        // every mask above it.
+        assert_eq!(light.empty_block_mask, vec![0x07]);
         assert!(light.block_arrays.is_empty());
     }
 
@@ -248,9 +290,9 @@ mod tests {
         chunk.sections[0].sky_light = Some(vec![0x42_i8; LIGHT_ARRAY_BYTES]);
         chunk.sections[0].block_light = Some(vec![0x11_i8; LIGHT_ARRAY_BYTES]);
         let light = frame(&chunk);
-        assert_eq!(light.sky_mask, vec![0x07, 0, 0], "stored + two full slots");
+        assert_eq!(light.sky_mask, vec![0x06], "stored + one full slot");
         assert_eq!(light.sky_arrays[0], vec![0x42_u8; LIGHT_ARRAY_BYTES]);
-        assert_eq!(light.block_mask, vec![0x01, 0, 0]);
+        assert_eq!(light.block_mask, vec![0x02]);
         assert_eq!(light.block_arrays, vec![vec![0x11_u8; LIGHT_ARRAY_BYTES]]);
     }
 
@@ -259,9 +301,9 @@ mod tests {
         let mut chunk = wire_fixture::packed_chunk();
         chunk.sections[0].sky_light = Some(vec![0_i8; LIGHT_ARRAY_BYTES]);
         let light = frame(&chunk);
-        assert_eq!(light.sky_mask, vec![0x06, 0, 0], "only the full-15 slots");
-        assert_eq!(light.empty_sky_mask, vec![0x01, 0, 0]);
-        assert_eq!(light.sky_arrays.len(), 2);
+        assert_eq!(light.sky_mask, vec![0x04], "only the full-15 slot");
+        assert_eq!(light.empty_sky_mask, vec![0x03], "padding + zero slot");
+        assert_eq!(light.sky_arrays.len(), 1);
     }
 
     #[test]
@@ -269,7 +311,7 @@ mod tests {
         let mut chunk = wire_fixture::chunk();
         chunk.sections[10].sky_light = Some(vec![0x01_i8; LIGHT_ARRAY_BYTES]);
         let light = frame(&chunk);
-        assert_eq!(light.sky_mask, vec![0x00, 0x04, 0x00], "bit 10 stays");
+        assert_eq!(light.sky_mask, vec![0x00, 0x08], "bit 11 stays");
         assert_eq!(light.sky_arrays.len(), 1, "real light is never dropped");
     }
 
@@ -281,8 +323,8 @@ mod tests {
         let light = frame(&chunk);
         // The solid slot carries the stored full-15 sky and full-15 block
         // arrays: real light is never replaced by a synthesized value.
-        assert_eq!(light.sky_mask, vec![0x07, 0, 0]);
-        assert_eq!(light.block_mask, vec![0x01, 0, 0]);
+        assert_eq!(light.sky_mask, vec![0x06]);
+        assert_eq!(light.block_mask, vec![0x02]);
         assert_eq!(light.sky_arrays[0], vec![0xFF_u8; LIGHT_ARRAY_BYTES]);
         assert_eq!(light.block_arrays[0], vec![0xFF_u8; LIGHT_ARRAY_BYTES]);
     }
