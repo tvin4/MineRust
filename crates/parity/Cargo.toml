@@ -27,3 +27,7 @@ worldsave = { path = "../worldsave" }
 [[bin]]
 name = "trace-dump"
 path = "src/bin/trace_dump.rs"
+
+[[bin]]
+name = "replay-bot"
+path = "src/bin/replay_bot.rs"

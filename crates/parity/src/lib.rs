@@ -24,6 +24,9 @@ pub mod dump;
 mod env;
 mod preload;
 mod proxy;
+/// Headless trace replay bot: repeats a recorded serverbound stream against a
+/// server without the GUI client (step 27c).
+pub mod replay;
 mod steps;
 mod trace;
 mod vanilla;
@@ -38,6 +41,11 @@ pub use preload::{
     min_median_max, PreloadError, PreloadMetrics, PRELOAD_TIMEOUT, VIEW_DISTANCE_CHUNKS,
 };
 pub use proxy::{run_proxy, ProxyConfig, ProxyError};
+pub use replay::{
+    clientbound_view, replay_diff, replay_diff_sorted, run_replay_at, run_replay_pair,
+    schedule_from_rows, sorted_clientbound_view, to_base64, trace_from_jsonl, trace_from_rows,
+    truncate_after_uses, truncate_schedule, ReplayError, ReplayPacket, ReplayReport, ReplayStop,
+};
 pub use steps::{
     join_steps, join_steps_named, join_steps_with_view, PROBE_WAIT, PROBE_WAIT_NO_PROBE,
 };
