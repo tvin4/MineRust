@@ -246,6 +246,27 @@
   клиентское предсказание блоков (ghost blocks), sneak/Shift без отдельного
   пакета. Повтор шлёт ровно записанные payload'ы.
 
+### 2026-11-30 · шаг 27d · deslop-please: архитектурный линтер (информационно)
+
+- **Что:** `deslop-please` 0.2.0 (crates.io, MIT). Windows-ассета в релизе нет
+  (только macOS/Linux), поэтому собрано из исходников:
+  `cargo install deslop-please --version 0.2.0 --locked --root E:\MineRust-data\deslop`
+  (SHA-256 `.crate` `7cba1c68f6252726ad08825b4654c948935df44767cc0fe7bd43dcb53ec6fb56`).
+  Скрипт `tools/deslop.ps1`, базовая линия `tools/deslop-allow.json`
+  (`--update-allow`), прогон `--allow` показывает только новый долг и всегда
+  выходит 0 — это отчёт, а не гейт.
+- **Замер:** весь workspace, `--lang rust`, 1.2 с; 25 находок до подавления.
+- **По правилам:** field-leak 15, module-cycle 3, tangle 3, wide-directory 2,
+  long-file 1, shallow-module 1.
+- **По крейтам:** net 12, bench 4, server 2, world 2, protocol 2, data 1,
+  parity 1, root 1 (`crates/parity/tests/`).
+- **Ложные срабатывания:** `BlockStates::default` — вывод `#[derive(Default)]`
+  совпадает с приватным полем `default` (`bench/world.rs:61`,
+  `server/lib.rs:330`); `Client::trace` — публичный аксессор `trace()`
+  совпадает с приватным полем `trace` (5 мест). Оба — коллизия имён
+  метода/поля, а не утечка.
+- **Не рефакторили** (только отчёт); три предложения — в отчёте шага.
+
 ---
 
 ## Сводка: главные пожиратели времени

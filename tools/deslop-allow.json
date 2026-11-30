@@ -1,0 +1,27 @@
+# Existing architectural debt suppressed by `deslop-please --allow`.
+# Fixing an entry here never fails CI; new issues not listed here fail.
+module-cycle net::game::block_action,net::game::break_block,net::game::dig,net::game::scheduler
+module-cycle net::game::entities,net::game::grid,net::game::messages,net::game::movement,net::game::region
+module-cycle world::wire,world::wire_block_entity,world::wire_light,world::wire_section
+tangle net::game::block_action::deliver,net::game::break_block::announce,net::game::break_block::break_one,net::game::break_block::queue_above,net::game::break_block::tick_pending,net::game::scheduler::Scheduler
+tangle protocol::nbt::NbtTag,protocol::nbt::decode::Cursor,protocol::nbt::from_json::array_to_tag,protocol::nbt::from_json::collect_bytes,protocol::nbt::from_json::collect_ints,protocol::nbt::from_json::collect_longs,protocol::nbt::from_json::float_or_double,protocol::nbt::from_json::integral_tag,protocol::nbt::from_json::number_to_tag,protocol::nbt::from_json::widen_float
+tangle world::chunk::Chunk,world::wire_block_entity::block_under,world::wire_block_entity::coordinates,world::wire_block_entity::entity_list,world::wire_block_entity::int,world::wire_block_entity::record,world::wire_block_entity::records,world::wire_block_entity::string,world::wire_light::by_height,world::wire_light::light,world::wire_light::slot,world::wire_light::stored,world::wire_section::container,world::wire_section::named_compound,world::wire_section::palette_entries,world::wire_section::prepare,world::wire_section::section_record
+field-leak data::blocks::BlockStates::default
+field-leak net::chunks::ReadyChunks::chunks
+field-leak net::game::GameHandle::playerdata
+field-leak net::game::region::Player::dig
+field-leak net::game::region::Player::forced
+field-leak net::game::region::Player::inventory
+field-leak net::game::region::Player::swimming
+field-leak net::game::region::Region::workload
+field-leak net::game::scheduler::Scheduler::regions
+field-leak net::game::scheduler::Scheduler::store
+field-leak net::store::ChunkStore::blocks
+field-leak parity::client::Client::trace
+field-leak parity::walk::MetricSink::metrics
+field-leak server::template::WireTables::blocks
+field-leak server::template::WireTables::collisions
+shallow-module data
+wide-directory crates/net/src/game/
+wide-directory crates/parity/tests/
+long-file crates/protocol/src/packets/play.rs
