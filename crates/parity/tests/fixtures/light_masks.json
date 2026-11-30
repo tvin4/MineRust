@@ -1,0 +1,248 @@
+{
+  "chunks": [
+    {
+      "blockArrays": 7,
+      "blockMask": "fe",
+      "emptyBlockMask": "0103",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": 0,
+      "z": 0
+    },
+    {
+      "blockArrays": 7,
+      "blockMask": "fe",
+      "emptyBlockMask": "0103",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": -1,
+      "z": 0
+    },
+    {
+      "blockArrays": 7,
+      "blockMask": "fe",
+      "emptyBlockMask": "0103",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": 0,
+      "z": -1
+    },
+    {
+      "blockArrays": 7,
+      "blockMask": "fe",
+      "emptyBlockMask": "0103",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": 0,
+      "z": 1
+    },
+    {
+      "blockArrays": 6,
+      "blockMask": "7e",
+      "emptyBlockMask": "8103",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": 1,
+      "z": 0
+    },
+    {
+      "blockArrays": 7,
+      "blockMask": "fe",
+      "emptyBlockMask": "0103",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": -2,
+      "z": 0
+    },
+    {
+      "blockArrays": 5,
+      "blockMask": "3e",
+      "emptyBlockMask": "c103",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": -1,
+      "z": -1
+    },
+    {
+      "blockArrays": 4,
+      "blockMask": "78",
+      "emptyBlockMask": "8703",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": -1,
+      "z": 1
+    },
+    {
+      "blockArrays": 6,
+      "blockMask": "7e",
+      "emptyBlockMask": "8103",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": 0,
+      "z": -2
+    },
+    {
+      "blockArrays": 7,
+      "blockMask": "fe",
+      "emptyBlockMask": "0103",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": 0,
+      "z": 2
+    },
+    {
+      "blockArrays": 6,
+      "blockMask": "7e",
+      "emptyBlockMask": "8103",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": 1,
+      "z": -1
+    },
+    {
+      "blockArrays": 7,
+      "blockMask": "fe",
+      "emptyBlockMask": "0103",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": 1,
+      "z": 1
+    },
+    {
+      "blockArrays": 5,
+      "blockMask": "3e",
+      "emptyBlockMask": "c103",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": 2,
+      "z": 0
+    },
+    {
+      "blockArrays": 5,
+      "blockMask": "d6",
+      "emptyBlockMask": "2903",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": -3,
+      "z": 0
+    },
+    {
+      "blockArrays": 7,
+      "blockMask": "fe",
+      "emptyBlockMask": "0103",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": -2,
+      "z": -1
+    },
+    {
+      "blockArrays": 4,
+      "blockMask": "66",
+      "emptyBlockMask": "9903",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": -2,
+      "z": 1
+    },
+    {
+      "blockArrays": 7,
+      "blockMask": "fe",
+      "emptyBlockMask": "0103",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": -1,
+      "z": -2
+    },
+    {
+      "blockArrays": 4,
+      "blockMask": "78",
+      "emptyBlockMask": "8703",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": -1,
+      "z": 2
+    },
+    {
+      "blockArrays": 3,
+      "blockMask": "1c",
+      "emptyBlockMask": "e303",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": 0,
+      "z": -3
+    },
+    {
+      "blockArrays": 5,
+      "blockMask": "3e",
+      "emptyBlockMask": "c103",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": 0,
+      "z": 3
+    },
+    {
+      "blockArrays": 5,
+      "blockMask": "5e",
+      "emptyBlockMask": "a103",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": 1,
+      "z": -2
+    },
+    {
+      "blockArrays": 7,
+      "blockMask": "fe",
+      "emptyBlockMask": "0103",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": 1,
+      "z": 2
+    },
+    {
+      "blockArrays": 4,
+      "blockMask": "36",
+      "emptyBlockMask": "c903",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": 2,
+      "z": -1
+    },
+    {
+      "blockArrays": 5,
+      "blockMask": "7c",
+      "emptyBlockMask": "8303",
+      "emptySkyMask": "ff",
+      "skyArrays": 2,
+      "skyMask": "0003",
+      "x": 2,
+      "z": 1
+    }
+  ],
+  "note": "Step-30c light-mask fixture: numbers only, extracted from the vanilla level_chunk_with_light recordings by parity/examples/light_fixture.rs. The step-30c test rebuilds our wire light for the same chunks and allows the documented one-slot sky boundary.",
+  "source": [
+    "proxy-conn-1.jsonl"
+  ]
+}
