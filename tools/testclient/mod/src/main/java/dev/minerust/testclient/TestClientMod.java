@@ -35,6 +35,8 @@ public class TestClientMod implements ClientModInitializer {
 		new TeleportCommand(minecraft).register(dispatcher);
 		new ShapeReportCommand(minecraft).register(dispatcher);
 		new HardnessReportCommand(minecraft).register(dispatcher);
+		new LightCommand(minecraft).register(dispatcher);
+		new LightPropsCommand(minecraft).register(dispatcher);
 		// Шаг 17b: diagnostic-only manual start/stop dig (never used by
 		// scenarios); measures when the vanilla server accepts a finish.
 		new DigPacketCommand(minecraft, ticks).register(dispatcher);

@@ -23,6 +23,11 @@ final class Json {
 		return args.get(name).getAsDouble();
 	}
 
+	/** Reads a required integer member or throws a readable error. */
+	static int requireInt(JsonObject args, String name, String hint) {
+		return (int) Math.round(requireDouble(args, name, hint));
+	}
+
 	/** Reads an optional number member with a default. */
 	static long optLong(JsonObject args, String name, long fallback) {
 		return args.has(name) && args.get(name).isJsonPrimitive() && args.get(name).getAsJsonPrimitive().isNumber()
