@@ -70,11 +70,25 @@ param(
 	[int]$VanillaOpsLevel = -1,
 	[string]$VanillaOpsPlayer = '',
 	[string]$OursOps = '',
-	[switch]$KeepStand
+	[switch]$KeepStand,
+	# Step 27b: golden baselines. The vanilla run stores its per-case sample
+	# artifact under <GoldenDir>\<scenario>\<key>; the ours run compares against
+	# it instead of needing a second vanilla stand. -RefreshGolden overwrites an
+	# existing baseline (on an ours run it first produces one with a vanilla
+	# sub-run). -OursOnly skips the golden step entirely for a fast ours loop.
+	[string]$GoldenDir = 'E:\MineRust-data\golden',
+	[switch]$RefreshGolden,
+	[switch]$OursOnly,
+	# Restrict the golden comparison to these case names (empty = all).
+	[string[]]$Cases = @(),
+	# Rebuild server/mcproxy/trace-dump before running; without it the runner
+	# refuses binaries older than the newest crates\**\*.rs source file.
+	[switch]$Build
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $here 'scenario-lib.ps1')
+. (Join-Path $here 'golden.ps1')
 
 # --- paths -----------------------------------------------------------------
 $vanillaDir = 'E:\MineRust-data\vanilla'
@@ -100,6 +114,50 @@ $traceDir = Join-Path $RunDir 'mcproxy'
 New-Item -ItemType Directory -Path $traceDir -Force | Out-Null
 $script:runStartedAt = Get-Date
 $script:consoleReady = $false
+$script:repoRoot = 'E:\projects\MineRust'
+
+# Finds the scenario JSON for an id. The id in the file is authoritative:
+# `s13-stop` must not be picked by a prefix filter for `s13`.
+function Get-ScenarioFile {
+	param([string]$Id)
+	return (Get-ChildItem (Join-Path $here 'scenarios') -Filter '*.json' |
+		Where-Object { ((Get-Content $_.FullName -Raw | ConvertFrom-Json).id) -eq $Id } |
+		Select-Object -First 1)
+}
+
+# Step 27b: the golden key for one scenario. The inputs are shared by both
+# targets: the scenario JSON, the same server.jar, the template level.dat and
+# the vanilla server.properties profile.
+function Get-GoldenKeyForScenario {
+	param([string]$ScenarioId)
+	$file = Get-ScenarioFile $ScenarioId
+	if (-not $file) { throw "no scenario file for '$ScenarioId'" }
+	return Get-GoldenKey -ScenarioPath $file.FullName -ServerJar $serverJar `
+		-WorldDir $templateWorldDir -ServerProperties (Join-Path $vanillaDir 'server.properties')
+}
+
+# Step 27b: refuses stale binaries instead of silently testing an old build,
+# unless -Build rebuilds them first. Only crates\**\*.rs sources count: editing
+# a PowerShell script or docs must not invalidate the binaries.
+function Assert-RunnerBinaries {
+	param([string[]]$Exes, [switch]$Release, [switch]$Build)
+	if ($Build) {
+		$releaseArg = if ($Release) { @('--release') } else { @() }
+		& cargo build -p server @releaseArg
+		if ($LASTEXITCODE -ne 0) { throw 'cargo build -p server failed' }
+		& cargo build -p parity --bin mcproxy --bin trace-dump @releaseArg
+		if ($LASTEXITCODE -ne 0) { throw 'cargo build -p parity (mcproxy, trace-dump) failed' }
+		return
+	}
+	$newest = Get-ChildItem -LiteralPath (Join-Path $script:repoRoot 'crates') -Recurse -File -Filter '*.rs' |
+		Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+	foreach ($exe in $Exes) {
+		if (-not (Test-Path -LiteralPath $exe)) { throw "missing $exe; run with -Build" }
+		if ($newest -and (Get-Item -LiteralPath $exe).LastWriteTimeUtc -lt $newest.LastWriteTimeUtc) {
+			throw ("{0} is older than {1}; run with -Build" -f [IO.Path]::GetFileName($exe), $newest.Name)
+		}
+	}
+}
 
 function Find-EntitySpawn {
 	param($Rows, [byte[]]$UuidBytes)
@@ -5712,13 +5770,42 @@ try {
 	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b'))) {
 		Write-DevGeometryFile $OursDevGeometry
 	}
+	# Step 27b: fail fast on stale binaries, then fill a missing golden baseline
+	# with a vanilla sub-run before our stand starts. A golden hit later needs
+	# no vanilla server at all.
+	$needed = @($mcproxyExe, $traceDumpExe)
+	if (-not $isVanilla) { $needed += $serverExe }
+	Assert-RunnerBinaries -Exes $needed -Release:$Release -Build:$Build
+	if (-not $isVanilla -and -not $OursOnly) {
+		$missingGolden = @()
+		foreach ($id in $Scenarios) {
+			if (-not (Test-GoldenCapable $id)) { continue }
+			$parts = Get-GoldenKeyForScenario $id
+			if ($RefreshGolden -or $null -eq (Read-Golden $GoldenDir $id $parts.key)) { $missingGolden += $id }
+		}
+		if ($RefreshGolden -or $missingGolden.Count -gt 0) {
+			$producerDir = Join-Path $RunDir ('golden-producer-' + (Get-Date -Format 'HHmmss'))
+			Write-Host ("golden: producing a vanilla baseline for {0} into {1}" -f ($missingGolden -join ','), $producerDir)
+			$env:MINERUST_GOLDEN_PRODUCER = '1'
+			try {
+				$producerArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-Scenarios') +
+					@($Scenarios) + @('-Target', 'vanilla', '-RunDir', $producerDir, '-GoldenDir', $GoldenDir)
+				if ($RefreshGolden) { $producerArgs += '-RefreshGolden' }
+				if ($Release) { $producerArgs += '-Release' }
+				# A child process, not `& $PSCommandPath`: the producer ends
+				# with `exit`, which must not terminate this run.
+				& powershell.exe @producerArgs
+				if ($LASTEXITCODE -ne 0) { throw "golden producer run failed ($LASTEXITCODE)" }
+			} finally {
+				Remove-Item Env:MINERUST_GOLDEN_PRODUCER -ErrorAction SilentlyContinue
+			}
+		}
+	}
 	Start-Stand
 	foreach ($id in $Scenarios) {
 		# The scenario id in the file is authoritative: `s13-stop` must not be
 		# picked by a prefix filter for `s13`.
-		$file = Get-ChildItem $scenarioDir -Filter '*.json' |
-			Where-Object { ((Get-Content $_.FullName -Raw | ConvertFrom-Json).id) -eq $id } |
-			Select-Object -First 1
+		$file = Get-ScenarioFile $id
 		if (-not $file) { throw "no scenario file for '$id' in $scenarioDir" }
 		$cfg = Get-Content $file.FullName -Raw | ConvertFrom-Json
 		Write-Host ("=== {0}: {1} ===" -f $cfg.id, $cfg.title)
@@ -5776,6 +5863,27 @@ try {
 		Stop-ClientByName $cfg.playerA
 		Stop-ClientByName $cfg.playerB
 		Start-Sleep -Seconds 3
+		# Step 27b: vanilla stores/refreshes the baseline, ours compares to it.
+		if (-not $OursOnly -and (Test-GoldenCapable $cfg.id)) {
+			$parts = Get-GoldenKeyForScenario $cfg.id
+			if ($isVanilla) {
+				$samplesName = Split-Path -Leaf (Get-GoldenArtifactPath $cfg.id $RunDir $traceDir)
+				$cap = Invoke-GoldenCapture -ScenarioId $cfg.id -GoldenDir $GoldenDir -RunDir $RunDir `
+					-TraceDir $traceDir -Target $Target -KeyParts $parts -SamplesName $samplesName -RefreshGolden:$RefreshGolden
+				Write-Host ("  golden: {0} {1}" -f $cap.status, $cap.path)
+				$script:s7Facts.Add(("golden {0}: {1} key={2}" -f $cfg.id, $cap.status, $parts.key)) | Out-Null
+			} else {
+				$cmp = Invoke-GoldenCompare -ScenarioId $cfg.id -GoldenDir $GoldenDir -RunDir $RunDir `
+					-TraceDir $traceDir -KeyParts $parts -Cases $Cases
+				Write-Host ("  golden: {0} {1}" -f $cmp.status, $cmp.path)
+				$script:s7Facts.Add(("golden {0}: {1} key={2} diffs={3}" -f $cfg.id, $cmp.status, $parts.key, @($cmp.diffs).Count)) | Out-Null
+				foreach ($d in @($cmp.diffs)) { $script:s7Facts.Add("golden $($cfg.id): $d") | Out-Null }
+				Add-Check $result ("golden: {0} matches the stored vanilla baseline" -f $cfg.id) `
+					($cmp.status -eq 'hit' -and @($cmp.diffs).Count -eq 0) `
+					("{0} {1} diff(s){2}" -f $cmp.status, @($cmp.diffs).Count,
+						$(if (@($cmp.diffs).Count -gt 0) { ': ' + ((@($cmp.diffs) | Select-Object -First 8) -join ' | ') } else { '' }))
+			}
+		}
 		$result.traces = @(Get-NewTraceFiles $traceDir $before | ForEach-Object { $_.Name })
 		$allResults += $result
 	}
@@ -5788,7 +5896,14 @@ $summary = [PSCustomObject]@{
 	target    = $Target
 	generated = (Get-Date).ToString('s')
 	runStartedAt = $script:runStartedAt.ToString('o')
+	durationSec = [Math]::Round(((Get-Date) - $script:runStartedAt).TotalSeconds, 1)
 	worldAudit = Join-Path $RunDir 'world-audit.json'
+	golden = [PSCustomObject]@{
+		dir = $GoldenDir
+		refresh = [bool]$RefreshGolden
+		oursOnly = [bool]$OursOnly
+		cases = @($Cases)
+	}
 	scenarios = $allResults
 }
 $summary | ConvertTo-Json -Depth 6 | Set-Content $summaryPath -Encoding utf8

@@ -286,6 +286,51 @@ mcproxy, итог `summary.json` в каталоге `E:\MineRust-data\autotests
 `Invoke-TraceDump` (`scenario-lib.ps1`); перед прогоном `trace-dump.exe` должен
 быть собран (раннер сам бинарники не собирает).
 
+### Эталоны (golden) и флаги раннера (шаг 27b)
+
+Ванильный прогон сценария (`s17`, `s22`, `s26b`) сохраняет свой артефакт
+(`s17-samples.json`, `s26b-samples.json`, `s22-client-chunks.json`) в хранилище
+вне репозитория: `E:\MineRust-data\golden\<сценарий>\<ключ>\` (`samples.json` +
+`meta.json`). Ключ — SHA-256 от четырёх входов:
+
+1. SHA-256 файла сценария (`scenarios/*.json`);
+2. SHA-256 `server.jar` (версия игры);
+3. SHA-256 `world-template-v3\level.dat` (шаблон мира);
+4. хеш профиля настроек: выбранные ключи `vanilla\server.properties` (без
+   временной метки в заголовке, секретов и портов) плюс канонические gamerules
+   `doImmediateRespawn=true;doMobSpawning=false;randomTickSpeed=0`.
+
+Поэтому смена сценария, версии игры, шаблона мира или профиля настроек — это
+промах по построению, а совпадение означает тот же эталон.
+
+```powershell
+# vanilla: создать/обновить эталон (miss пишет, hit не перезаписывает)
+.\run-scenario.ps1 -Scenarios s26b -Target vanilla -RefreshGolden
+
+# ours: сравнить с эталоном по кейсам, без запуска ванили
+.\run-scenario.ps1 -Scenarios s26b -Target ours -OursDevGeometry <file>
+
+# только выбранные кейсы
+.\run-scenario.ps1 -Scenarios s17 -Target ours -Cases stone,glass
+
+# быстрый цикл ours без эталонов
+.\run-scenario.ps1 -Scenarios s26b -Target ours -OursOnly
+```
+
+Если на ours-прогоне эталона нет (или передан `-RefreshGolden`), раннер до
+старта своего сервера запускает ванильный подпрогон в
+`<runDir>\golden-producer-*`, чтобы получить/обновить эталон; при попадании
+ваниль не запускается вообще. Раннер печатает `golden: hit|miss|wrote|refresh`
+и пишет это в `summary.txt`; при промахе сравнение по кейсам даёт
+`golden: ... matches the stored vanilla baseline`.
+
+Свежесть бинарников: без `-Build` раннер отказывается работать, если
+`server.exe`/`mcproxy.exe`/`trace-dump.exe` старше самого нового
+`crates\**\*.rs`; `-Build` пересобирает их (`cargo build -p server`,
+`cargo build -p parity --bin mcproxy --bin trace-dump`; с `-Release` —
+`--release`). Чистые функции эталонов проверяются
+`tools\testclient\tests\golden.Tests.ps1`.
+
 ## Этап Г: прогоны против нашего сервера, таблица «байты → эффект»
 
 `run-scenario.ps1 -Target ours` — тот же оркестратор и те же сценарии, но вместо
