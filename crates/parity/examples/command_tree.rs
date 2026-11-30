@@ -31,26 +31,38 @@ struct Node {
     redirect: Option<u32>,
     suggestions: Option<String>,
     children: Vec<u32>,
+    /// The node's own encoded bytes (flags..end), for the `--dump` mode.
+    raw: Vec<u8>,
 }
 
 impl Node {
     /// The header the comparison uses; child indices and flag `0x20` excluded.
-    fn signature(&self) -> String {
+    /// A redirect is resolved to its target node's name so two trees that
+    /// alias the same literal compare equal even at different indices.
+    fn signature(&self, tree: &[Node]) -> String {
         let name = self.name.as_deref().unwrap_or("<none>");
         let props: String = self
             .props
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
+        let redirect = match self.redirect {
+            Some(index) => format!(
+                "->{}",
+                tree.get(index as usize)
+                    .and_then(|node| node.name.clone())
+                    .unwrap_or_else(|| format!("#{index}"))
+            ),
+            None => "-".to_owned(),
+        };
         format!(
-            "kind={} name={name} parser={} props=[{}] exec={} redirect={} suggestions={}",
+            "kind={} name={name} parser={} props=[{}] exec={} redirect={redirect} suggestions={}",
             self.kind,
             self.parser
                 .map(|p| p.to_string())
                 .unwrap_or_else(|| "-".to_owned()),
             props,
             self.executable,
-            self.redirect.is_some(),
             self.suggestions.as_deref().unwrap_or("-"),
         )
     }
@@ -110,6 +122,7 @@ fn decode(bytes: &[u8]) -> Result<Vec<Node>, TreeError> {
     let count = cursor.varint()? as usize;
     let mut nodes = Vec::with_capacity(count);
     for _ in 0..count {
+        let node_start = cursor.pos;
         let flags = cursor.byte()?;
         let kind = flags & 0x03;
         let executable = flags & 0x04 != 0;
@@ -153,6 +166,7 @@ fn decode(bytes: &[u8]) -> Result<Vec<Node>, TreeError> {
             redirect,
             suggestions,
             children,
+            raw: bytes[node_start..cursor.pos].to_vec(),
         });
     }
     Ok(nodes)
@@ -248,19 +262,19 @@ fn compare(vanilla: &[Node], ours: &[Node]) -> Result<(usize, usize, Vec<String>
             differ += 1;
             report.push(format!(
                 "MISSING-IN-VANILLA {path} ours: {}",
-                ours_node.signature()
+                ours_node.signature(ours)
             ));
             continue;
         };
         let vanilla_node = &vanilla[vanilla_index];
-        if ours_node.signature() == vanilla_node.signature() {
+        if ours_node.signature(ours) == vanilla_node.signature(vanilla) {
             matched += 1;
         } else {
             differ += 1;
             report.push(format!(
                 "DIFF {path}\n    ours:    {}\n    vanilla: {}",
-                ours_node.signature(),
-                vanilla_node.signature()
+                ours_node.signature(ours),
+                vanilla_node.signature(vanilla)
             ));
         }
         // Child-count differences are structural debt, reported once per node.
@@ -275,8 +289,32 @@ fn compare(vanilla: &[Node], ours: &[Node]) -> Result<(usize, usize, Vec<String>
     Ok((matched, differ, report))
 }
 
+/// Prints one line per subtree node: `<path>\t<hex of the node bytes>`. Used to
+/// read the exact vanilla node headers (a trace input, never committed).
+fn dump(nodes: &[Node]) -> Result<(), TreeError> {
+    let mut paths: BTreeMap<String, usize> = BTreeMap::new();
+    for node in &nodes[0].children {
+        walk(nodes, *node, "", &mut paths)?;
+    }
+    for (path, index) in &paths {
+        let hex: String = nodes[*index]
+            .raw
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        println!("{path}\t{hex}\t{}", nodes[*index].signature(nodes));
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), TreeError> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--dump") {
+        let Some(path) = args.get(1) else {
+            return Err("usage: command_tree --dump <trace.jsonl>".into());
+        };
+        return dump(&decode(&tree_payload(path)?)?);
+    }
     let [vanilla_path, ours_path] = args.as_slice() else {
         return Err("usage: command_tree <vanilla.jsonl> <ours.jsonl>".into());
     };

@@ -33,10 +33,12 @@
 //! The expectations that `/gamemode creative` and `/time set day` would be
 //! **literal** children did not hold for 26.3: the client offers those values
 //! from the parser ids (`minecraft:gamemode` 42, `minecraft:time` 43) and the
-//! tree carries no such literals, so none are added here. The supported
-//! subtrees match the vanilla node headers; the differences are children the
-//! server does not implement (`gamemode`'s `target`, `teleport`'s alias and
-//! the six other `time` branches), recorded as debt in `docs/PROGRESS.md`.
+//! tree carries no such literals, so none are added here. Step 30b adds the
+//! vanilla `/tp` alias: `tp` is a literal with the redirect flag pointing at
+//! the `teleport` node, whose `destination`/`location` arguments match the
+//! vanilla node bytes. The differences that remain are children the server
+//! does not implement (`gamemode`'s `target`, `teleport`'s `targets` subtree
+//! and the other `time` branches), recorded as debt in `docs/PROGRESS.md`.
 //! `suggestions_type` (`minecraft:ask_server`, `minecraft:available_sounds`)
 //! appears only on commands this server does not declare, so the encoder
 //! supports it (step 28b) but the tree sets none.
@@ -103,27 +105,40 @@ pub(crate) fn tree(op_level: i32) -> CommandTree {
         );
         nodes[gamemode as usize].children.push(mode);
 
-        // /tp <x> <y> <z> | /tp <destination>
+        // /teleport <destination> | /teleport <location>, alias /tp
         //
-        // SOURCE: S21 operator tree, nodes 64/65/311/312: vanilla declares a
-        // `teleport` literal with `location` (vec3) and `destination` (entity,
-        // flags 0x01) and aliases `tp` to it with a redirect. This server
-        // implements `/tp` only, so `tp` stays a literal with the two argument
-        // forms and the entity argument keeps the players-only flag 0x02 that
-        // matches `/tp <player>`. The `teleport` alias and the `targets`
-        // subtree are debt.
-        let tp = push(&mut nodes, CommandNode::literal("tp"));
-        root_children.push(tp);
+        // SOURCE: S21 operator tree (2026-11-18_s21-l2-vanilla-step25-r2),
+        // decoded with `parity/examples/command_tree.rs --dump`:
+        //   node 64  `teleport`    21 03 b7 02 b8 02 b9 02 08 "teleport"
+        //   node 65  `tp`          29 00 40 02 74 70  (redirects to node 64)
+        //   node 311 `destination` 06 00 0b "destination" 06 01
+        //   node 312 `location`    06 00 08 "location" 0a
+        // `tp` is an alias: a literal carrying the redirect flag, no children,
+        // pointing at the `teleport` node. This server implements the
+        // `destination` and `location` forms; vanilla's third child `targets`
+        // (node 313 subtree) stays debt, so our `teleport` declares two
+        // children where vanilla has three. The `destination` argument matches
+        // the vanilla node (entity flags 0x01, any single entity); the `/tp`
+        // handler still resolves exact player names only.
+        let teleport = push(&mut nodes, CommandNode::literal("teleport"));
+        root_children.push(teleport);
+        let destination = push(
+            &mut nodes,
+            CommandNode::argument("destination", ArgumentParser::Entity { flags: 0x01 })
+                .executable(),
+        );
         let location = push(
             &mut nodes,
             CommandNode::argument("location", ArgumentParser::Vec3).executable(),
         );
-        let target = push(
-            &mut nodes,
-            CommandNode::argument("destination", ArgumentParser::Entity { flags: 0x02 })
-                .executable(),
-        );
-        nodes[tp as usize].children.extend([location, target]);
+        // Vanilla child order: destination (node 311), then location (312).
+        nodes[teleport as usize]
+            .children
+            .extend([destination, location]);
+        let mut tp = CommandNode::literal("tp");
+        tp.redirect = Some(teleport);
+        let tp = push(&mut nodes, tp);
+        root_children.push(tp);
 
         // /time set <day|noon|night|midnight>
         let time = push(&mut nodes, CommandNode::literal("time"));
@@ -185,7 +200,11 @@ pub fn apply(scheduler: &mut Scheduler, tick: u64, id: PlayerId, text: &str) {
     match name {
         "help" => help(scheduler, id, &args),
         "gamemode" if level >= OP_LEVEL => gamemode(scheduler, id, &actor, text, &args),
-        "tp" if level >= OP_LEVEL => teleport(scheduler, id, &actor, text, &args, tick),
+        // `tp` is the vanilla alias of `teleport`; the client sends whichever
+        // literal the player typed, so both names reach the same handler.
+        "tp" | "teleport" if level >= OP_LEVEL => {
+            teleport(scheduler, id, &actor, text, &args, tick)
+        }
         "time" if level >= OP_LEVEL => time(scheduler, id, text, &args, tick),
         "say" if level >= OP_LEVEL => say(scheduler, id, &args),
         // Vanilla hides commands above the player's level from the tree and
@@ -706,40 +725,134 @@ mod tests {
     }
 
     #[test]
-    fn an_operator_tree_declares_the_four_commands() {
+    fn an_operator_tree_declares_the_commands() {
         let tree = tree(2);
         assert_eq!(
             tree.nodes[0].children.len(),
-            5,
-            "help, gamemode, tp, time, say"
+            6,
+            "help, gamemode, teleport, tp, time, say"
         );
         assert!(tree.nodes.len() > 10);
         tree.encode_payload().expect("encodable");
     }
 
     #[test]
-    fn the_childless_arguments_carry_the_vanilla_node_headers() {
+    fn the_declared_arguments_match_the_vanilla_node_bytes() {
         // SOURCE: S21 operator tree (2026-11-18_s21-l2-vanilla-step25-r2),
-        // nodes 248 `command`, 286 `message`, 311 `location`: a childless
+        // decoded with `parity/examples/command_tree.rs --dump`: a childless
         // executable argument encodes to the same bytes wherever it sits, so
-        // the raw vanilla node bytes must appear in our payload too (step 28b
-        // byte comparison of the available nodes).
+        // the raw vanilla node bytes must appear in our payload too. The
+        // parser ids and properties are the vanilla ones:
+        //   command     06 00 07 "command"  05 02   (brigadier:string greedy)
+        //   message     06 00 07 "message"  14      (minecraft:message)
+        //   gamemode    06 00 08 "gamemode" 2a      (minecraft:gamemode, id 42)
+        //   location    06 00 08 "location" 0a      (minecraft:vec3, id 10)
+        //   destination 06 00 0b "destination" 06 01 (minecraft:entity, any)
+        //   time        06 00 04 "time"     2b 00 00 00 00 (time, min 0)
         let payload = tree(2).encode_payload().expect("encodable");
         let contains = |needle: &[u8]| payload.windows(needle.len()).any(|window| window == needle);
         for (name, node) in [
             ("command", b"\x06\x00\x07command\x05\x02".as_slice()),
             ("message", b"\x06\x00\x07message\x14".as_slice()),
+            ("gamemode", b"\x06\x00\x08gamemode\x2a".as_slice()),
             ("location", b"\x06\x00\x08location\x0a".as_slice()),
+            ("destination", b"\x06\x00\x0bdestination\x06\x01".as_slice()),
+            ("time", b"\x06\x00\x04time\x2b\x00\x00\x00\x00".as_slice()),
         ] {
             assert!(contains(node), "node `{name}` is not the vanilla header");
         }
-        // `destination` differs on purpose: vanilla (node 312) uses entity
-        // flags 0x01 (any single entity), ours keeps 0x02 (players only)
-        // because `/tp <player>` resolves names, not selectors. Debt.
-        assert!(
-            contains(b"\x06\x00\x0bdestination\x06\x02"),
-            "the destination entity flag is players-only"
+    }
+
+    #[test]
+    fn the_tp_alias_redirects_to_the_teleport_literal() {
+        // SOURCE: S21 operator tree nodes 64/65/311/312 (dump above): vanilla
+        // declares `teleport` with the `destination` and `location` children
+        // and aliases `tp` to it with a redirect. Our `tp` must be a literal
+        // with the redirect flag and no children, and `teleport` must carry
+        // exactly those two arguments in the vanilla order.
+        let tree = tree(2);
+        let teleport = tree
+            .nodes
+            .iter()
+            .position(|node| matches!(&node.kind, CommandNodeKind::Literal { name } if name == "teleport"))
+            .expect("the teleport literal");
+        assert!(!tree.nodes[teleport].executable);
+        assert!(tree.nodes[teleport].redirect.is_none());
+        let child_shapes: Vec<(String, ArgumentParser)> = tree.nodes[teleport]
+            .children
+            .iter()
+            .map(|index| match &tree.nodes[*index as usize].kind {
+                CommandNodeKind::Argument { name, parser } => (name.clone(), parser.clone()),
+                other => panic!("teleport child is not an argument: {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            child_shapes,
+            vec![
+                (
+                    "destination".to_owned(),
+                    ArgumentParser::Entity { flags: 0x01 }
+                ),
+                ("location".to_owned(), ArgumentParser::Vec3),
+            ],
+            "vanilla child order: destination (311), location (312)"
         );
+        for index in &tree.nodes[teleport].children {
+            assert!(
+                tree.nodes[*index as usize].executable,
+                "the destination/location arguments are executable"
+            );
+        }
+
+        let tp = tree
+            .nodes
+            .iter()
+            .position(
+                |node| matches!(&node.kind, CommandNodeKind::Literal { name } if name == "tp"),
+            )
+            .expect("the tp alias");
+        assert_eq!(
+            tree.nodes[tp].redirect,
+            Some(teleport as u32),
+            "tp redirects to the teleport node"
+        );
+        assert!(
+            tree.nodes[tp].children.is_empty(),
+            "a redirect carries no children"
+        );
+        assert!(!tree.nodes[tp].executable);
+        assert!(tree.nodes[0].children.contains(&(tp as u32)));
+        assert!(tree.nodes[0].children.contains(&(teleport as u32)));
+
+        // The alias bytes: literal|redirect (0x09), no children, the redirect
+        // index, then the two-character name. Vanilla node 65 is
+        // `29 00 40 02 74 70` (the extra 0x20 flag is not established, see the
+        // module note).
+        let payload = tree.encode_payload().expect("encodable");
+        let alias = [0x09, 0x00, teleport as u8, 0x02, b't', b'p'];
+        assert!(
+            payload.windows(alias.len()).any(|window| window == alias),
+            "the tp node is not the redirect bytes {alias:02x?}"
+        );
+    }
+
+    #[test]
+    fn the_teleport_name_reaches_the_same_handler_as_tp() {
+        let (mut scheduler, mut receiver) = one_player("CmdA", 2);
+        apply(&mut scheduler, 1, 1, "teleport 8 64 8");
+        let messages = drain(&mut receiver);
+        assert!(
+            matches!(
+                &messages[..],
+                [
+                    ServerMessage::PlayerPosition { .. },
+                    ServerMessage::SystemChat(_)
+                ]
+            ),
+            "expected the teleport and its success line, got {messages:?}"
+        );
+        let player = scheduler.player(1).expect("player");
+        assert_eq!((player.position().x, player.position().z), (8.5, 8.5));
     }
 
     #[test]
