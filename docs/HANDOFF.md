@@ -18,14 +18,15 @@
   центру (чанк-центр первым, `SOURCE: our vanilla 26.3 traces`). Результат:
   ours r7 **15/15 PASS** (эталон vanilla r4 15/15); чанк-центр ~5.8 мс
   (ваниль 90 мс). Не объяснено: payload чанка вдвое тяжелее ванили.
-- **26b** (`placing.rs`): `stair_shape` — полный ванильный
-  `getStairShape` (`straight`/`outer_*`/`inner_*`, «угол занят») плюс
+- **26b** (`placing.rs`): `stair_shape` — полное правило формы,
+  восстановленное по трейсам (`straight`/`outer_*`/`inner_*`, «угол занят»;
+  провенанс — `docs/SOURCES.md`), плюс
   `recompute_stair_neighbours` после постановки; `half` лестницы по грани
   (`UP`→bottom, `DOWN`→top, горизонт→курсор `>0.5`); постановка
   `*_trapdoor` по таблице (`open=false`, `waterlogged` по воде) и ПКМ-toggle
   (после проверки дистанции) флипает только `open`. S26b ours r2 — **0 FAIL**
-  (37 кейсов, `use=41 ack=41`) против vanilla r3/r5. Долг: `isDifferentStairs`
-  не сравнивает тип лестницы; sneak-приоритет не реализован.
+  (37 кейсов, `use=41 ack=41`) против vanilla r3/r5. Долг: проверка «угол
+  занят» не сравнивает тип лестницы; sneak-приоритет не реализован.
 - **26d**: регрессия S16a 18/18, S17 104/104, S18 24/24, S21 (3 файла)
   18/18 + 37/37 + 38/38 — 0 FAIL; `entity_stream_parity` не менялся.
 - **Gate:** `cargo fmt --check`, `cargo clippy --workspace --all-targets --
@@ -34,7 +35,7 @@
 
 **Дальше:** 26c — автодополнение команд. Долги Шага 26 — `docs/PROGRESS.md`
 «Не установлено / долги Шага 26» (payload чанка, пейсинг батчей, число
-forget), `docs/BLOCK-PLACING.md` (тип лестницы в `isDifferentStairs`,
+forget), `docs/BLOCK-PLACING.md` (тип лестницы в проверке «угол занят»,
 sneak-приоритет).
 
 **Шаг 25 (закрыт): чат и команды (18–19.11.2026).** Коммиты: `83b2063`

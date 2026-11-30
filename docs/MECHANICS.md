@@ -588,10 +588,10 @@ y=145 → y=136, чек back-to-spawn FAIL). После фикса чанк-це
 ванильном сервере.
 
 **Форма лестниц.** `stair_shape` (`crates/net/src/game/placing.rs`) —
-полный ванильный `StairBlock.getStairShape`: `straight`,
+полное правило, восстановленное по трейсам S26b: `straight`,
 `outer_left`/`outer_right` (перпендикулярный сосед спереди/сзади),
 `inner_left`/`inner_right` (сосед и спереди, и сзади, «угол» не занят);
-`isDifferentStairs` проверяет `half` и `facing`. После постановки
+проверка «угол занят» сравнивает `half` и `facing`. После постановки
 `recompute_stair_neighbours` пересчитывает `shape` четырёх горизонтальных
 соседей и рассылает изменившиеся. S26b подтвердил все 23 off-`straight`
 случая: `b-north-e`→`outer_right`, `b-north-w`→`outer_left`,
@@ -630,9 +630,10 @@ y=145 → y=136, чек back-to-spawn FAIL). После фикса чанк-це
 | vanilla r5 — `2026-11-30_s26b-vanilla-r5` | **0 FAIL**, валидация `expect` (r4 поймал замерзание воды в лёд — `problems.md`) |
 | ours r2 — `2026-11-30_s26b-ours-r2` | **0 FAIL**, `use=41 ack=41`, `block_update=162` |
 
-Долг: `isDifferentStairs` сравнивает только `*_stairs`, не тип лестницы (в
+Долг: проверка «угол занят» сравнивает только `*_stairs`, не тип лестницы (в
 трейсе везде `oak_stairs`); sneak-приоритет (ПКМ с зажатым Shift ставит
-блок вместо toggle) не реализован — TODO.
+блок вместо toggle) не реализован — TODO. Провенанс правила — врезка в
+`docs/SOURCES.md` (трейсы, не декомпилированный код).
 
 ## Общие ограничения серверной части (обновлено 18.11.2026)
 

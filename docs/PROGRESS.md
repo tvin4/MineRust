@@ -3694,9 +3694,10 @@ hex — из ванильных трейсов 25.0.
 Ванильный эталон для форм снят прогоном S26b (`s26b-stairs-trapdoors.json`,
 37 кейсов, ветка `Invoke-S26b`). Механика:
 
-- **`stairs.shape` полностью.** `stair_shape` реализует ванильный
-  `StairBlock.getStairShape` (`straight`, `outer_left/right`,
-  `inner_left/right`, «угол занят» через `isDifferentStairs`);
+- **`stairs.shape` полностью.** `stair_shape` реализует полное правило,
+  восстановленное по трейсам (`straight`, `outer_left/right`,
+  `inner_left/right`, «угол занят»); провенанс —
+  `docs/SOURCES.md`, врезка о правиле формы;
   `recompute_stair_neighbours` пересчитывает форму горизонтальных соседей
   после постановки. Подтверждены все 23 off-`straight` кейса.
 - **`half` лестницы по грани.** `UP`→`bottom`, `DOWN`→`top`, горизонтальная

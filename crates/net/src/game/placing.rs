@@ -568,7 +568,7 @@ fn facing_of_yaw(yaw: f32) -> &'static str {
 
 /// The `shape` of a stair from its neighbours.
 ///
-/// This follows vanilla `StairBlock.getStairShape`:
+/// The rule, reconstructed from the S26b traces:
 /// - a perpendicular stair **in front** (the cell the stair faces) makes an
 ///   `outer_*` shape, unless the cell on that neighbour's far side is a stair
 ///   matching this one (the corner is filled);
@@ -576,9 +576,10 @@ fn facing_of_yaw(yaw: f32) -> &'static str {
 ///   the same side check;
 /// - anything else is `straight`.
 ///
-/// SOURCE: the S26b vanilla table. The placed-stair cases measure the outer
-/// shapes (`b-north-e` → `outer_right`, `b-north-w` → `outer_left`); the inner
-/// shapes are measured as the re-computed shape of an already placed neighbour
+/// SOURCE: the S26b vanilla table (observed block states only, not a
+/// decompiled source). The placed-stair cases measure the outer shapes
+/// (`b-north-e` → `outer_right`, `b-north-w` → `outer_left`); the inner shapes
+/// are measured as the re-computed shape of an already placed neighbour
 /// (`b-pair-ne`, `b-pair-we`, `a-*`) after the new stair changes its corner.
 fn stair_shape(
     blocks: &BlockStates,
@@ -593,7 +594,7 @@ fn stair_shape(
         {
             if front_half == half
                 && perpendicular(facing, front_facing)
-                && is_different_stairs(blocks, lookup, target, opposite(front_facing), facing, half)
+                && side_stair_differs(blocks, lookup, target, opposite(front_facing), facing, half)
             {
                 return if front_facing == counter_clockwise(facing) {
                     "outer_left"
@@ -609,7 +610,7 @@ fn stair_shape(
         {
             if behind_half == half
                 && perpendicular(facing, behind_facing)
-                && is_different_stairs(blocks, lookup, target, behind_facing, facing, half)
+                && side_stair_differs(blocks, lookup, target, behind_facing, facing, half)
             {
                 return if behind_facing == counter_clockwise(facing) {
                     "inner_left"
@@ -661,12 +662,13 @@ fn stairs_facing_half(blocks: &BlockStates, state: i32) -> Option<(&str, &str)> 
     ))
 }
 
-/// Whether the cell one step along `direction` is not a stair matching the
-/// placed stair's `facing` and `half` (vanilla `StairBlock.isDifferentStairs`).
+/// Whether the cell one step along `direction` holds no stair matching the
+/// placed stair's `facing` and `half` (so the corner is open).
 ///
-/// Debt: vanilla also requires the same stair block type (oak vs stone); the
-/// S26b trace only uses `oak_stairs`, so any stair is treated as matching.
-fn is_different_stairs(
+/// Debt: the observed rule also requires the same stair block type (oak vs
+/// stone); the S26b trace only uses `oak_stairs`, so any stair is treated as
+/// matching.
+fn side_stair_differs(
     blocks: &BlockStates,
     lookup: &dyn Fn(Position) -> Option<i32>,
     target: Position,
@@ -1221,8 +1223,8 @@ mod tests {
     }
 
     /// A filled corner keeps the stair `straight`: a perpendicular front stair
-    /// whose far side already holds a matching stair is vanilla's
-    /// `!isDifferentStairs` case and does not bend the shape.
+    /// whose far side already holds a matching stair is the filled-corner case
+    /// and does not bend the shape.
     #[test]
     fn a_filled_corner_keeps_the_stair_straight() {
         let blocks = blocks();
