@@ -217,6 +217,50 @@ function ConvertFrom-TraceVarInt {
 	throw 'VarInt exceeds five bytes in trace payload'
 }
 
+# Resolves target\<profile>\trace-dump.exe. The scenario runner never builds
+# binaries, so a missing tool is a loud error that names the build command.
+# MINERUST_TRACE_DUMP overrides the path for a one-off run.
+function Get-TraceDumpExe {
+	param([string]$Profile = 'debug')
+	if ($env:MINERUST_TRACE_DUMP) { return $env:MINERUST_TRACE_DUMP }
+	if ($script:traceDumpExe) { return $script:traceDumpExe }
+	$candidate = Join-Path "E:\projects\MineRust\target\$Profile" 'trace-dump.exe'
+	if (-not (Test-Path -LiteralPath $candidate)) {
+		throw "trace-dump.exe not found at $candidate; build it with: cargo build -p parity --bin trace-dump"
+	}
+	return $candidate
+}
+
+# Runs trace-dump in JSON mode and returns one object per packet, with the
+# decoded payload under `.fields`. This replaces hand-written byte decoding in
+# the scenarios: filters are packet names, a direction (serverbound/
+# clientbound) and an optional read-time window in milliseconds.
+function Invoke-TraceDump {
+	param(
+		[string]$Path,
+		[string[]]$Names,
+		[string]$Dir = '',
+		[double]$FromMs = -1,
+		[double]$ToMs = -1
+	)
+	$exe = Get-TraceDumpExe
+	$arguments = @($Path, '--json', '--fields')
+	foreach ($name in @($Names)) {
+		if ($name) { $arguments += '--packet'; $arguments += $name }
+	}
+	if ($Dir) { $arguments += '--dir'; $arguments += $Dir }
+	if ($FromMs -ge 0) { $arguments += '--from-ms'; $arguments += [string]$FromMs }
+	if ($ToMs -ge 0) { $arguments += '--to-ms'; $arguments += [string]$ToMs }
+	$lines = @(& $exe @arguments)
+	if ($LASTEXITCODE -ne 0) { throw "trace-dump failed ($LASTEXITCODE) on $Path" }
+	$rows = New-Object System.Collections.ArrayList
+	foreach ($line in $lines) {
+		if ([string]::IsNullOrWhiteSpace($line)) { continue }
+		$rows.Add(($line | ConvertFrom-Json)) | Out-Null
+	}
+	return $rows
+}
+
 # .NET Guid stores the first three UUID fields little-endian internally;
 # ToByteArray returns the network byte sequence expected in Minecraft packets.
 function ConvertTo-NetworkUuidBytes {
@@ -698,22 +742,22 @@ function Get-TreeFingerprint {
 
 # --- playerdata trace reads ------------------------------------------------
 
-# Decodes a clientbound player_position payload: VarInt teleport id, three
-# f64, three f64 velocity, two f32 angles, i32 flags.
+# Decodes the first clientbound player_position of a trace file with
+# trace-dump (no hand offsets). Returns $null when the trace has none.
 function Get-TracePlayerPosition {
-	param($Rows)
-	foreach ($row in $Rows) {
+	param([string]$Path)
+	foreach ($row in @(Invoke-TraceDump $Path @('minecraft:player_position') 'clientbound')) {
 		if ($row.dir -ne 'clientbound' -or $row.name -ne 'minecraft:player_position') { continue }
-		$p = ConvertFrom-TraceB64 $row.b64
-		$id = ConvertFrom-TraceVarInt $p 0
-		if ($p.Length -lt ($id.next + 59)) { continue }
-		$off = $id.next
-		$x = [BitConverter]::ToDouble((ConvertFrom-BigEndian $p $off 8), 0)
-		$y = [BitConverter]::ToDouble((ConvertFrom-BigEndian $p ($off + 8) 8), 0)
-		$z = [BitConverter]::ToDouble((ConvertFrom-BigEndian $p ($off + 16) 8), 0)
-		$yaw = [BitConverter]::ToSingle((ConvertFrom-BigEndian $p ($off + 48) 4), 0)
-		$pitch = [BitConverter]::ToSingle((ConvertFrom-BigEndian $p ($off + 52) 4), 0)
-		return [PSCustomObject]@{ seq = [int]$row.seq; t = [double]$row.read_ms; x = $x; y = $y; z = $z; yaw = $yaw; pitch = $pitch }
+		$f = $row.fields
+		return [PSCustomObject]@{
+			seq = [int]$row.seq
+			t = [double]$row.read_ms
+			x = [double]$f.pos[0]
+			y = [double]$f.pos[1]
+			z = [double]$f.pos[2]
+			yaw = [double]$f.yaw
+			pitch = [double]$f.pitch
+		}
 	}
 	return $null
 }

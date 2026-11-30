@@ -85,6 +85,9 @@ $serverJar = 'E:\MineRust-data\server.jar'
 $blocksReportPath = 'E:\MineRust-data\reports\blocks.json'
 $buildProfile = if ($Release) { 'release' } else { 'debug' }
 $mcproxyExe = "E:\projects\MineRust\target\$buildProfile\mcproxy.exe"
+# Шаг 27a: packet field decoder used instead of hand-decoding trace bytes.
+$traceDumpExe = "E:\projects\MineRust\target\$buildProfile\trace-dump.exe"
+$script:traceDumpExe = $traceDumpExe
 # Stage G target: our own Rust server (workspace server.toml, listen patched
 # to 25566 because mcproxy reads its upstream port from the vanilla
 # server.properties).
@@ -3552,8 +3555,7 @@ function Invoke-S13 {
 	Start-Sleep -Seconds 2
 	$aTrace = Get-FreshTrace $rejoinAt
 	if (-not $aTrace) { Add-Check $Result 'S13: the re-entry trace was captured' $false 'no fresh proxy trace'; return }
-	$aRows = Read-Trace $aTrace.FullName
-	$entry = Get-TracePlayerPosition $aRows
+	$entry = Get-TracePlayerPosition $aTrace.FullName
 	$rejoin = (Invoke-TestCmd $portA (New-ObserveCmd 's13-rejoin')).result
 	$modeName = [string]$rejoin.gameMode
 	$entryPos = if ($entry) { [PSCustomObject]@{ x = $entry.x; y = $entry.y; z = $entry.z } } else { $null }
@@ -4950,6 +4952,21 @@ function Invoke-S26b {
 		("count={0} expected>=33 (33 placements + 8 toggle taps)" -f $useRows.Count)
 	Add-Check $Result ("{0}: block_changed_ack answers every use_item_on" -f $prefix) ($ackRows.Count -ge $useRows.Count) `
 		("use={0} ack={1}" -f $useRows.Count, $ackRows.Count)
+	# problems.md (step 26b): the server coalesces acks inside one tick, so the
+	# packet count can be lower than the use count. Compare by the client's
+	# action sequence instead (trace-dump), and report coalesced acks as a fact
+	# rather than a failure.
+	if ($aTrace) {
+		$dump = @(Invoke-TraceDump $aTrace.FullName @('minecraft:use_item_on', 'minecraft:block_changed_ack'))
+		$useSeqs = @($dump | Where-Object { $_.dir -eq 'serverbound' -and $_.name -eq 'minecraft:use_item_on' } | ForEach-Object { [int]$_.fields.sequence })
+		$ackDump = @($dump | Where-Object { $_.dir -eq 'clientbound' -and $_.name -eq 'minecraft:block_changed_ack' })
+		$ackSeqs = @($ackDump | ForEach-Object { [int]$_.fields.sequence })
+		$coalesced = @($ackDump | Where-Object { $_.fields.coalesced }).Count
+		$maxUse = if ($useSeqs.Count -gt 0) { ($useSeqs | Measure-Object -Maximum).Maximum } else { -1 }
+		$maxAck = if ($ackSeqs.Count -gt 0) { ($ackSeqs | Measure-Object -Maximum).Maximum } else { -1 }
+		Add-Check $Result ("{0}: every use_item_on sequence is acknowledged" -f $prefix) ($maxUse -ge 0 -and $maxAck -ge $maxUse) `
+			("max_use={0} max_ack={1} acks={2} coalesced={3} (trace-dump)" -f $maxUse, $maxAck, $ackSeqs.Count, $coalesced)
+	}
 	Add-Check $Result ("{0}: neighbour/announce rows recorded (data only)" -f $prefix) $true `
 		("block_update={0} section_blocks_update={1} level_event={2} sound={3}" -f `
 			@($wire | Where-Object { $_.name -eq 'minecraft:block_update' }).Count, `

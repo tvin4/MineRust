@@ -18,6 +18,9 @@
 
 mod client;
 mod diff;
+/// Packet field decoding for recorded proxy traces (`trace-dump`), public so
+/// scenarios and tests can reuse the codecs without a second binary.
+pub mod dump;
 mod env;
 mod preload;
 mod proxy;

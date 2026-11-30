@@ -259,6 +259,33 @@ mcproxy, итог `summary.json` в каталоге `E:\MineRust-data\autotests
 5. **`Write-Host` не попадает в pipeline**: launch-скрипт дублирует offline-uuid
    через `Write-Output`, иначе оркестратор не находит playerdata.
 
+### `trace-dump` (Шаг 27a): поля пакетов без ручного декодирования
+
+`cargo build -p parity --bin trace-dump` собирает утилиту; она читает
+`proxy-conn-*.jsonl` и печатает выбранные пакеты с раскодированными полями
+(`pos`, `face`, `state`, `yaw`, `pitch`, `sequence`). Пакеты без кодека
+печатаются как `hex` + длина; `--json`/`--csv` дают машинный вывод, `--dir sb|cb`
+и `--from-ms/--to-ms` — фильтры.
+
+```powershell
+# все клики и ack одного трейса: поля + коалесценция ack по sequence
+.\target\debug\trace-dump.exe <runDir>\mcproxy\proxy-conn-1.jsonl `
+  --packet minecraft:use_item_on,minecraft:block_changed_ack --fields
+
+# только движение в окне времени, JSON (по строке на пакет)
+.\target\debug\trace-dump.exe <trace> --packet minecraft:move_player_pos_rot `
+  --dir sb --from-ms 61000 --to-ms 62000 --fields --json
+
+# какие пакеты вообще есть в трейсе
+.\target\debug\trace-dump.exe <trace> --list-names
+```
+
+`block_changed_ack` печатает `covers=<n> coalesced=<bool>`: сервер
+коалесцирует ack одного тика, поэтому `ack < use` — норма, а сверять надо
+по `sequence` (`problems.md`, шаг 26b). Раннер использует ту же утилиту через
+`Invoke-TraceDump` (`scenario-lib.ps1`); перед прогоном `trace-dump.exe` должен
+быть собран (раннер сам бинарники не собирает).
+
 ## Этап Г: прогоны против нашего сервера, таблица «байты → эффект»
 
 `run-scenario.ps1 -Target ours` — тот же оркестратор и те же сценарии, но вместо

@@ -23,3 +23,7 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 sha2.workspace = true
 worldsave = { path = "../worldsave" }
+
+[[bin]]
+name = "trace-dump"
+path = "src/bin/trace_dump.rs"
