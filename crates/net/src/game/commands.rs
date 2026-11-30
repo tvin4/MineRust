@@ -27,6 +27,19 @@
 //!
 //! Unknown or unimplemented commands are not imitated beyond the two-line
 //! denial; the full vanilla set stays a debt.
+//!
+//! Step 28b decoded the whole S21 operator tree (2333 nodes) and compared the
+//! nodes this server declares against it (`parity/examples/command_tree.rs`).
+//! The expectations that `/gamemode creative` and `/time set day` would be
+//! **literal** children did not hold for 26.3: the client offers those values
+//! from the parser ids (`minecraft:gamemode` 42, `minecraft:time` 43) and the
+//! tree carries no such literals, so none are added here. The supported
+//! subtrees match the vanilla node headers; the differences are children the
+//! server does not implement (`gamemode`'s `target`, `teleport`'s alias and
+//! the six other `time` branches), recorded as debt in `docs/PROGRESS.md`.
+//! `suggestions_type` (`minecraft:ask_server`, `minecraft:available_sounds`)
+//! appears only on commands this server does not declare, so the encoder
+//! supports it (step 28b) but the tree sets none.
 
 use std::collections::BTreeMap;
 
@@ -65,6 +78,7 @@ pub(crate) fn tree(op_level: i32) -> CommandTree {
         executable: false,
         children: Vec::new(),
         redirect: None,
+        suggestions: None,
     }];
     let mut root_children = Vec::new();
 
@@ -89,7 +103,15 @@ pub(crate) fn tree(op_level: i32) -> CommandTree {
         );
         nodes[gamemode as usize].children.push(mode);
 
-        // /tp <x> <y> <z> | /tp <player>
+        // /tp <x> <y> <z> | /tp <destination>
+        //
+        // SOURCE: S21 operator tree, nodes 64/65/311/312: vanilla declares a
+        // `teleport` literal with `location` (vec3) and `destination` (entity,
+        // flags 0x01) and aliases `tp` to it with a redirect. This server
+        // implements `/tp` only, so `tp` stays a literal with the two argument
+        // forms and the entity argument keeps the players-only flag 0x02 that
+        // matches `/tp <player>`. The `teleport` alias and the `targets`
+        // subtree are debt.
         let tp = push(&mut nodes, CommandNode::literal("tp"));
         root_children.push(tp);
         let location = push(
@@ -98,7 +120,8 @@ pub(crate) fn tree(op_level: i32) -> CommandTree {
         );
         let target = push(
             &mut nodes,
-            CommandNode::argument("target", ArgumentParser::Entity { flags: 0x03 }).executable(),
+            CommandNode::argument("destination", ArgumentParser::Entity { flags: 0x02 })
+                .executable(),
         );
         nodes[tp as usize].children.extend([location, target]);
 
@@ -692,6 +715,31 @@ mod tests {
         );
         assert!(tree.nodes.len() > 10);
         tree.encode_payload().expect("encodable");
+    }
+
+    #[test]
+    fn the_childless_arguments_carry_the_vanilla_node_headers() {
+        // SOURCE: S21 operator tree (2026-11-18_s21-l2-vanilla-step25-r2),
+        // nodes 248 `command`, 286 `message`, 311 `location`: a childless
+        // executable argument encodes to the same bytes wherever it sits, so
+        // the raw vanilla node bytes must appear in our payload too (step 28b
+        // byte comparison of the available nodes).
+        let payload = tree(2).encode_payload().expect("encodable");
+        let contains = |needle: &[u8]| payload.windows(needle.len()).any(|window| window == needle);
+        for (name, node) in [
+            ("command", b"\x06\x00\x07command\x05\x02".as_slice()),
+            ("message", b"\x06\x00\x07message\x14".as_slice()),
+            ("location", b"\x06\x00\x08location\x0a".as_slice()),
+        ] {
+            assert!(contains(node), "node `{name}` is not the vanilla header");
+        }
+        // `destination` differs on purpose: vanilla (node 312) uses entity
+        // flags 0x01 (any single entity), ours keeps 0x02 (players only)
+        // because `/tp <player>` resolves names, not selectors. Debt.
+        assert!(
+            contains(b"\x06\x00\x0bdestination\x06\x02"),
+            "the destination entity flag is players-only"
+        );
     }
 
     #[test]

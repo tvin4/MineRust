@@ -105,6 +105,16 @@ pub struct Fields {
     pub event: Option<i32>,
     /// Level event data (the removed block's state id for a break).
     pub data: Option<i32>,
+    /// Tab-complete request id (`command_suggestion(s)`).
+    pub suggestion_id: Option<i32>,
+    /// Tab-complete typed text (`command_suggestion`).
+    pub text: Option<String>,
+    /// First replaced character of the completion (`command_suggestions`).
+    pub start: Option<i32>,
+    /// Number of replaced characters of the completion (`command_suggestions`).
+    pub length: Option<i32>,
+    /// Completion variants (`command_suggestions`).
+    pub matches: Option<Vec<String>>,
     /// Unread bytes left after the codec (a mismatch signal, not a guess).
     pub trailing: Option<usize>,
 }
@@ -444,6 +454,45 @@ pub fn decode_fields(name: &str, payload: &[u8]) -> Option<Fields> {
                 ..Fields::default()
             }
         }
+        // SOURCE: public protocol (tab-complete request): a VarInt request id
+        // followed by the typed text. SOURCE: wiki, unverified until the
+        // owner's S24 trace exists; `record-s24-tab.ps1` (step 28b(ii))
+        // decodes it with this layout so a mismatch shows up as `trailing`.
+        "minecraft:command_suggestion" => {
+            let id = reader.read_varint().ok()?;
+            let text = reader.read_string(32500).ok()?;
+            Fields {
+                suggestion_id: Some(id),
+                text: Some(text),
+                ..Fields::default()
+            }
+        }
+        // SOURCE: public protocol (tab-complete response): request id, start,
+        // length, then a count of { match, has_tooltip?, tooltip? } entries.
+        // SOURCE: wiki, unverified until the owner's S24 trace exists.
+        // `trailing` stays non-zero if a tooltip uses a layout we do not know.
+        "minecraft:command_suggestions" => {
+            let id = reader.read_varint().ok()?;
+            let start = reader.read_varint().ok()?;
+            let length = reader.read_varint().ok()?;
+            let count = reader.read_varint().ok()?;
+            let mut matches = Vec::new();
+            for _ in 0..count.max(0) {
+                let text = reader.read_string(32767).ok()?;
+                matches.push(text);
+                let has_tooltip = reader.read_bool().ok()?;
+                if has_tooltip {
+                    reader.read_nbt().ok()?;
+                }
+            }
+            Fields {
+                suggestion_id: Some(id),
+                start: Some(start),
+                length: Some(length),
+                matches: Some(matches),
+                ..Fields::default()
+            }
+        }
         _ => return None,
     };
     if reader.remaining() > 0 {
@@ -606,6 +655,21 @@ fn render_fields(fields: &Fields, coverage: Option<&AckCoverage>) -> String {
     if let Some(data) = fields.data {
         parts.push(format!("data={data}"));
     }
+    if let Some(id) = fields.suggestion_id {
+        parts.push(format!("request={id}"));
+    }
+    if let Some(text) = &fields.text {
+        parts.push(format!("text={text:?}"));
+    }
+    if let Some(start) = fields.start {
+        parts.push(format!("start={start}"));
+    }
+    if let Some(length) = fields.length {
+        parts.push(format!("length={length}"));
+    }
+    if let Some(matches) = &fields.matches {
+        parts.push(format!("matches=[{}]", matches.join("|")));
+    }
     if let Some(trailing) = fields.trailing {
         parts.push(format!("trailing={trailing}"));
     }
@@ -711,6 +775,21 @@ fn fields_json(fields: &Fields, coverage: Option<&AckCoverage>) -> Map<String, V
     }
     if let Some(data) = fields.data {
         object.insert("data".into(), Value::from(data));
+    }
+    if let Some(id) = fields.suggestion_id {
+        object.insert("suggestion_id".into(), Value::from(id));
+    }
+    if let Some(text) = &fields.text {
+        object.insert("text".into(), Value::from(text.clone()));
+    }
+    if let Some(start) = fields.start {
+        object.insert("start".into(), Value::from(start));
+    }
+    if let Some(length) = fields.length {
+        object.insert("length".into(), Value::from(length));
+    }
+    if let Some(matches) = &fields.matches {
+        object.insert("matches".into(), Value::from(matches.clone()));
     }
     if let Some(trailing) = fields.trailing {
         object.insert("trailing".into(), Value::from(trailing));
@@ -851,6 +930,37 @@ mod tests {
         assert_eq!(fields.flags, Some(0));
         // The packet's flags are an i32, so the struct consumes the whole
         // payload: no bytes are left over.
+        assert_eq!(fields.trailing, None);
+    }
+
+    #[test]
+    fn decodes_a_command_suggestion_request() {
+        // VarInt request id 1, then the typed text "/g".
+        let fields = decode_fields("minecraft:command_suggestion", &[0x01, 0x02, b'/', b'g'])
+            .expect("command_suggestion has a codec");
+        assert_eq!(fields.suggestion_id, Some(1));
+        assert_eq!(fields.text.as_deref(), Some("/g"));
+        assert_eq!(fields.trailing, None);
+    }
+
+    #[test]
+    fn decodes_a_command_suggestions_response() {
+        // id 2, start 1, length 2, two variants, no tooltips.
+        let mut bytes = vec![0x02, 0x01, 0x02, 0x02];
+        for text in ["gamma", "give"] {
+            bytes.push(text.len() as u8);
+            bytes.extend_from_slice(text.as_bytes());
+            bytes.push(0x00);
+        }
+        let fields = decode_fields("minecraft:command_suggestions", &bytes)
+            .expect("command_suggestions has a codec");
+        assert_eq!(fields.suggestion_id, Some(2));
+        assert_eq!(fields.start, Some(1));
+        assert_eq!(fields.length, Some(2));
+        assert_eq!(
+            fields.matches,
+            Some(vec!["gamma".to_owned(), "give".to_owned()])
+        );
         assert_eq!(fields.trailing, None);
     }
 

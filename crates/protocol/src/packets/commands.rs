@@ -36,6 +36,9 @@ const FLAG_EXECUTABLE: u8 = 0x04;
 /// The node redirects to another node instead of carrying its own children.
 const FLAG_REDIRECT: u8 = 0x08;
 
+/// The node names a suggestion provider after its parser.
+const FLAG_SUGGESTIONS: u8 = 0x10;
+
 /// Parser id of `brigadier:string` in `minecraft:command_argument_type`.
 // SOURCE: reports/registries.json of the user's game copy.
 const PARSER_STRING: i32 = 5;
@@ -165,6 +168,12 @@ pub struct CommandNode {
     pub children: Vec<u32>,
     /// Redirect target, mutually exclusive with `children`.
     pub redirect: Option<u32>,
+    /// Optional suggestion provider id (`suggestions_type`).
+    ///
+    /// An absent provider is the common case; the vanilla operator tree of
+    /// S21 uses `minecraft:ask_server` for player names, sounds and entity
+    /// ids (step 28b).
+    pub suggestions: Option<String>,
 }
 
 impl CommandNode {
@@ -177,6 +186,7 @@ impl CommandNode {
             executable: false,
             children: Vec::new(),
             redirect: None,
+            suggestions: None,
         }
     }
 
@@ -190,12 +200,19 @@ impl CommandNode {
             executable: false,
             children: Vec::new(),
             redirect: None,
+            suggestions: None,
         }
     }
 
     /// Marks the node executable.
     pub fn executable(mut self) -> Self {
         self.executable = true;
+        self
+    }
+
+    /// Sets the suggestion provider id (`suggestions_type`).
+    pub fn suggests(mut self, provider: &str) -> Self {
+        self.suggestions = Some(provider.to_owned());
         self
     }
 
@@ -265,6 +282,9 @@ impl CommandTree {
         if redirect.is_some() {
             flags |= FLAG_REDIRECT;
         }
+        if node.suggestions.is_some() {
+            flags |= FLAG_SUGGESTIONS;
+        }
         writer.write_u8(flags);
         writer.write_varint(
             i32::try_from(node.children.len()).map_err(|_| CodecError::NegativeLength(i32::MAX))?,
@@ -285,6 +305,11 @@ impl CommandTree {
                 writer.write_varint(parser.id());
                 parser.write_properties(writer);
             }
+        }
+        // SOURCE: S21 operator tree node 129 (`name`, parser 37): the
+        // suggestion provider string trails the parser properties.
+        if let Some(provider) = &node.suggestions {
+            writer.write_string(provider, MAX_NODE_NAME_CHARS)?;
         }
         Ok(())
     }
@@ -314,6 +339,7 @@ mod tests {
                     executable: false,
                     children: vec![1],
                     redirect: None,
+                    suggestions: None,
                 },
                 CommandNode::literal("help").executable(),
             ],
@@ -354,6 +380,7 @@ mod tests {
                     executable: false,
                     children: vec![1],
                     redirect: None,
+                    suggestions: None,
                 },
                 CommandNode::argument("mode", ArgumentParser::GameMode).executable(),
                 CommandNode::argument("text", ArgumentParser::String(StringKind::GreedyPhrase)),
@@ -377,6 +404,7 @@ mod tests {
                     executable: false,
                     children: vec![1, 2],
                     redirect: None,
+                    suggestions: None,
                 },
                 CommandNode {
                     kind: CommandNodeKind::Literal {
@@ -385,6 +413,7 @@ mod tests {
                     executable: false,
                     children: Vec::new(),
                     redirect: Some(2),
+                    suggestions: None,
                 },
                 CommandNode::literal("msg").executable(),
             ],
@@ -393,6 +422,32 @@ mod tests {
         assert_eq!(
             bytes,
             b"\x03\x00\x02\x01\x02\x09\x00\x02\x04tell\x05\x00\x03msg\x00"
+        );
+    }
+
+    #[test]
+    fn a_suggestion_provider_is_flagged_and_written_after_the_parser() {
+        // SOURCE: S21 operator tree node 129 (`name`, parser 37,
+        // `minecraft:ask_server`): flags 0x16 (argument + executable +
+        // suggestions), name, parser VarInt 0x25, then the provider string.
+        let tree = CommandTree {
+            nodes: vec![
+                CommandNode {
+                    kind: CommandNodeKind::Root,
+                    executable: false,
+                    children: vec![1],
+                    redirect: None,
+                    suggestions: None,
+                },
+                CommandNode::argument("name", ArgumentParser::String(StringKind::SingleWord))
+                    .executable()
+                    .suggests("minecraft:ask_server"),
+            ],
+        };
+        let bytes = tree.encode_payload().expect("encodable");
+        assert_eq!(
+            bytes,
+            b"\x02\x00\x01\x01\x16\x00\x04name\x05\x00\x14minecraft:ask_server\x00"
         );
     }
 
