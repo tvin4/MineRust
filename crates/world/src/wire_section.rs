@@ -52,6 +52,14 @@ struct StoredEntry {
     properties: Option<BTreeMap<String, String>>,
 }
 
+/// Highest slot whose record carries a non-air cell (the solid top the
+/// step-28a light-mask rule hangs the full-15 boundary on).
+pub(crate) fn highest_non_air(sections: &[Prepared]) -> Option<usize> {
+    sections
+        .iter()
+        .rposition(|section| section.record.non_air > 0)
+}
+
 /// The section records of a chunk, bottom to top, one per stored slot.
 pub(crate) fn prepare(chunk: &Chunk, refs: &dyn WireRefs) -> Result<Vec<Prepared>, WireError> {
     let mut stored = BTreeMap::new();

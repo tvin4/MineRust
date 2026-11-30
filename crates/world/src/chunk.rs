@@ -117,6 +117,38 @@ impl Chunk {
         })
     }
 
+    /// Highest section slot that holds a non-air block, read from the
+    /// stored `WORLD_SURFACE` heightmap.
+    ///
+    /// SOURCE: the step-28a trace table — the heightmap's raw 9-bit cell is
+    /// `block y + 64` (the dimension minimum), so dividing the highest cell
+    /// by 16 gives the slot; on the recorded S22/S26b/S17 chunks it equals
+    /// the highest slot whose wire `non_air` header is non-zero. `None`
+    /// means every column is empty.
+    pub fn solid_top_slot(&self) -> Option<usize> {
+        let NbtTag::Compound(root) = &self.root else {
+            return None;
+        };
+        let Some(NbtTag::Compound(maps)) = root.get("Heightmaps") else {
+            return None;
+        };
+        let Some(NbtTag::LongArray(words)) = maps.get("WORLD_SURFACE") else {
+            return None;
+        };
+        let mut highest = 0_i64;
+        for cell in 0..256_usize {
+            let word = *words.get(cell / 7)?;
+            let shift = (cell % 7) * 9;
+            let value = ((word as u64) >> shift) & 0x1FF;
+            highest = highest.max(value as i64);
+        }
+        if highest == 0 {
+            return None;
+        }
+        let slot = usize::try_from(highest / 16).ok()?;
+        Some(slot.min(crate::wire_section::SLOT_COUNT - 1))
+    }
+
     /// Checks the full rule for sending this chunk to a client with the
     /// world's `DataVersion`: version match, ready `Status`, and stored
     /// light.

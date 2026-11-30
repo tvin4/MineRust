@@ -7,6 +7,7 @@
 //! pool (`net::loader`). Both are built once at startup by `run`; nothing
 //! here is shared mutably with a connection.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
@@ -150,12 +151,11 @@ impl TemplateWorld {
         Ok(files)
     }
 
-    /// One stored chunk: the ready rule first, then the wire conversion.
-    ///
-    /// `Ok(None)` is the rule refusing the chunk by name — a chunk waiting
-    /// for the generator (M6) is never sent. Every other failure is a data
-    /// problem the caller must see (`LoadError`), never a silent default.
-    fn payload_of(&self, stored: StoredChunk) -> Result<Option<LevelChunkWithLight>, LoadError> {
+    /// One stored chunk under the ready rule: `Ok(None)` is the rule
+    /// refusing the chunk by name — a chunk waiting for the generator (M6)
+    /// is never sent. Every other failure is a data problem the caller must
+    /// see (`LoadError`), never a silent default.
+    fn decode_of(&self, stored: StoredChunk) -> Result<Option<Chunk>, LoadError> {
         let chunk = Chunk::from_stored(&stored)?;
         if let Err(reason) = chunk.check_sendable(self.data_version) {
             match &reason {
@@ -167,8 +167,7 @@ impl TemplateWorld {
             }
             return Ok(None);
         }
-        let payload = chunk.level_chunk(self.refs.as_ref())?;
-        Ok(Some(payload))
+        Ok(Some(chunk))
     }
 
     /// The shared ready world: the first caller reads the world and stores
@@ -205,15 +204,29 @@ impl TemplateWorld {
     /// with a file are cloned: every other payload stays the template one.
     fn build_batch(&self) -> Result<(Vec<Arc<LevelChunkWithLight>>, Vec<SavedChunk>), LoadError> {
         let files = self.region_files()?;
-        let mut payload: Vec<Arc<LevelChunkWithLight>> = Vec::new();
+        let mut decoded: Vec<Chunk> = Vec::new();
         let mut refused = 0_usize;
         for path in files {
             for stored in world::load_region(&path)? {
-                match self.payload_of(stored)? {
-                    Some(chunk) => payload.push(Arc::new(chunk)),
+                match self.decode_of(stored)? {
+                    Some(chunk) => decoded.push(chunk),
                     None => refused += 1,
                 }
             }
+        }
+        // The step-28a light masks hang their full-15 boundary on the
+        // highest non-air slot of the 3x3 neighbourhood (the trace table:
+        // `top - max(top solid in 3x3)` = 2 in 1424/1442 S26b chunks).
+        let tops: BTreeMap<(i32, i32), Option<usize>> = decoded
+            .iter()
+            .map(|chunk| ((chunk.x, chunk.z), chunk.solid_top_slot()))
+            .collect();
+        let mut payload: Vec<Arc<LevelChunkWithLight>> = Vec::with_capacity(decoded.len());
+        for chunk in decoded {
+            let top = neighbourhood_top(&tops, chunk.x, chunk.z);
+            payload.push(Arc::new(
+                chunk.level_chunk_with_top(self.refs.as_ref(), top)?,
+            ));
         }
         let saved = match self.saved.as_deref() {
             Some(store) => store.apply(&mut payload, &self.refs.blocks)?,
@@ -228,6 +241,20 @@ impl TemplateWorld {
         );
         Ok((payload, saved))
     }
+}
+
+/// Highest solid slot among the chunks sent around `(x, z)` (3x3 window);
+/// `None` when the window holds no non-air section at all.
+fn neighbourhood_top(tops: &BTreeMap<(i32, i32), Option<usize>>, x: i32, z: i32) -> Option<usize> {
+    let mut top = None;
+    for dx in -1..=1 {
+        for dz in -1..=1 {
+            if let Some(slot) = tops.get(&(x + dx, z + dz)).copied().flatten() {
+                top = Some(top.map_or(slot, |old: usize| old.max(slot)));
+            }
+        }
+    }
+    top
 }
 
 impl net::ChunkSource for TemplateWorld {

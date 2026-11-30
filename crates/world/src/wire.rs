@@ -10,9 +10,11 @@
 //!   Data packet);
 //! * heightmap records carry the stored `Heightmaps` longs under the ids the
 //!   recording pinned by byte equality (parity test `heightmap_ids`);
-//! * light follows the recorded choices of `docs/DECISIONS.md` (§141): a
-//!   stored `SkyLight`/`BlockLight` array goes on the wire as that section's
-//!   array, a section without stored light is sent as sky 15 / block 0.
+//! * light follows the mask rule traced in step 28a (`wire_light`): a
+//!   stored `SkyLight`/`BlockLight` array with any non-zero nibble goes on
+//!   the wire, an all-zero one becomes an empty mask bit, and a section
+//!   without stored light gets sky 0 below the solid top or the full-15
+//!   boundary slots above it.
 //!
 //! Light arrays are framed by `wire_light`, sections by `wire_section` and
 //! block entity records by `wire_block_entity`. Differences the vanilla
@@ -203,10 +205,23 @@ impl Chunk {
     /// with a [`WireError`] naming stored data instead of inventing a
     /// default.
     pub fn level_chunk(&self, refs: &dyn WireRefs) -> Result<LevelChunkWithLight, WireError> {
+        self.level_chunk_with_top(refs, None)
+    }
+
+    /// Converts this chunk with the solid top supplied by the caller (the
+    /// 3x3 highest non-air slot of the loaded neighbourhood, the rule the
+    /// step-28a trace table shows); `None` falls back to this chunk's own
+    /// highest non-air section.
+    pub fn level_chunk_with_top(
+        &self,
+        refs: &dyn WireRefs,
+        top_solid: Option<usize>,
+    ) -> Result<LevelChunkWithLight, WireError> {
         let heightmaps = self.heightmap_records()?;
         let sections = crate::wire_section::prepare(self, refs)?;
         let block_entities = crate::wire_block_entity::records(self, &sections, refs)?;
-        let light = crate::wire_light::light(self)?;
+        let top_solid = top_solid.or_else(|| crate::wire_section::highest_non_air(&sections));
+        let light = crate::wire_light::light(self, &sections, top_solid)?;
         Ok(LevelChunkWithLight {
             chunk_x: self.x,
             chunk_z: self.z,
@@ -320,14 +335,12 @@ mod tests {
             "bottom section is plain air"
         );
         assert_eq!(decoded.block_entities.len(), 0);
-        // The light rule of DECISIONS §141: one sky array per section, all
-        // of them the synthesized 15 for a chunk without stored light.
-        assert_eq!(decoded.light.sky_arrays.len(), wire_fixture::SECTION_SLOTS);
-        assert!(decoded
-            .light
-            .sky_arrays
-            .iter()
-            .all(|array| array.iter().all(|&byte| byte == 0xFF)));
-        assert_eq!(decoded.light.sky_mask, decoded.light.empty_block_mask);
+        // An all-air fixture has no solid top, so the traced mask rule
+        // leaves every slot out of all four masks (the client keeps its
+        // default sky 15 / block 0).
+        assert!(decoded.light.sky_arrays.is_empty());
+        assert!(decoded.light.block_arrays.is_empty());
+        assert_eq!(decoded.light.sky_mask, vec![0, 0, 0]);
+        assert_eq!(decoded.light.empty_sky_mask, vec![0, 0, 0]);
     }
 }
