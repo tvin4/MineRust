@@ -1802,6 +1802,127 @@ impl ChatCommandSigned {
     }
 }
 
+/// Serverbound Command Suggestion (play id 15): the text the client asks the
+/// server to tab-complete (Step 31a.2).
+///
+/// SOURCE: 2026-12-01_s24-tab-vanilla-step28-r1, conn-1 seq 125579, 12 bytes
+/// `00 0a 2f 74 69 6d 65 20 73 65 74 20`: a VarInt request id (`00`) and one
+/// String (`0a "/time set "`). There is **no** trailing cursor-length field in
+/// 26.3 — the 12 bytes leave none — and the text keeps the leading `/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandSuggestion {
+    /// Request id the answer must echo.
+    pub id: i32,
+    /// Full text as typed, the leading `/` included.
+    pub text: String,
+}
+
+impl CommandSuggestion {
+    /// Packet id of Command Suggestion (play state, serverbound).
+    pub const ID: u32 = 0x0F;
+
+    /// Key that resolves the Command Suggestion id at runtime.
+    pub const KEY: PacketKey = PacketKey::serverbound(
+        ProtocolState::Play,
+        "minecraft:command_suggestion",
+        Self::ID,
+    );
+
+    /// Decodes the payload; the packet id must already be consumed.
+    pub fn decode_payload(reader: &mut PacketReader<'_>) -> Result<Self, CodecError> {
+        Ok(Self {
+            id: reader.read_varint()?,
+            text: reader.read_string(MAX_CHAT_CHARS)?,
+        })
+    }
+}
+
+/// One `command_suggestions` match: the completion text and an optional
+/// tooltip component.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommandSuggestionMatch {
+    /// The completion the client inserts.
+    pub text: String,
+    /// The hover tooltip; absent in the S24 trace.
+    pub tooltip: Option<NbtTag>,
+}
+
+/// Clientbound Command Suggestions (play id 15): the answer to
+/// [`CommandSuggestion`] (Step 31a.2).
+///
+/// SOURCE: 2026-12-01_s24-tab-vanilla-step28-r1, conn-1 seq 125580, 72 bytes
+/// `00 0a 00 04` + four `String + 00` records: request id `0`, `start` `10`,
+/// `length` `0`, four matches `minecraft:day|midnight|night|noon`, each with
+/// the absent-tooltip byte. `start` is the text offset the replacement begins
+/// at and `length` the number of characters replaced (`0` = append).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommandSuggestions {
+    /// Echo of the request id.
+    pub id: i32,
+    /// Text offset where the replacement starts.
+    pub start: i32,
+    /// Characters of the request text the completion replaces.
+    pub length: i32,
+    /// The matches.
+    pub matches: Vec<CommandSuggestionMatch>,
+}
+
+impl CommandSuggestions {
+    /// Packet id of Command Suggestions (play state, clientbound).
+    pub const ID: u32 = 0x0F;
+
+    /// Key that resolves the Command Suggestions id at runtime.
+    pub const KEY: PacketKey = PacketKey::clientbound(
+        ProtocolState::Play,
+        "minecraft:command_suggestions",
+        Self::ID,
+    );
+
+    /// Encodes the payload (packet id excluded).
+    pub fn encode_payload(&self) -> Result<Vec<u8>, CodecError> {
+        let mut writer = PacketWriter::new();
+        writer.write_varint(self.id);
+        writer.write_varint(self.start);
+        writer.write_varint(self.length);
+        writer.write_varint(self.matches.len() as i32);
+        for matching in &self.matches {
+            writer.write_string(&matching.text, MAX_CHAT_CHARS)?;
+            match &matching.tooltip {
+                Some(tag) => {
+                    writer.write_bool(true);
+                    writer.write_nbt(tag)?;
+                }
+                None => writer.write_bool(false),
+            }
+        }
+        Ok(writer.into_bytes())
+    }
+
+    /// Decodes the payload; the packet id must already be consumed.
+    pub fn decode_payload(reader: &mut PacketReader<'_>) -> Result<Self, CodecError> {
+        let id = reader.read_varint()?;
+        let start = reader.read_varint()?;
+        let length = reader.read_varint()?;
+        let count = super::read_count(reader)?;
+        let mut matches = Vec::with_capacity(count.min(64));
+        for _ in 0..count {
+            let text = reader.read_string(MAX_CHAT_CHARS)?;
+            let tooltip = if reader.read_bool()? {
+                Some(reader.read_nbt()?)
+            } else {
+                None
+            };
+            matches.push(CommandSuggestionMatch { text, tooltip });
+        }
+        Ok(Self {
+            id,
+            start,
+            length,
+            matches,
+        })
+    }
+}
+
 /// Clientbound Player Chat (play id 66): one chat line, sent to every client
 /// including the sender (Step 25a).
 ///
@@ -2136,6 +2257,56 @@ mod tests {
             assert_eq!(id, $id);
             reader
         }};
+    }
+
+    #[test]
+    fn the_serverbound_suggestion_request_matches_the_s24_tab_bytes() {
+        // SOURCE: 2026-12-01_s24-tab-vanilla-step28-r1, conn-1 seq 125579:
+        // request id 0 and the full text with its leading `/`. There is no
+        // cursor-length field in 26.3.
+        let raw = hex("000a2f74696d652073657420");
+        let mut reader = PacketReader::new(&raw);
+        let decoded = CommandSuggestion::decode_payload(&mut reader).expect("decodable");
+        assert_eq!(
+            decoded,
+            CommandSuggestion {
+                id: 0,
+                text: "/time set ".to_owned(),
+            }
+        );
+        reader.ensure_empty().expect("no trailing bytes");
+    }
+
+    #[test]
+    fn the_clientbound_suggestions_match_the_s24_tab_bytes() {
+        // SOURCE: 2026-12-01_s24-tab-vanilla-step28-r1, conn-1 seq 125580:
+        // start 10, length 0 and the four `minecraft:` time markers, each
+        // with the absent-tooltip byte.
+        let expected = concat!(
+            "000a0004",
+            "0d6d696e6563726166743a64617900",
+            "126d696e6563726166743a6d69646e6967687400",
+            "0f6d696e6563726166743a6e6967687400",
+            "0e6d696e6563726166743a6e6f6f6e00",
+        );
+        let packet = CommandSuggestions {
+            id: 0,
+            start: 10,
+            length: 0,
+            matches: ["day", "midnight", "night", "noon"]
+                .iter()
+                .map(|name| CommandSuggestionMatch {
+                    text: format!("minecraft:{name}"),
+                    tooltip: None,
+                })
+                .collect(),
+        };
+        crate::packets::test_support::check(
+            packet,
+            expected,
+            CommandSuggestions::encode_payload,
+            CommandSuggestions::decode_payload,
+        );
     }
 
     #[test]

@@ -94,6 +94,17 @@ pub enum ToGame {
         /// Command text without the slash, capped to 256 characters.
         command: String,
     },
+    /// A client asked for tab completion (Шаг 31a.2): the text it typed, the
+    /// leading `/` included. The tick answers with `command_suggestions`
+    /// computed from the player's operator-trimmed tree.
+    Suggest {
+        /// Player that asked.
+        id: PlayerId,
+        /// Request id the answer must echo.
+        request_id: i32,
+        /// Text as typed, the leading `/` included.
+        text: String,
+    },
 }
 
 /// One `use_item_on` (66) as the game thread receives it (Шаг 24b).
@@ -318,6 +329,10 @@ pub enum ServerMessage {
     /// A world clock update (Шаг 25b `/time set`): `set_time`, sent to every
     /// client of the world.
     SetTime(protocol::SetTime),
+    /// The answer to a `command_suggestion` request (Шаг 31a.2): the
+    /// connection writes `command_suggestions` with the runtime id of
+    /// [`protocol::CommandSuggestions::KEY`].
+    CommandSuggestions(protocol::CommandSuggestions),
     /// A server teleport (Шаг 25b `/tp`): `player_position` with a fresh
     /// teleport id the client confirms. The entity stream moves the
     /// observers.

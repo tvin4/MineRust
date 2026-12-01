@@ -18,13 +18,13 @@ use chunk_pace::ChunkPace;
 use data::{GameData, PacketIds};
 use protocol::{
     decode_frame, BlockChangedAck, BlockDestruction, BlockUpdate, ChatCommand, ChatCommandSigned,
-    ChatMessage, ChunkBatchReceived, ClientInformation, ConfirmTeleportation, ContainerSetContent,
-    ContainerSetSlot, DisconnectPlay, GameEvent, ItemStack, KeepAlive, LevelEvent, PacketReader,
-    PickItemFromBlock, PlayerAbilities, PlayerAction, PlayerChat, PlayerCommand,
-    PlayerInfoGameMode, PlayerInput, Position, ProtocolState, Punch, SetCarriedItem,
-    SetCreativeModeSlot, SetHeldSlot, SetTime, StatusInfo, SynchronizePlayerPosition, SystemChat,
-    UseItemOn, MAX_STRING_CHARS, MOVE_PLAYER_POS, MOVE_PLAYER_POS_ROT, MOVE_PLAYER_ROT,
-    MOVE_PLAYER_STATUS_ONLY, PLAY_PLUGIN_MESSAGE,
+    ChatMessage, ChunkBatchReceived, ClientInformation, CommandSuggestion, CommandSuggestions,
+    ConfirmTeleportation, ContainerSetContent, ContainerSetSlot, DisconnectPlay, GameEvent,
+    ItemStack, KeepAlive, LevelEvent, PacketReader, PickItemFromBlock, PlayerAbilities,
+    PlayerAction, PlayerChat, PlayerCommand, PlayerInfoGameMode, PlayerInput, Position,
+    ProtocolState, Punch, SetCarriedItem, SetCreativeModeSlot, SetHeldSlot, SetTime, StatusInfo,
+    SynchronizePlayerPosition, SystemChat, UseItemOn, MAX_STRING_CHARS, MOVE_PLAYER_POS,
+    MOVE_PLAYER_POS_ROT, MOVE_PLAYER_ROT, MOVE_PLAYER_STATUS_ONLY, PLAY_PLUGIN_MESSAGE,
 };
 use std::sync::Arc;
 
@@ -700,6 +700,17 @@ where
                         )
                         .await?;
                     }
+                    // Tab completion (Шаг 31a.2): the answer to one
+                    // `command_suggestion` request.
+                    Some(ServerMessage::CommandSuggestions(suggestions)) => {
+                        write_tracked(
+                            &mut writer,
+                            ProtocolState::Play,
+                            ids.id(CommandSuggestions::KEY),
+                            &suggestions.encode_payload()?,
+                        )
+                        .await?;
+                    }
                     // The abilities of the player (Шаг 25b/25c).
                     Some(ServerMessage::PlayerAbilities(abilities)) => {
                         write_tracked(
@@ -1030,6 +1041,21 @@ where
                             .await
                         {
                             warn!(%err, "the game thread is gone, command dropped");
+                        }
+                    }
+                    // Tab completion (Шаг 31a.2): the text is a suggestion
+                    // request, not a command to run.
+                    id if id == ids.id(CommandSuggestion::KEY) => {
+                        let request = CommandSuggestion::decode_payload(&mut payload)?;
+                        if let Err(err) = game
+                            .send(ToGame::Suggest {
+                                id: player_id,
+                                request_id: request.id,
+                                text: request.text,
+                            })
+                            .await
+                        {
+                            warn!(%err, "the game thread is gone, suggestion dropped");
                         }
                     }
                     // M2 has no gameplay: unknown or not-yet-handled

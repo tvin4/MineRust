@@ -46,8 +46,9 @@
 use std::collections::BTreeMap;
 
 use protocol::{
-    ArgumentParser, CommandNode, CommandNodeKind, CommandTree, GameEvent, NbtTag, PlayerAbilities,
-    PlayerChat, PlayerInfoGameMode, SetTime, StringKind, SystemChat,
+    ArgumentParser, CommandNode, CommandNodeKind, CommandSuggestionMatch, CommandSuggestions,
+    CommandTree, GameEvent, NbtTag, PlayerAbilities, PlayerChat, PlayerInfoGameMode, SetTime,
+    StringKind, SystemChat,
 };
 use tracing::warn;
 
@@ -170,6 +171,158 @@ fn push(nodes: &mut Vec<CommandNode>, node: CommandNode) -> u32 {
     let index = nodes.len() as u32;
     nodes.push(node);
     index
+}
+
+/// Answers one `command_suggestion` request (Шаг 31a.2).
+///
+/// The tree is rebuilt for the player's operator level, so walking it already
+/// enforces permissions: a non-operator's tree has no `/time`, and the answer
+/// never names a command the player cannot run.
+pub fn suggest(scheduler: &mut Scheduler, id: PlayerId, request_id: i32, text: &str) {
+    let level = scheduler.player(id).map_or(0, |player| player.op_level());
+    let tree = tree(level);
+    let names: Vec<String> = scheduler
+        .players()
+        .map(|player| player.name().to_owned())
+        .collect();
+    let answer = suggest_for(&tree, &names, request_id, text);
+    scheduler.deliver(id, ServerMessage::CommandSuggestions(answer));
+}
+
+/// Computes the `command_suggestions` answer for one request.
+///
+/// `text` is what the client sent (the leading `/` included). `start` is the
+/// character offset where the token being completed begins and `length` its
+/// character count, both into that text — the S24 trace sends `/time set `
+/// and expects `start=10, length=0`.
+///
+/// SOURCE: 2026-12-01_s24-tab-vanilla-step28-r1, conn-1 seq 125580: at the
+/// `time` argument node the four markers are `minecraft:day`,
+/// `minecraft:midnight`, `minecraft:night`, `minecraft:noon` (the `minecraft:`
+/// namespace included, alphabetical order). The online-player suggestions of
+/// the `entity` argument and the literal-prefix suggestions are our own
+/// behaviour; the trace only covers the empty `time` partial.
+pub(crate) fn suggest_for(
+    tree: &CommandTree,
+    players: &[String],
+    request_id: i32,
+    text: &str,
+) -> CommandSuggestions {
+    let text_chars = text.chars().count() as i32;
+    let body = text.strip_prefix('/').unwrap_or(text);
+    let partial_start = body.rfind(' ').map_or(0, |index| index + 1);
+    let partial = &body[partial_start..];
+    let length = partial.chars().count() as i32;
+    let start = text_chars - length;
+
+    let mut node = 0u32;
+    for token in body[..partial_start].split_whitespace() {
+        match descend(tree, node, token) {
+            Some(next) => node = next,
+            None => {
+                return CommandSuggestions {
+                    id: request_id,
+                    start,
+                    length,
+                    matches: Vec::new(),
+                }
+            }
+        }
+    }
+
+    let mut matches = Vec::new();
+    for child in &tree.nodes[node as usize].children {
+        match &tree.nodes[*child as usize].kind {
+            CommandNodeKind::Literal { name } => {
+                if starts_with_ignore_case(name, partial) {
+                    matches.push(CommandSuggestionMatch {
+                        text: name.clone(),
+                        tooltip: None,
+                    });
+                }
+            }
+            CommandNodeKind::Argument { parser, .. } => {
+                matches.extend(argument_suggestions(parser, partial, players));
+            }
+            CommandNodeKind::Root => {}
+        }
+    }
+    CommandSuggestions {
+        id: request_id,
+        start,
+        length,
+        matches,
+    }
+}
+
+/// Descends one complete token: a literal of that name first, otherwise the
+/// first argument child (its parser consumes the token either way).
+fn descend(tree: &CommandTree, from: u32, token: &str) -> Option<u32> {
+    let mut argument = None;
+    for child in &tree.nodes[from as usize].children {
+        match &tree.nodes[*child as usize].kind {
+            CommandNodeKind::Literal { name } if name.eq_ignore_ascii_case(token) => {
+                return Some(follow_redirect(tree, *child))
+            }
+            CommandNodeKind::Argument { .. } => argument = Some(*child),
+            _ => {}
+        }
+    }
+    argument
+}
+
+/// Follows a redirect chain (`/tp` points at the `teleport` node) to the node
+/// whose children actually serve the rest of the command.
+fn follow_redirect(tree: &CommandTree, from: u32) -> u32 {
+    let mut node = from;
+    while let Some(next) = tree.nodes[node as usize].redirect {
+        node = next;
+    }
+    node
+}
+
+/// The values one argument parser offers for `partial`.
+fn argument_suggestions(
+    parser: &ArgumentParser,
+    partial: &str,
+    players: &[String],
+) -> Vec<CommandSuggestionMatch> {
+    let values: Vec<String> = match parser {
+        // SOURCE: the S24 trace, see [`suggest_for`].
+        ArgumentParser::Time { .. } => ["day", "midnight", "night", "noon"]
+            .iter()
+            .filter(|name| starts_with_ignore_case(name, partial))
+            .map(|name| format!("minecraft:{name}"))
+            .collect(),
+        // Online players for the `destination` of `/tp` (Шаг 31a.2). The
+        // trace covers only `/time set`, so this is our behaviour.
+        ArgumentParser::Entity { .. } => players
+            .iter()
+            .filter(|name| starts_with_ignore_case(name, partial))
+            .cloned()
+            .collect(),
+        // SOURCE: wiki, unverified — the four vanilla mode names.
+        ArgumentParser::GameMode => ["survival", "creative", "adventure", "spectator"]
+            .iter()
+            .filter(|name| starts_with_ignore_case(name, partial))
+            .map(|name| (*name).to_owned())
+            .collect(),
+        _ => Vec::new(),
+    };
+    values
+        .into_iter()
+        .map(|text| CommandSuggestionMatch {
+            text,
+            tooltip: None,
+        })
+        .collect()
+}
+
+/// Case-insensitive `starts_with`.
+fn starts_with_ignore_case(value: &str, prefix: &str) -> bool {
+    value
+        .to_ascii_lowercase()
+        .starts_with(&prefix.to_ascii_lowercase())
 }
 
 /// What one command does to the world.
@@ -1097,5 +1250,97 @@ mod tests {
         let lines = lines(&drain(&mut receiver));
         assert_eq!(lines.len(), 1);
         assert!(format!("{lines:?}").contains("commands.help.failed"));
+    }
+
+    /// The four `time` markers of the S24 trace, in wire order.
+    fn time_markers() -> Vec<String> {
+        ["day", "midnight", "night", "noon"]
+            .iter()
+            .map(|name| format!("minecraft:{name}"))
+            .collect()
+    }
+
+    /// Parses a hex string into bytes (test only).
+    fn hex(text: &str) -> Vec<u8> {
+        let digits: Vec<u8> = text
+            .chars()
+            .filter(|c| c.is_ascii_hexdigit())
+            .map(|c| c as u8)
+            .collect();
+        digits
+            .chunks(2)
+            .map(|pair| {
+                let text = std::str::from_utf8(pair).expect("hex pair");
+                u8::from_str_radix(text, 16).expect("hex pair")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_s24_tab_request_answers_with_the_traced_bytes() {
+        // SOURCE: 2026-12-01_s24-tab-vanilla-step28-r1, conn-1 seq 125580.
+        let answer = suggest_for(&tree(2), &[], 0, "/time set ");
+        assert_eq!(answer.id, 0);
+        assert_eq!(answer.start, 10);
+        assert_eq!(answer.length, 0);
+        let texts: Vec<String> = answer
+            .matches
+            .iter()
+            .map(|item| item.text.clone())
+            .collect();
+        assert_eq!(texts, time_markers());
+        let bytes = answer.encode_payload().expect("encodable");
+        assert_eq!(
+            bytes,
+            hex(
+                "000a00040d6d696e6563726166743a64617900126d696e6563726166743a6d69646e6967687400\
+                 0f6d696e6563726166743a6e69676874000e6d696e6563726166743a6e6f6f6e00"
+            )
+        );
+    }
+
+    #[test]
+    fn a_non_operator_tree_never_suggests_a_hidden_command() {
+        // The non-operator tree has no `time` literal, so the walk stops and
+        // the answer is empty.
+        let answer = suggest_for(&tree(0), &[], 0, "/time set ");
+        assert!(answer.matches.is_empty());
+    }
+
+    #[test]
+    fn the_destination_argument_suggests_online_players() {
+        let players = vec!["Steve".to_owned(), "Alex".to_owned()];
+        let answer = suggest_for(&tree(2), &players, 7, "/tp Al");
+        assert_eq!(answer.id, 7);
+        assert_eq!(answer.start, 4);
+        assert_eq!(answer.length, 2);
+        let texts: Vec<String> = answer
+            .matches
+            .iter()
+            .map(|item| item.text.clone())
+            .collect();
+        assert_eq!(texts, vec!["Alex".to_owned()]);
+    }
+
+    #[test]
+    fn a_command_prefix_completes_to_the_literals() {
+        let answer = suggest_for(&tree(2), &[], 3, "/ga");
+        assert_eq!(answer.start, 1);
+        assert_eq!(answer.length, 2);
+        let texts: Vec<String> = answer
+            .matches
+            .iter()
+            .map(|item| item.text.clone())
+            .collect();
+        assert_eq!(texts, vec!["gamemode".to_owned()]);
+    }
+
+    #[test]
+    fn an_unknown_command_prefix_answers_nothing() {
+        let answer = suggest_for(&tree(2), &[], 0, "/zzz");
+        assert!(answer.matches.is_empty());
+        // The offsets still describe the typed token.
+        assert_eq!(answer.start, 1);
+        assert_eq!(answer.length, 3);
     }
 }

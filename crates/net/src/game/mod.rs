@@ -960,6 +960,13 @@ fn apply<W: std::io::Write>(
             );
             commands::apply(scheduler, tick, id, &command);
         }
+        ToGame::Suggest {
+            id,
+            request_id,
+            text,
+        } => {
+            commands::suggest(scheduler, id, request_id, &text);
+        }
     }
 }
 

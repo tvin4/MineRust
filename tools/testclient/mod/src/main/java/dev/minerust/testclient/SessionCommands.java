@@ -9,6 +9,7 @@ import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.client.Screenshot;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ServerboundCommandSuggestionPacket;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -16,7 +17,8 @@ import com.mojang.blaze3d.platform.NativeImage;
 
 /**
  * Session commands (stage B4): {@code connect}, {@code disconnect},
- * {@code wait}, {@code chat}, {@code command} and {@code screenshot}.
+ * {@code wait}, {@code chat}, {@code command}, {@code suggest} and
+ * {@code screenshot}.
  *
  * <p>All of them go through public client APIs only:
  * {@link ConnectScreen#startConnecting} (the same entry the multiplayer
@@ -57,6 +59,7 @@ final class SessionCommands {
 		dispatcher.register("wait", this::wait);
 		dispatcher.register("chat", args -> CompletableFuture.completedFuture(chat(args)));
 		dispatcher.register("command", args -> CompletableFuture.completedFuture(command(args)));
+		dispatcher.register("suggest", args -> CompletableFuture.completedFuture(suggest(args)));
 		dispatcher.register("screenshot", this::screenshot);
 	}
 
@@ -139,6 +142,27 @@ final class SessionCommands {
 		minecraft.player.connection.sendCommand(text);
 		JsonObject out = new JsonObject();
 		out.addProperty("sent", text);
+		return out;
+	}
+
+	/**
+	 * suggest: asks the server to tab-complete {@code text} by sending the
+	 * same {@code ServerboundCommandSuggestionPacket} the vanilla chat screen
+	 * sends (step 31a.2). The answer arrives as
+	 * {@code ClientboundCommandSuggestionsPacket} and is read from the wire
+	 * trace, not here.
+	 *
+	 * <p>Args: {@code text} - the full text, leading {@code /} included;
+	 * {@code id} - optional request id (default 0).
+	 */
+	private JsonElement suggest(JsonObject args) throws Exception {
+		LocalPlayerCheck.requireInGame(minecraft);
+		String text = Json.requireString(args, "text", "suggest needs text");
+		int id = args.has("id") ? args.get("id").getAsInt() : 0;
+		minecraft.player.connection.send(new ServerboundCommandSuggestionPacket(id, text));
+		JsonObject out = new JsonObject();
+		out.addProperty("sent", text);
+		out.addProperty("id", id);
 		return out;
 	}
 
