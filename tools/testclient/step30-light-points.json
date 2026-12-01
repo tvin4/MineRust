@@ -1,6 +1,6 @@
 {
   "chunks": 25,
-  "note": "Step-30a.3 light-probe cells: chosen from the vanilla recording by parity/examples/light_points.rs; numbers and reasons only.",
+  "note": "Step-30a.3 light-probe cells, regenerated in step 31c from the live vanilla trace (2026-12-01 step30-live-r2, conn-1) with parity/examples/light_points.rs: the coordinates and the stored-light text are identical to the recording. The `why` numbers of under_overhang and shadowed_slope are the LIVE client reading (the client re-propagates sky light on load), not the stored chunk light; numbers and reasons only.",
   "points": [
     {
       "name": "open_sky",
@@ -11,7 +11,7 @@
     },
     {
       "name": "under_overhang",
-      "why": "ceiling 4 above, sky 1",
+      "why": "ceiling 4 above, live sky 13 (stored 1)",
       "x": 104,
       "y": 138,
       "z": -13
@@ -39,7 +39,7 @@
     },
     {
       "name": "shadowed_slope",
-      "why": "surface 120, sky 14, sloped",
+      "why": "surface 120, live sky 15, sloped (stored 14; seeSky true)",
       "x": 94,
       "y": 121,
       "z": -17
