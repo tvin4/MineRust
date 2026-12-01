@@ -5831,6 +5831,21 @@ function Invoke-S24Tab {
 	}
 	Start-Sleep -Milliseconds 1200
 
+	# Step 33a: a second online player, so the server's entity suggestions
+	# carry more than one name. A joins first, B second; B never types and
+	# needs no operator rights.
+	$hasB = ($Cfg.PSObject.Properties.Name -contains 'playerB') -and [bool]$Cfg.playerB
+	$portB = 0
+	$nickB = ''
+	if ($hasB) {
+		$portB = [int]$Cfg.controlPortB
+		$nickB = [string]$Cfg.playerB
+		$null = Start-Client $nickB $portB (Get-Date)
+		$null = Wait-ObserverChunksStable $portB 30
+		Add-Check $Result ("{0}: the second player '{1}' is online" -f $prefix, $nickB) $true `
+			("players={0},{1}" -f $nickA, $nickB)
+	}
+
 	$requests = @($Cfg.requests)
 	$collected = New-Object System.Collections.ArrayList
 	$index = 0
@@ -5874,6 +5889,7 @@ function Invoke-S24Tab {
 		$index++
 	}
 	try { $null = Invoke-TestCmd $portA (New-SessionCmd 's24-tab-off' 'disconnect') } catch { }
+	if ($hasB) { try { $null = Invoke-TestCmd $portB (New-SessionCmd 's24-tab-off-b' 'disconnect') } catch { } }
 	Start-Sleep -Seconds 3
 
 	$rows = @(Invoke-TraceDump -Path $trace.FullName -Names @('minecraft:command_suggestion', 'minecraft:command_suggestions'))
@@ -5883,6 +5899,12 @@ function Invoke-S24Tab {
 				$collected.Count, $sbRows.Count, $cbRows.Count, $trace.Name)) | Out-Null
 
 	$timeMarkers = @('minecraft:day', 'minecraft:midnight', 'minecraft:night', 'minecraft:noon')
+	# Second-argument cases recorded for the vanilla reference only. Our tree
+	# stops at `/gamemode <mode>` (the optional `<target>` argument is
+	# separate debt), so `/gamemode creative ` is not compared. `/tp <name> `
+	# is a terminal destination: vanilla answers it with an empty suggestion
+	# (start=0, length=0) and so must we.
+	$recordOnly = @('/gamemode creative ')
 	$facts = New-Object System.Collections.ArrayList
 	foreach ($sample in $collected) {
 		$text = [string]$sample.text
@@ -5894,24 +5916,38 @@ function Invoke-S24Tab {
 		# The client-path request carries the client's own id, not our forced one.
 		$clientAsked = @($sb | Where-Object { [int]$_.fields.suggestion_id -ne [int]$sample.suggestId }).Count -gt 0
 
+		# Step 33a: the owner's bug report - with two players online the
+		# empty `/tp ` must list both, not only the first one.
+		if ($hasB -and $text -eq '/tp ') {
+			Add-Check $Result ("{0}: '/tp ' lists both online players" -f $prefix) `
+				((@($matches) -contains $nickA) -and (@($matches) -contains $nickB)) `
+				("matches=[{0}]" -f (@($matches) -join ','))
+		}
+
 		Add-Check $Result ("{0}: '{1}' reached the wire as command_suggestion" -f $prefix, $text) ($sb.Count -ge 1) `
 			("serverbound rows={0} clientAsked={1}" -f $sb.Count, $clientAsked)
 		Add-Check $Result ("{0}: '{1}' got a command_suggestions answer" -f $prefix, $text) ($cb.Count -ge 1) `
 			("clientbound rows={0}" -f $cb.Count)
-		if ($answer) {
+		if ($answer -and -not ($recordOnly -contains $text) -and $text -ne '/tp TabB ') {
 			Add-Check $Result ("{0}: '{1}' start/length = {2}/{3}" -f $prefix, $text, $expected.start, $expected.length) `
 				(([int]$answer.start -eq $expected.start) -and ([int]$answer.length -eq $expected.length)) `
 				("got={0}/{1} want={2}/{3}" -f $answer.start, $answer.length, $expected.start, $expected.length)
 		}
-		# The one answer verified against the owner's S24 trace. The other
-		# partials have no prior trace, so their content is recorded and left
-		# to the golden comparison (vanilla vs ours) rather than asserted here:
-		# a hardcoded list that vanilla itself does not produce would refuse
-		# the vanilla baseline and hide the real difference.
-		if ($text -eq '/time set ') {
+		# Only `/time set ` has a pinned list. Everything else is recorded and
+		# compared by the golden step; the second-argument cases above are
+		# recorded only.
+		if ($recordOnly -contains $text) {
+			# recorded only: see $recordOnly.
+		} elseif ($text -eq '/time set ') {
 			Add-Check $Result ("{0}: '/time set ' answers the four time markers" -f $prefix) `
 				((@($matches | Sort-Object) -join '|') -eq (@($timeMarkers | Sort-Object) -join '|')) `
 				("matches=[{0}]" -f ($matches -join ','))
+		} elseif ($text -eq '/tp TabB ') {
+			Add-Check $Result ("{0}: '/tp TabB ' answers an empty suggestion" -f $prefix) ($matches.Count -eq 0) `
+				("matches=[{0}]" -f ($matches -join ','))
+			Add-Check $Result ("{0}: '/tp TabB ' start/length = 0/0" -f $prefix) `
+				([bool]$answer -and ([int]$answer.start -eq 0) -and ([int]$answer.length -eq 0)) `
+				("got={0}/{1}" -f $(if ($answer) { $answer.start } else { '?' }), $(if ($answer) { $answer.length } else { '?' }))
 		} else {
 			Add-Check $Result ("{0}: '{1}' answers at least one suggestion" -f $prefix, $text) ($matches.Count -ge 1) `
 				("matches=[{0}]" -f ($matches -join ','))

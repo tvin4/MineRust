@@ -1,16 +1,23 @@
 {
   "id": "s24-tab",
-  "title": "live tab completion: client completion path and forced request pairs (step 32a)",
+  "title": "live tab completion with two online players and the entity selectors (step 33a)",
   "playerA": "TabA",
   "controlPortA": 25577,
+  "playerB": "TabB",
+  "controlPortB": 25578,
   "settleMs": 900,
   "viewDistance": 10,
   "opLevel": 2,
   "requests": [
     "/time set ",
     "/tp ",
+    "/tp @",
+    "/tp t",
+    "/tp TAB",
+    "/tp TabB ",
     "/gamemode ",
+    "/gamemode creative ",
     "/g"
   ],
-  "notes": "One operator-level-2 client. For every request the runner first calls the mod's `completion` (the live client's own CommandDispatcher/SuggestionProvider path, the same two calls the chat screen makes) and then `suggest` (the identical ServerboundCommandSuggestionPacket with an explicit id). The wire trace shows which requests the client answers locally and which it sends to the server; the clientbound answers are recorded per request. Vanilla needs -VanillaOpsLevel 2 -VanillaOpsPlayer TabA, ours -OursOps TabA."
+  "notes": "Two operator-level-2 clients: TabA joins first (the operator that types), TabB joins second and only stays online, so the server's online-player list carries both names. For every request the runner first calls the mod's `completion` (the live client's own CommandDispatcher/SuggestionProvider path) and then `suggest` (the identical ServerboundCommandSuggestionPacket with an explicit id). `/tp @` and `/tp <prefix>` cover the entity selectors and case-insensitive prefix filtering; `/tp <name> ` and `/gamemode creative ` are recorded as the second-argument cases. Vanilla needs -VanillaOpsLevel 2 -VanillaOpsPlayer TabA, ours -OursOps TabA,TabB."
 }

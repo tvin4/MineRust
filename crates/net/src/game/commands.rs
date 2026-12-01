@@ -69,6 +69,18 @@ const GAME_MODE_EVENT: u8 = 3;
 /// `01 00 a8 c3 01` = one clock, id 0, 25000 ticks.
 const DAY_TICKS: i32 = 25_000;
 
+/// Entity selectors vanilla offers for an `entity` argument, in trace order.
+///
+/// SOURCE: 2026-12-01_s24-tab-vanilla-step32-r2, the `/tp ` answer:
+/// `@a @e @n @p @r @s` come before the online names.
+const ENTITY_SELECTORS: [&str; 6] = ["@a", "@e", "@n", "@p", "@r", "@s"];
+
+/// Relative-coordinate examples vanilla offers for a `vec3` argument.
+///
+/// SOURCE: the same `/tp ` answer: `~`, `~ ~`, `~ ~ ~` follow the names,
+/// contributed by the `location` child of `teleport`.
+const VEC3_EXAMPLES: [&str; 3] = ["~", "~ ~", "~ ~ ~"];
+
 /// The command tree this server declares for an operator level.
 ///
 /// The tree is ours, not the vanilla one: it contains exactly the commands
@@ -199,9 +211,10 @@ pub fn suggest(scheduler: &mut Scheduler, id: PlayerId, request_id: i32, text: &
 /// SOURCE: 2026-12-01_s24-tab-vanilla-step28-r1, conn-1 seq 125580: at the
 /// `time` argument node the four markers are `minecraft:day`,
 /// `minecraft:midnight`, `minecraft:night`, `minecraft:noon` (the `minecraft:`
-/// namespace included, alphabetical order). The online-player suggestions of
-/// the `entity` argument and the literal-prefix suggestions are our own
-/// behaviour; the trace only covers the empty `time` partial.
+/// namespace included, alphabetical order). The `/tp` first-argument answer
+/// (2026-12-01_s24-tab-vanilla-step32-r2) adds the six entity selectors, every
+/// online player and the `~`/`~ ~`/`~ ~ ~` vec3 examples; see
+/// [`argument_suggestions`]. Literal-prefix suggestions are our own walk.
 pub(crate) fn suggest_for(
     tree: &CommandTree,
     players: &[String],
@@ -219,14 +232,7 @@ pub(crate) fn suggest_for(
     for token in body[..partial_start].split_whitespace() {
         match descend(tree, node, token) {
             Some(next) => node = next,
-            None => {
-                return CommandSuggestions {
-                    id: request_id,
-                    start,
-                    length,
-                    matches: Vec::new(),
-                }
-            }
+            None => return empty_answer(request_id),
         }
     }
 
@@ -247,11 +253,30 @@ pub(crate) fn suggest_for(
             CommandNodeKind::Root => {}
         }
     }
+    if matches.is_empty() {
+        return empty_answer(request_id);
+    }
     CommandSuggestions {
         id: request_id,
         start,
         length,
         matches,
+    }
+}
+
+/// The answer for a position where nothing matches.
+///
+/// Brigadier sends `Suggestions.empty()`, whose range is zero, and vanilla
+/// 26.3 does the same: the `/tp TabB ` request in the two-player S24 run is
+/// answered with `start=0, length=0, matches=[]`.
+///
+/// SOURCE: 2026-12-01_s24-tab2-vanilla-step33-r2, the `/tp TabB ` answer.
+fn empty_answer(request_id: i32) -> CommandSuggestions {
+    CommandSuggestions {
+        id: request_id,
+        start: 0,
+        length: 0,
+        matches: Vec::new(),
     }
 }
 
@@ -294,12 +319,33 @@ fn argument_suggestions(
             .filter(|name| starts_with_ignore_case(name, partial))
             .map(|name| format!("minecraft:{name}"))
             .collect(),
-        // Online players for the `destination` of `/tp` (Шаг 31a.2). The
-        // trace covers only `/time set`, so this is our behaviour.
-        ArgumentParser::Entity { .. } => players
+        // Online players for the `destination` of `/tp`, behind the selectors
+        // vanilla lists first (Шаг 33a).
+        //
+        // SOURCE: 2026-12-01_s24-tab-vanilla-step32-r2, the `/tp ` answer:
+        // `@a @e @n @p @r @s` then every online player name.
+        ArgumentParser::Entity { .. } => {
+            let mut values: Vec<String> = ENTITY_SELECTORS
+                .iter()
+                .filter(|name| starts_with_ignore_case(name, partial))
+                .map(|name| (*name).to_owned())
+                .collect();
+            values.extend(
+                players
+                    .iter()
+                    .filter(|name| starts_with_ignore_case(name, partial))
+                    .cloned(),
+            );
+            values
+        }
+        // The relative-coordinate examples of a `vec3` argument.
+        //
+        // SOURCE: the same `/tp ` answer (`location` child): `~`, `~ ~`,
+        // `~ ~ ~`.
+        ArgumentParser::Vec3 => VEC3_EXAMPLES
             .iter()
             .filter(|name| starts_with_ignore_case(name, partial))
-            .cloned()
+            .map(|name| (*name).to_owned())
             .collect(),
         // SOURCE: wiki, unverified — the four vanilla mode names.
         ArgumentParser::GameMode => ["survival", "creative", "adventure", "spectator"]
@@ -1342,6 +1388,66 @@ mod tests {
     }
 
     #[test]
+    fn the_empty_teleport_answer_carries_selectors_players_and_coordinates() {
+        let players = vec!["TabA".to_owned(), "TabB".to_owned()];
+        let answer = suggest_for(&tree(2), &players, 9, "/tp ");
+        assert_eq!(answer.start, 4);
+        assert_eq!(answer.length, 0);
+        let mut texts: Vec<String> = answer
+            .matches
+            .iter()
+            .map(|item| item.text.clone())
+            .collect();
+        texts.sort();
+        let mut want: Vec<String> = [
+            "@a", "@e", "@n", "@p", "@r", "@s", "TabA", "TabB", "~", "~ ~", "~ ~ ~",
+        ]
+        .iter()
+        .map(|text| (*text).to_owned())
+        .collect();
+        want.sort();
+        assert_eq!(texts, want);
+    }
+
+    #[test]
+    fn the_teleport_selector_prefix_answers_only_the_selectors() {
+        let players = vec!["TabA".to_owned()];
+        let answer = suggest_for(&tree(2), &players, 9, "/tp @");
+        let texts: Vec<String> = answer
+            .matches
+            .iter()
+            .map(|item| item.text.clone())
+            .collect();
+        assert_eq!(texts, vec!["@a", "@e", "@n", "@p", "@r", "@s"]);
+    }
+
+    #[test]
+    fn the_teleport_player_prefix_is_case_insensitive() {
+        let players = vec!["TabA".to_owned(), "TabB".to_owned()];
+        for text in ["/tp t", "/tp TAB"] {
+            let answer = suggest_for(&tree(2), &players, 9, text);
+            let mut texts: Vec<String> = answer
+                .matches
+                .iter()
+                .map(|item| item.text.clone())
+                .collect();
+            texts.sort();
+            assert_eq!(texts, vec!["TabA".to_owned(), "TabB".to_owned()], "{text}");
+        }
+    }
+
+    #[test]
+    fn the_teleport_relative_prefix_answers_the_vec3_examples() {
+        let answer = suggest_for(&tree(2), &[], 9, "/tp ~");
+        let texts: Vec<String> = answer
+            .matches
+            .iter()
+            .map(|item| item.text.clone())
+            .collect();
+        assert_eq!(texts, vec!["~", "~ ~", "~ ~ ~"]);
+    }
+
+    #[test]
     fn a_command_prefix_completes_to_the_literals() {
         let answer = suggest_for(&tree(2), &[], 3, "/ga");
         assert_eq!(answer.start, 1);
@@ -1358,8 +1464,18 @@ mod tests {
     fn an_unknown_command_prefix_answers_nothing() {
         let answer = suggest_for(&tree(2), &[], 0, "/zzz");
         assert!(answer.matches.is_empty());
-        // The offsets still describe the typed token.
-        assert_eq!(answer.start, 1);
-        assert_eq!(answer.length, 3);
+        // Brigadier's empty `Suggestions` carries a zero range.
+        assert_eq!(answer.start, 0);
+        assert_eq!(answer.length, 0);
+    }
+
+    #[test]
+    fn a_terminal_teleport_destination_answers_an_empty_suggestion_at_zero() {
+        let players = vec!["TabA".to_owned(), "TabB".to_owned()];
+        let answer = suggest_for(&tree(2), &players, 9, "/tp TabB ");
+        assert!(answer.matches.is_empty());
+        // SOURCE: 2026-12-01_s24-tab2-vanilla-step33-r2, `/tp TabB `.
+        assert_eq!(answer.start, 0);
+        assert_eq!(answer.length, 0);
     }
 }

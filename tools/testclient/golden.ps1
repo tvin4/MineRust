@@ -290,22 +290,25 @@ function Compare-GoldenCases {
 			}
 		}
 		's24-tab' {
-			# Step 32a: one row per typed request. `start`/`length` come from
-			# the server's command_suggestions answer and are compared for
-			# every request. `matches` is compared only where our server
-			# matches vanilla exactly (`/time set `, `/gamemode `). `/tp `
-			# uses our own entity list (vanilla adds the selector strings
-			# `@a`, `~`...), and `/g` is a literal prefix over the whole tree
-			# (our tree is a deliberate subset), so both are recorded in the
-			# artifact but not exact-compared. The client-side result and
-			# whether the client asked the server are recorded too, but not
-			# compared: they describe the client, not our server.
+			# Step 33a: `matches` is compared as an unordered set where our
+			# answer is meant to be the vanilla one: the exact pairs
+			# (`/time set `, `/gamemode `) and every first-argument `/tp`
+			# request (`/tp ` and `/tp <prefix>`, i.e. the token has no
+			# trailing space). `/tp <name> ` and `/gamemode creative ` are
+			# second-argument cases: recorded in the artifact, not compared.
+			# `/g` is a literal prefix over our deliberate tree subset, so its
+			# list is allowed to differ and only start/length are compared.
 			$exactMatches = @('/time set ', '/gamemode ')
+			# Recorded only: our `/gamemode` stops at the mode (the optional
+			# `<target>` is separate debt), so this second-argument answer is
+			# not compared.
+			$recordOnly = @('/gamemode creative ')
 			$gold = @{}
 			foreach ($req in @($GoldenSamples.requests)) { $gold[[string]$req.text] = $req }
 			foreach ($req in @($OursSamples.requests)) {
 				$name = [string]$req.text
 				if (-not (& $selected $name)) { continue }
+				if ($recordOnly -contains $name) { continue }
 				if (-not $gold.ContainsKey($name)) {
 					$diffs.Add("${name}: missing in golden") | Out-Null
 					continue
@@ -317,7 +320,8 @@ function Compare-GoldenCases {
 					$got = ConvertTo-GoldenStable $req.$field
 					if ($want -ne $got) { $diffs.Add("${name} ${field}: got=$got want=$want") | Out-Null }
 				}
-				if ($exactMatches -contains $name) {
+				$setCompared = ($exactMatches -contains $name) -or ($name -eq '/tp ') -or ($name -match '^/tp \S+$')
+				if ($setCompared) {
 					$wantMatches = @($g.matches | Sort-Object)
 					$gotMatches = @($req.matches | Sort-Object)
 					if (($wantMatches -join '|') -ne ($gotMatches -join '|')) {
