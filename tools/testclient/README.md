@@ -104,6 +104,11 @@ For the light probe the cells come from `step30-light-points.json` (chosen with
 commands; the seven cells are open sky, under an overhang, a pit, a cave near
 spawn, a pond, a shadowed slope and a surface cell above a cave.
 
+Our server's block-light recalculation (Шаг 32c) is opt-in:
+`-OursLightReport <lightprops.json> -OursLightRecalc` (default budget 4096,
+`-OursLightBudget N` overrides it). The runner keeps a `RUST_LOG` the caller
+set, so `RUST_LOG=info,net::store=debug` prints the per-edit/step measurements.
+
 ## Что ещё не в репозитории (намеренно)
 
 Скачанные jar/ассеты, папки `clients/`, `autotests/`, `traces/`, `natives`,
