@@ -91,6 +91,60 @@ impl LevelChunkWithLight {
     }
 }
 
+/// Clientbound Light Update: the changed light sections of one chunk.
+///
+/// SOURCE: the S22/S26b recordings (step 28e/30d) — `packets.json` gives id
+/// 49 (`0x31`), and the recorded payload is two **VarInt** chunk coordinates
+/// followed by exactly the light block of `level_chunk_with_light`: four
+/// BitSet masks, then the sky and block array groups. The verified S26b
+/// example (chunk `(3,4)`) is a 9-byte header plus two 2050-byte block
+/// arrays, 4109 bytes in all; every one of the 119 + 234 recorded packets
+/// decodes with no trailing byte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LightUpdate {
+    /// Chunk x coordinate.
+    pub chunk_x: i32,
+    /// Chunk z coordinate.
+    pub chunk_z: i32,
+    /// The changed light: masks and arrays, in the chunk-light layout.
+    pub light: LightData,
+}
+
+impl LightUpdate {
+    /// Packet id of Light Update (play, clientbound).
+    pub const ID: u32 = 0x31;
+
+    /// Key that resolves the Light Update id at runtime.
+    pub const KEY: PacketKey =
+        PacketKey::clientbound(ProtocolState::Play, "minecraft:light_update", Self::ID);
+
+    /// Decodes the payload; the packet id must already be consumed.
+    pub fn decode_payload(reader: &mut PacketReader<'_>) -> Result<Self, CodecError> {
+        let chunk_x = reader.read_varint()?;
+        let chunk_z = reader.read_varint()?;
+        let light = read_light(reader)?;
+        Ok(Self {
+            chunk_x,
+            chunk_z,
+            light,
+        })
+    }
+
+    /// Encodes the payload (packet id excluded).
+    pub fn encode_payload(&self) -> Result<Vec<u8>, CodecError> {
+        let mut writer = PacketWriter::new();
+        writer.write_varint(self.chunk_x);
+        writer.write_varint(self.chunk_z);
+        write_light(&mut writer, &self.light)?;
+        Ok(writer.into_bytes())
+    }
+
+    /// Encodes the packet as a complete frame.
+    pub fn to_frame(&self) -> Result<Vec<u8>, CodecError> {
+        encode_frame(Self::ID, &self.encode_payload()?)
+    }
+}
+
 /// Clientbound Chunk Batch Start: opens a burst of chunks; the payload is
 /// empty in every recording, so there is nothing to decode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

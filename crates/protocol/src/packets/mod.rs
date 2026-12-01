@@ -25,7 +25,9 @@ mod status;
 #[cfg(test)]
 mod test_support;
 
-pub use chunk::{ChunkBatchFinished, ChunkBatchReceived, ChunkBatchStart, LevelChunkWithLight};
+pub use chunk::{
+    ChunkBatchFinished, ChunkBatchReceived, ChunkBatchStart, LevelChunkWithLight, LightUpdate,
+};
 pub use chunk_payload::{
     set_bits, BlockEntity, ChunkSection, HeightmapRecord, LightData, PaletteContainer, BIOME_CELLS,
     BLOCK_CELLS, LIGHT_ARRAY_BYTES,
@@ -112,6 +114,7 @@ pub fn used_packet_keys() -> &'static [PacketKey] {
         SynchronizePlayerPosition::KEY,
         KeepAlive::KEY,
         LevelChunkWithLight::KEY,
+        LightUpdate::KEY,
         ChunkBatchStart::KEY,
         ChunkBatchFinished::KEY,
         BlockUpdate::KEY,
