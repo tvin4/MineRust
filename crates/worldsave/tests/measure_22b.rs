@@ -130,6 +130,7 @@ fn world_save_costs_by_changed_cells() {
             chunk_x: 0,
             chunk_z: 0,
             changes: changes.clone(),
+            light: None,
         };
         let mut writes = Vec::with_capacity(20);
         for _ in 0..20 {

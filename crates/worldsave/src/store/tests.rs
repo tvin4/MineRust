@@ -79,6 +79,7 @@ fn a_diff_roundtrips_through_the_save_root() {
         chunk_x: 0,
         chunk_z: 0,
         changes: vec![(flat_cell(1, 64, 2), 1)],
+        light: None,
     };
     store.write_diff(&diff).expect("written");
     assert_eq!(
@@ -104,6 +105,46 @@ fn a_diff_roundtrips_through_the_save_root() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A document with no cells but a light block is not empty: it survives the
+/// save root, and applying it writes the stored arrays into the payload
+/// (Шаг 34c.4).
+#[test]
+fn a_light_only_diff_is_written_and_applied() {
+    let dir = temp_dir("light-only");
+    let store = Store::open(&dir, &identity(), false).expect("store");
+    let mut block = vec![0_u8; net::light::LIGHT_SECTIONS * 2048];
+    block[0] = 0x0F;
+    let light =
+        net::light::ChunkLight::from_flat(block, vec![0; net::light::LIGHT_SECTIONS * 2048])
+            .expect("two full layers");
+    let diff = ChunkDiff {
+        chunk_x: 0,
+        chunk_z: 0,
+        changes: Vec::new(),
+        light: Some(light),
+    };
+    assert!(!diff.is_empty(), "the light block is content");
+    store.write_diff(&diff).expect("written");
+    assert!(store.chunk_path(0, 0).is_file(), "the file is kept");
+    assert_eq!(
+        store.read_diff(0, 0).expect("read").expect("file"),
+        diff,
+        "version 2 round-trips through the save root"
+    );
+
+    let mut chunks = vec![test_chunk(0, 0)];
+    let saved = store.apply(&mut chunks, &blocks()).expect("apply");
+    assert_eq!(saved.len(), 1);
+    assert!(saved[0].cells.is_empty());
+    assert!(saved[0].light.is_some());
+    assert_eq!(
+        net::light::block_light_at(&chunks[0], 0, -64, 0),
+        Some(15),
+        "the stored nibble is applied to the template payload"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// An empty diff removes the file, and a missing file is not an error.
 #[test]
 fn an_empty_diff_removes_the_file() {
@@ -113,6 +154,7 @@ fn an_empty_diff_removes_the_file() {
         chunk_x: 2,
         chunk_z: -3,
         changes: vec![(flat_cell(0, -64, 0), 1)],
+        light: None,
     };
     store.write_diff(&diff).expect("written");
     assert!(store.chunk_path(2, -3).is_file());
@@ -121,6 +163,7 @@ fn an_empty_diff_removes_the_file() {
             chunk_x: 2,
             chunk_z: -3,
             changes: Vec::new(),
+            light: None,
         })
         .expect("removed");
     assert!(!store.chunk_path(2, -3).exists());
@@ -129,6 +172,7 @@ fn an_empty_diff_removes_the_file() {
             chunk_x: 2,
             chunk_z: -3,
             changes: Vec::new(),
+            light: None,
         })
         .expect("already absent");
     assert!(store.read_diff(2, -3).expect("read").is_none());
@@ -145,6 +189,7 @@ fn a_bad_file_is_skipped_without_losing_the_others() {
         chunk_x: 0,
         chunk_z: 0,
         changes: vec![(flat_cell(1, 64, 2), 1)],
+        light: None,
     };
     store.write_diff(&good).expect("good");
     fs::write(store.chunk_path(1, 0), b"not a diff").expect("damaged");
@@ -153,6 +198,7 @@ fn a_bad_file_is_skipped_without_losing_the_others() {
             chunk_x: 2,
             chunk_z: 0,
             changes: vec![(flat_cell(0, 64, 0), 99)],
+            light: None,
         })
         .expect("unknown state");
     store
@@ -160,6 +206,7 @@ fn a_bad_file_is_skipped_without_losing_the_others() {
             chunk_x: 9,
             chunk_z: 9,
             changes: vec![(flat_cell(0, 64, 0), 1)],
+            light: None,
         })
         .expect("outside");
 
@@ -200,6 +247,7 @@ fn a_mismatched_save_needs_the_override() {
             chunk_x: 0,
             chunk_z: 0,
             changes: vec![(flat_cell(1, 64, 2), 1)],
+            light: None,
         })
         .expect("written");
     let other = WorldIdentity {

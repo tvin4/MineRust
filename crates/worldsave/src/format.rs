@@ -1,31 +1,44 @@
 //! The `.mrchunk` document: one chunk's cells that differ from the template
-//! (Шаг 22b).
+//! and, from version 2, its calculated light (Шаг 22b, 34c.4).
 //!
 //! Layout (little-endian, `VarInt` = the protocol's unsigned LEB128):
 //!
 //! ```text
-//! magic     4 bytes  "MRSV"
-//! version   u8       1
-//! chunk_x   i32
-//! chunk_z   i32
-//! count     u32      number of changed cells
-//! count ×   u32      flat cell index (section slot then the wire cell)
-//!           VarInt   state id
-//! crc       u32      CRC-32 (IEEE) of every byte before it
+//! magic      4 bytes  "MRSV"
+//! version    u8       2 (1 is still read and rewritten on the next autosave)
+//! chunk_x    i32
+//! chunk_z    i32
+//! count      u32      number of changed cells
+//! count ×    u32      flat cell index (section slot then the wire cell)
+//!            VarInt   state id
+//! light      u8       0 = no calculated light, 1 = two stored layers
+//! light == 1:
+//!   block_flags 24 × u8   0 = all 0x00, 1 = all 0xFF, 2 = 2048 raw bytes
+//!   sky_flags   24 × u8   same
+//!   raw block   — one 2048-byte section per flag 2, ascending y
+//!   raw sky     — same
+//! crc        u32      CRC-32 (IEEE) of every byte before it
 //! ```
 //!
 //! The cell index is section-major, not a world coordinate, so the file does
 //! not repeat the chunk origin; `u32` rather than the plan's `u16` because
 //! 24 sections × 4096 cells = 98304 cells do not fit 16 bits (deviation
 //! recorded in `docs/WORLD-SAVE.md`).
+//!
+//! Version 1 has no `light` byte: it is still decoded, and the startup relight
+//! turns it into version 2 without losing a cell (Шаг 34b, 34c.4).
 
+use net::light::{ChunkLight, LIGHT_SECTIONS};
 use thiserror::Error;
 
 /// File magic of a chunk diff.
 pub const MAGIC: [u8; 4] = *b"MRSV";
 
 /// Current format version.
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
+
+/// The first version: cells only, no light.
+pub const VERSION_CELLS_ONLY: u8 = 1;
 
 /// Block cells one chunk payload holds: 24 sections of 4096.
 pub const CELLS_PER_CHUNK: u32 = 24 * 4096;
@@ -36,7 +49,7 @@ const HEADER: usize = 4 + 1 + 4 + 4 + 4;
 /// Bytes of the trailing checksum.
 const CHECKSUM: usize = 4;
 
-/// One chunk's saved cells.
+/// One chunk's saved cells and calculated light.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChunkDiff {
     /// Chunk x coordinate.
@@ -45,13 +58,16 @@ pub struct ChunkDiff {
     pub chunk_z: i32,
     /// Changed cells, ascending: `(cell index, state id)`.
     pub changes: Vec<(u32, i32)>,
+    /// Calculated block and sky light when it differs from the template
+    /// (version 2 only; `None` means the document has no light layer).
+    pub light: Option<ChunkLight>,
 }
 
 impl ChunkDiff {
-    /// Whether every cell is back at the template value: the writer deletes
-    /// the file instead of storing an empty document.
+    /// Whether nothing is left to store: the writer deletes the file instead
+    /// of keeping an empty document.
     pub fn is_empty(&self) -> bool {
-        self.changes.is_empty()
+        self.changes.is_empty() && self.light.is_none()
     }
 }
 
@@ -102,6 +118,20 @@ pub enum FormatError {
     /// A state id does not fit the signed 32-bit range.
     #[error("a state id does not fit the format")]
     State,
+    /// The `light` marker is neither 0 nor 1.
+    #[error("the light marker {0} is not 0 or 1")]
+    LightMarker(u8),
+    /// A section's light flag is outside 0, 1, 2.
+    #[error("light flag {flag} of section {slot} is not 0, 1 or 2")]
+    LightFlag {
+        /// Section slot.
+        slot: usize,
+        /// The offending flag.
+        flag: u8,
+    },
+    /// The document ends inside the light block.
+    #[error("the document ends inside its {0} light block")]
+    LightTruncated(&'static str),
     /// The document names another chunk than its file name.
     #[error(
         "the document names chunk ({found_x}, {found_z}) but the file names ({expected_x}, {expected_z})"
@@ -120,7 +150,11 @@ pub enum FormatError {
 
 /// Encodes one chunk diff, checksum included.
 pub fn encode(diff: &ChunkDiff) -> Vec<u8> {
-    let mut out = Vec::with_capacity(HEADER + diff.changes.len() * 6 + CHECKSUM);
+    let mut capacity = HEADER + diff.changes.len() * 6 + CHECKSUM;
+    if diff.light.is_some() {
+        capacity += 1 + 2 * LIGHT_SECTIONS + 2 * LIGHT_SECTIONS * 2048;
+    }
+    let mut out = Vec::with_capacity(capacity);
     out.extend_from_slice(&MAGIC);
     out.push(VERSION);
     out.extend_from_slice(&diff.chunk_x.to_le_bytes());
@@ -130,12 +164,48 @@ pub fn encode(diff: &ChunkDiff) -> Vec<u8> {
         out.extend_from_slice(&cell.to_le_bytes());
         write_varint(&mut out, state as u32);
     }
+    match &diff.light {
+        None => out.push(0),
+        Some(light) => {
+            out.push(1);
+            let block_flags: Vec<u8> = (0..LIGHT_SECTIONS)
+                .map(|slot| section_flag(light.block_slot(slot)))
+                .collect();
+            let sky_flags: Vec<u8> = (0..LIGHT_SECTIONS)
+                .map(|slot| section_flag(light.sky_slot(slot)))
+                .collect();
+            out.extend_from_slice(&block_flags);
+            out.extend_from_slice(&sky_flags);
+            for (slot, &flag) in block_flags.iter().enumerate() {
+                if flag == 2 {
+                    out.extend_from_slice(light.block_slot(slot));
+                }
+            }
+            for (slot, &flag) in sky_flags.iter().enumerate() {
+                if flag == 2 {
+                    out.extend_from_slice(light.sky_slot(slot));
+                }
+            }
+        }
+    }
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
     out
 }
 
-/// Decodes one chunk diff, verifying the checksum and every index.
+/// Encodes one section as a flag byte: all-zero, all-`0xFF`, or raw.
+fn section_flag(bytes: &[u8]) -> u8 {
+    if bytes.iter().all(|byte| *byte == 0) {
+        0
+    } else if bytes.iter().all(|byte| *byte == 0xFF) {
+        1
+    } else {
+        2
+    }
+}
+
+/// Decodes one chunk diff, verifying the checksum, every index and the light
+/// block when version 2 carries one.
 pub fn decode(bytes: &[u8]) -> Result<ChunkDiff, FormatError> {
     if bytes.len() < HEADER + CHECKSUM {
         return Err(FormatError::TooShort {
@@ -152,7 +222,7 @@ pub fn decode(bytes: &[u8]) -> Result<ChunkDiff, FormatError> {
         return Err(FormatError::Magic);
     }
     let version = body[4];
-    if version != VERSION {
+    if version != VERSION && version != VERSION_CELLS_ONLY {
         return Err(FormatError::Version(version));
     }
     let chunk_x = i32::from_le_bytes([body[5], body[6], body[7], body[8]]);
@@ -179,6 +249,11 @@ pub fn decode(bytes: &[u8]) -> Result<ChunkDiff, FormatError> {
         let state = i32::try_from(state).map_err(|_| FormatError::State)?;
         changes.push((cell, state));
     }
+    let light = if version == VERSION_CELLS_ONLY {
+        None
+    } else {
+        read_light(body, &mut at)?
+    };
     if at != body.len() {
         return Err(FormatError::Trailing {
             extra: body.len() - at,
@@ -188,7 +263,54 @@ pub fn decode(bytes: &[u8]) -> Result<ChunkDiff, FormatError> {
         chunk_x,
         chunk_z,
         changes,
+        light,
     })
+}
+
+/// Reads the version-2 light block and moves `at` past it.
+fn read_light(body: &[u8], at: &mut usize) -> Result<Option<ChunkLight>, FormatError> {
+    let Some(&marker) = body.get(*at) else {
+        return Err(FormatError::LightTruncated("marker"));
+    };
+    *at += 1;
+    match marker {
+        0 => Ok(None),
+        1 => {
+            let Some(flags) = body.get(*at..*at + 2 * LIGHT_SECTIONS) else {
+                return Err(FormatError::LightTruncated("flags"));
+            };
+            *at += 2 * LIGHT_SECTIONS;
+            let block_flags = &flags[..LIGHT_SECTIONS];
+            let sky_flags = &flags[LIGHT_SECTIONS..];
+            let block = read_layer(body, at, block_flags)?;
+            let sky = read_layer(body, at, sky_flags)?;
+            ChunkLight::from_flat(block, sky)
+                .map(Some)
+                .ok_or(FormatError::LightTruncated("arrays"))
+        }
+        other => Err(FormatError::LightMarker(other)),
+    }
+}
+
+/// Reads one layer's flags and raw sections.
+fn read_layer(body: &[u8], at: &mut usize, flags: &[u8]) -> Result<Vec<u8>, FormatError> {
+    let mut out = vec![0_u8; LIGHT_SECTIONS * 2048];
+    for (slot, &flag) in flags.iter().enumerate() {
+        let target = &mut out[slot * 2048..][..2048];
+        match flag {
+            0 => {}
+            1 => target.fill(0xFF),
+            2 => {
+                let Some(raw) = body.get(*at..*at + 2048) else {
+                    return Err(FormatError::LightTruncated("arrays"));
+                };
+                target.copy_from_slice(raw);
+                *at += 2048;
+            }
+            other => return Err(FormatError::LightFlag { slot, flag: other }),
+        }
+    }
+    Ok(out)
 }
 
 /// Appends `value` as an unsigned LEB128 VarInt.
@@ -258,20 +380,72 @@ mod tests {
             chunk_x: -1,
             chunk_z: -2,
             changes: vec![(0, 0), (32872, 18445), (CELLS_PER_CHUNK - 1, 1)],
+            light: None,
         };
         assert_eq!(decode(&encode(&diff)).expect("decodable"), diff);
     }
 
-    /// An empty diff (a chunk back at the template) is a valid document.
+    /// A version-2 document keeps the two light layers, including the
+    /// all-zero and all-`0xFF` section flags.
+    #[test]
+    fn a_diff_with_light_roundtrips() {
+        let mut block = vec![0_u8; LIGHT_SECTIONS * 2048];
+        block[..2048].fill(0xFF);
+        block[2048..4096].fill(0x42);
+        let mut sky = vec![0_u8; LIGHT_SECTIONS * 2048];
+        sky[2 * 2048..3 * 2048].fill(0x0F);
+        let light = ChunkLight::from_flat(block, sky).expect("two full layers");
+        let diff = ChunkDiff {
+            chunk_x: 4,
+            chunk_z: -5,
+            changes: vec![(9, 1)],
+            light: Some(light),
+        };
+        let bytes = encode(&diff);
+        assert_eq!(
+            bytes[HEADER + 5],
+            1,
+            "the marker follows the one change record"
+        );
+        assert_eq!(decode(&bytes).expect("decodable"), diff);
+    }
+
+    /// A version-1 document (cells only) is still read; its missing light is
+    /// the migration input, not an error.
+    #[test]
+    fn a_version_one_document_is_still_read() {
+        let diff = ChunkDiff {
+            chunk_x: 1,
+            chunk_z: 2,
+            changes: vec![(3, 1)],
+            light: None,
+        };
+        let mut bytes = encode(&diff);
+        // Rebuild it as v1: header, one record, checksum, no light marker.
+        let record = bytes[HEADER..HEADER + 5].to_vec();
+        let mut v1 = Vec::new();
+        v1.extend_from_slice(&bytes[..4]);
+        v1.push(VERSION_CELLS_ONLY);
+        v1.extend_from_slice(&bytes[5..HEADER]);
+        v1.extend_from_slice(&record);
+        let crc = crc32(&v1);
+        v1.extend_from_slice(&crc.to_le_bytes());
+        bytes = v1;
+        assert_eq!(decode(&bytes).expect("v1 is readable"), diff);
+    }
+
+    /// An empty diff (a chunk back at the template) is a valid version-2
+    /// document with only the "no light" marker.
     #[test]
     fn an_empty_diff_roundtrips() {
         let diff = ChunkDiff {
             chunk_x: 3,
             chunk_z: -4,
             changes: Vec::new(),
+            light: None,
         };
         let bytes = encode(&diff);
-        assert_eq!(bytes.len(), HEADER + CHECKSUM);
+        assert_eq!(bytes.len(), HEADER + 1 + CHECKSUM);
         assert_eq!(decode(&bytes).expect("decodable"), diff);
         assert!(diff.is_empty());
     }
@@ -283,6 +457,7 @@ mod tests {
             chunk_x: 0,
             chunk_z: 0,
             changes: vec![(7, 1)],
+            light: None,
         };
         let mut bytes = encode(&diff);
         bytes[HEADER] ^= 0x01;
@@ -296,6 +471,7 @@ mod tests {
             chunk_x: 0,
             chunk_z: 0,
             changes: Vec::new(),
+            light: None,
         };
         let mut bytes = encode(&diff);
         bytes[0] = b'X';
@@ -319,6 +495,7 @@ mod tests {
             chunk_x: 0,
             chunk_z: 0,
             changes: vec![(8, 1), (7, 2)],
+            light: None,
         };
         assert_eq!(decode(&encode(&diff)), Err(FormatError::Order { index: 7 }));
 
@@ -326,6 +503,7 @@ mod tests {
             chunk_x: 0,
             chunk_z: 0,
             changes: vec![(CELLS_PER_CHUNK, 1)],
+            light: None,
         };
         assert_eq!(
             decode(&encode(&diff)),
@@ -333,5 +511,46 @@ mod tests {
                 index: CELLS_PER_CHUNK
             })
         );
+    }
+
+    /// A bad light marker, flag byte or a short raw section is named, not
+    /// guessed from the rest of the document.
+    #[test]
+    fn a_bad_light_block_is_refused() {
+        let diff = ChunkDiff {
+            chunk_x: 0,
+            chunk_z: 0,
+            changes: Vec::new(),
+            light: Some(ChunkLight::zeroed()),
+        };
+        let bytes = encode(&diff);
+        let marker = HEADER;
+
+        let mut bad = bytes.clone();
+        bad[marker] = 7;
+        let crc = crc32(&bad[..bad.len() - CHECKSUM]);
+        let len = bad.len();
+        bad[len - CHECKSUM..].copy_from_slice(&crc.to_le_bytes());
+        assert_eq!(decode(&bad), Err(FormatError::LightMarker(7)));
+
+        let mut bad = bytes.clone();
+        bad[marker + 1] = 3;
+        let crc = crc32(&bad[..bad.len() - CHECKSUM]);
+        let len = bad.len();
+        bad[len - CHECKSUM..].copy_from_slice(&crc.to_le_bytes());
+        assert_eq!(
+            decode(&bad),
+            Err(FormatError::LightFlag { slot: 0, flag: 3 })
+        );
+
+        let mut short = bytes;
+        short.truncate(short.len() - CHECKSUM);
+        short.truncate(short.len() - 2);
+        let crc = crc32(&short);
+        short.extend_from_slice(&crc.to_le_bytes());
+        assert!(matches!(
+            decode(&short),
+            Err(FormatError::LightTruncated(_))
+        ));
     }
 }

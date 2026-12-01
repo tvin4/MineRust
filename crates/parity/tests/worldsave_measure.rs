@@ -167,6 +167,7 @@ async fn v3_snapshot_write_and_second_join() {
         chunk_x: one.chunk_x,
         chunk_z: one.chunk_z,
         changes: one.changes,
+        light: one.light,
     };
     let mut writes = Vec::with_capacity(30);
     for _ in 0..30 {
@@ -178,6 +179,7 @@ async fn v3_snapshot_write_and_second_join() {
         chunk_x: diff.chunk_x,
         chunk_z: diff.chunk_z,
         changes: Vec::new(),
+        light: None,
     })
     .expect("remove measurement file");
     ready.reset_dirty();

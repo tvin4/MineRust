@@ -16,6 +16,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use net::game::WorldSave as _;
+use net::light::ChunkLight;
 use net::store::ChunkSave;
 use worldsave::{Store, WorldIdentity, DEFAULT_CAPACITY};
 
@@ -60,6 +61,7 @@ fn kill_helper_writes_and_waits() {
         chunk_z: -3,
         generation: 7,
         changes: vec![(42, 1)],
+        light: Some(ChunkLight::zeroed()),
     }]));
 
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -108,6 +110,7 @@ fn kill_after_a_completed_autosave_keeps_the_diff() {
         .expect("read diff")
         .expect("diff survived");
     assert_eq!(diff.changes, vec![(42, 1)]);
+    assert!(diff.light.is_some(), "the v2 light block survived the kill");
     let _ = fs::remove_dir_all(root);
 }
 

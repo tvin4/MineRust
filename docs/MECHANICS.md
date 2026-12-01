@@ -1270,6 +1270,19 @@ start/length и по списку ответа сервера (33a: `10/0`, че
   (`MOTION_BLOCKING_NO_LEAVES` пропускает их). `MOTION_BLOCKING` считается
   как «непустая коллизия ИЛИ жидкость», `WORLD_SURFACE` — «не воздух».
 
+**Хранение света (34c.4).** `.mrchunk` v2 несёт, кроме блочных клеток,
+рассчитанные 24-секционные массивы block и sky light (Шаг 34b). Файл
+пишется, если есть клетки **или** свет отличается от массивов шаблона;
+поэтому сосед без блочного диффа, в который зашёл свет, тоже сохраняется.
+При старте массивы ставятся в payload без пересчёта (`with_light`
+пропускает загруженные v2-чанки). Документ v1 читается, пересчитывается
+общим джобом 33b и помечается грязным — ближайший автосейв переписывает
+его как v2. Тесты: `a_saved_v2_light_is_not_recalculated`,
+`a_light_only_neighbour_is_saved`, `a_saved_v1_diff_is_relit_and_marked_for_its_v2_rewrite`,
+round-trip `light_and_its_neighbour_survive_a_restart_without_a_relight`,
+процессный `kill_after_a_completed_autosave_keeps_the_diff` (v2-документ
+переживает жёсткое завершение).
+
 **Правила света из ДАННЫХ (`E:\MineRust-data\reports\lightprops.json`,
 35 723 состояния).** Ровно 4 комбинации `(emission, dampening,
 permeable, propagatesSky)`; во всём отчёте

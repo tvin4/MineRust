@@ -188,6 +188,7 @@ fn run(store: Store, receiver: Receiver<Command>, acks: mpsc::Sender<ChunkSaved>
                     let chunk_x = save.chunk_x;
                     let chunk_z = save.chunk_z;
                     let generation = save.generation;
+                    let light = save.light.is_some();
                     let ok = match write_chunk(&store, save) {
                         Ok(()) => true,
                         Err(err) => {
@@ -203,6 +204,7 @@ fn run(store: Store, receiver: Receiver<Command>, acks: mpsc::Sender<ChunkSaved>
                         chunk_z,
                         generation,
                         ok,
+                        light,
                     });
                 }
             }
@@ -229,6 +231,7 @@ fn write_chunk(store: &Store, save: ChunkSave) -> Result<(), StoreError> {
         chunk_x: save.chunk_x,
         chunk_z: save.chunk_z,
         changes: save.changes,
+        light: save.light,
     })
 }
 
@@ -271,6 +274,7 @@ mod tests {
             chunk_z: 0,
             generation,
             changes,
+            light: None,
         }
     }
 

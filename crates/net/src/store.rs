@@ -27,7 +27,7 @@ use data::{BlockStates, CollisionShapes, LightProps};
 use protocol::{ChunkSection, LevelChunkWithLight, PaletteContainer, BLOCK_CELLS};
 
 use crate::chunks::ReadyChunks;
-use crate::light::{self, LightJob, LightRun};
+use crate::light::{self, ChunkLight, LightJob, LightRun};
 
 /// Lowest section Y a chunk payload holds.
 ///
@@ -120,6 +120,10 @@ struct LoadedChunk {
     baseline: Arc<LevelChunkWithLight>,
     /// Cells that were read from the existing `.mrchunk` file.
     cells: BTreeMap<u32, i32>,
+    /// Whether that file carries calculated light (`.mrchunk` v2, Шаг 34c.4).
+    /// A document without it is relit once at startup and rewritten on the
+    /// next autosave.
+    light_saved: bool,
 }
 
 /// Every chunk with unsaved changes, in coordinate order.
@@ -153,6 +157,9 @@ pub struct ChunkSave {
     pub generation: u64,
     /// Changed cells, sorted: `(cell index, state id)`.
     pub changes: Vec<(u32, i32)>,
+    /// Calculated block and sky light when it differs from the baseline
+    /// (`.mrchunk` v2, Шаг 34c.4).
+    pub light: Option<ChunkLight>,
 }
 
 /// What the writer reports after one chunk: whether its file now matches the
@@ -167,6 +174,8 @@ pub struct ChunkSaved {
     pub generation: u64,
     /// Whether the file (or its deletion) was written successfully.
     pub ok: bool,
+    /// Whether the written document carries calculated light.
+    pub light: bool,
 }
 
 /// A chunk read back from the save: the cells that differ from the template,
@@ -181,6 +190,8 @@ pub struct SavedChunk {
     pub baseline: Arc<LevelChunkWithLight>,
     /// Saved cells, sorted: `(cell index, state id)`.
     pub cells: Vec<(u32, i32)>,
+    /// Calculated light the document carried, already applied to the payload.
+    pub light: Option<ChunkLight>,
 }
 
 /// Stage-1 light counters (Шаг 32c.4), kept as atomics so a reader never takes
@@ -315,6 +326,7 @@ impl ChunkStore {
                     LoadedChunk {
                         baseline: chunk.baseline,
                         cells: chunk.cells.into_iter().collect(),
+                        light_saved: chunk.light.is_some(),
                     },
                 );
             }
@@ -336,7 +348,12 @@ impl ChunkStore {
         self.light_budget = budget_cells.max(1);
         let saved: Vec<(i32, i32)> = {
             let dirty = self.lock_dirty();
-            dirty.loaded.keys().copied().collect()
+            dirty
+                .loaded
+                .iter()
+                .filter(|(_, entry)| !entry.light_saved)
+                .map(|(&key, _)| key)
+                .collect()
         };
         if saved.is_empty() {
             return self;
@@ -372,6 +389,10 @@ impl ChunkStore {
             self.light_stats
                 .edges
                 .fetch_add(job.edge_hits() as u64, Ordering::Relaxed);
+            // A document written before v2 carries no light: the relight above
+            // is its migration, and the nearest autosave rewrites it with the
+            // arrays (Шаг 34c.4).
+            self.record_light_job(&job);
             let touched: Vec<LevelChunkWithLight> = job.into_chunks().collect();
             for chunk in touched {
                 if let Some(position) = current.position(chunk.chunk_x, chunk.chunk_z) {
@@ -499,21 +520,35 @@ impl ChunkStore {
     }
 
     /// Publishes every chunk a job touched: each one is a new `Arc` in the
-    /// ready snapshot, the others keep their pointers (Шаг 33b). No dirty cell
-    /// is recorded: the world save keeps block diffs only and the startup
-    /// relight derives light from them (Шаг 32c.3 deferred).
+    /// ready snapshot, the others keep their pointers (Шаг 33b). Every chunk
+    /// whose light no longer matches its baseline becomes dirty for the world
+    /// save, including neighbours that carry no block diff (Шаг 34c.4).
     fn publish_light_job(&self, job: &LightJob) {
         if job.chunks().next().is_none() {
             return;
         }
-        let mut guard = self.write();
-        let mut current = Arc::clone(&guard);
+        {
+            let mut guard = self.write();
+            let mut current = Arc::clone(&guard);
+            for chunk in job.chunks() {
+                if let Some(position) = current.position(chunk.chunk_x, chunk.chunk_z) {
+                    current = Arc::new(current.with_chunk(position, Arc::new(chunk.clone())));
+                }
+            }
+            *guard = current;
+        }
+        self.record_light_job(job);
+    }
+
+    /// Marks every chunk a job touched whose light differs from its baseline
+    /// (Шаг 34c.4), including neighbours without a block diff.
+    fn record_light_job(&self, job: &LightJob) {
         for chunk in job.chunks() {
-            if let Some(position) = current.position(chunk.chunk_x, chunk.chunk_z) {
-                current = Arc::new(current.with_chunk(position, Arc::new(chunk.clone())));
+            match job.base_chunk(chunk.chunk_x, chunk.chunk_z) {
+                Some(previous) => self.record_light(chunk, previous),
+                None => self.record_light(chunk, chunk),
             }
         }
-        *guard = current;
     }
 
     /// Runs every pending relight to completion, so a new block edit starts
@@ -806,6 +841,7 @@ impl ChunkStore {
                         .fetch_add(run.changed as u64, Ordering::Relaxed);
                     let done = job.done();
                     let edges = job.edge_hits();
+                    self.record_light_job(&job);
                     if done {
                         self.light_stats.relights.fetch_add(1, Ordering::Relaxed);
                         self.light_stats
@@ -915,12 +951,73 @@ impl ChunkStore {
         }
     }
 
+    /// Records a chunk whose calculated light changed, so the world save can
+    /// store it even when no block cell differs (Шаг 34c.4).
+    ///
+    /// The baseline is the dirty entry's (or the loaded document's) template
+    /// payload; a chunk with neither is compared with the payload the light
+    /// job started from. Light that came back to its baseline leaves a
+    /// cells-empty entry, which the writer turns into a file deletion.
+    fn record_light(&self, chunk: &LevelChunkWithLight, previous: &LevelChunkWithLight) {
+        let key = (chunk.chunk_x, chunk.chunk_z);
+        let current = ChunkLight::from_chunk(chunk);
+        let mut state = self.lock_dirty();
+        let baseline = state
+            .chunks
+            .get(&key)
+            .map(|entry| Arc::clone(&entry.baseline))
+            .or_else(|| {
+                state
+                    .loaded
+                    .get(&key)
+                    .map(|saved| Arc::clone(&saved.baseline))
+            })
+            .unwrap_or_else(|| Arc::new(previous.clone()));
+        let unchanged = ChunkLight::from_chunk(&baseline) == current;
+        if unchanged && !state.chunks.contains_key(&key) {
+            return;
+        }
+        if unchanged {
+            // A save already in flight may carry the old light: bump the
+            // generation so a later pass rewrites the file (or deletes it).
+            if let Some(entry) = state.chunks.get_mut(&key) {
+                entry.generation = entry.generation.saturating_add(1);
+                entry.in_flight = None;
+            }
+            return;
+        }
+        let generation = match state.chunks.get(&key) {
+            Some(entry) => entry.generation.saturating_add(1),
+            None => state.next,
+        };
+        if generation >= state.next {
+            state.next = generation.saturating_add(1);
+        }
+        let cells = state
+            .loaded
+            .get(&key)
+            .map(|saved| saved.cells.clone())
+            .unwrap_or_default();
+        let entry = state.chunks.entry(key).or_insert_with(|| DirtyChunk {
+            generation,
+            in_flight: None,
+            baseline,
+            cells,
+        });
+        entry.generation = generation;
+        entry.in_flight = None;
+    }
+
     /// Up to `limit` dirty chunks, in coordinate order, for the writer thread.
     ///
     /// The entries stay in the map: only a successful [`Self::saved`] with the
     /// same generation removes one, so an edit during the write keeps the
     /// chunk dirty.
     pub fn autosave_batch(&self, limit: usize) -> Vec<ChunkSave> {
+        // Take the snapshot before the dirty lock: `set_block` holds the
+        // current write lock while it records changes, so the opposite order
+        // would deadlock.
+        let snapshot = self.snapshot();
         let mut dirty = self.lock_dirty();
         let mut batch = Vec::with_capacity(limit.min(dirty.chunks.len()));
         for (&(chunk_x, chunk_z), entry) in &mut dirty.chunks {
@@ -940,6 +1037,7 @@ impl ChunkStore {
                     .iter()
                     .map(|(&cell, &state)| (cell, state))
                     .collect(),
+                light: light_for_save(&snapshot, chunk_x, chunk_z, &entry.baseline),
             });
         }
         batch
@@ -952,6 +1050,7 @@ impl ChunkStore {
     /// flight: the final writer command is queued after them and overwrites
     /// each file with the newest complete diff.
     pub fn shutdown_batch(&self) -> Vec<ChunkSave> {
+        let snapshot = self.snapshot();
         let dirty = self.lock_dirty();
         dirty
             .chunks
@@ -965,6 +1064,7 @@ impl ChunkStore {
                     .iter()
                     .map(|(&cell, &state)| (cell, state))
                     .collect(),
+                light: light_for_save(&snapshot, chunk_x, chunk_z, &entry.baseline),
             })
             .collect()
     }
@@ -1004,7 +1104,7 @@ impl ChunkStore {
             let Some(entry) = dirty.chunks.remove(&key) else {
                 return;
             };
-            if entry.cells.is_empty() {
+            if entry.cells.is_empty() && !done.light {
                 dirty.loaded.remove(&key);
             } else {
                 dirty.loaded.insert(
@@ -1012,6 +1112,7 @@ impl ChunkStore {
                     LoadedChunk {
                         baseline: entry.baseline,
                         cells: entry.cells,
+                        light_saved: done.light,
                     },
                 );
             }
@@ -1068,6 +1169,24 @@ impl ChunkStore {
 /// Number of block cells one payload holds across all its sections.
 pub fn chunk_cell_count(chunk: &LevelChunkWithLight) -> u32 {
     (chunk.sections.len() * BLOCK_CELLS) as u32
+}
+
+/// The light one dirty chunk has to store, or `None` when it still matches
+/// the baseline (no `.mrchunk` light block for it, Шаг 34c.4).
+fn light_for_save(
+    snapshot: &ReadyChunks,
+    chunk_x: i32,
+    chunk_z: i32,
+    baseline: &LevelChunkWithLight,
+) -> Option<ChunkLight> {
+    let position = snapshot.position(chunk_x, chunk_z)?;
+    let chunk = snapshot.chunks().get(position)?;
+    let light = ChunkLight::from_chunk(chunk);
+    if light == ChunkLight::from_chunk(baseline) {
+        None
+    } else {
+        Some(light)
+    }
 }
 
 /// The state id of one cell of a chunk payload, addressed by the flat
@@ -1522,6 +1641,7 @@ mod tests {
             chunk_z: 0,
             baseline: Arc::new(template),
             cells: vec![(flat, 5)],
+            light: None,
         };
         let store = ChunkStore::with_saved(
             ReadyChunks::new(vec![edited]),
@@ -1550,6 +1670,84 @@ mod tests {
         assert_eq!(store.block_light(17, 64, 8), Some(12));
     }
 
+    /// Шаг 34c.4: a neighbour whose light changed but whose blocks did not is
+    /// still handed to the writer, with empty cells and a light block.
+    #[test]
+    fn a_light_only_neighbour_is_saved() {
+        let store =
+            store_with(vec![test_chunk(0, 0), test_chunk(1, 0)]).with_light(test_light(), 10_000);
+        store.set_block(14, 64, 8, 5).expect("writable");
+        let batch = store.autosave_batch(16);
+        let neighbour = batch
+            .iter()
+            .find(|save| (save.chunk_x, save.chunk_z) == (1, 0))
+            .expect("the neighbour is dirty through its light");
+        assert!(neighbour.changes.is_empty(), "no block cell changed there");
+        assert!(neighbour.light.is_some(), "the calculated light is stored");
+        assert_eq!(
+            ChunkLight::from_chunk(&store.snapshot().chunks()[1]).block_slot(8)[64] & 0x0F,
+            13,
+            "the light in the save is the one clients see"
+        );
+    }
+
+    /// Шаг 34c.4: a version-2 document is trusted; a version-1 one is relit
+    /// once and marked for its v2 rewrite.
+    #[test]
+    fn a_saved_v2_light_is_not_recalculated() {
+        let template = test_chunk(0, 0);
+        let mut edited = template.clone();
+        let flat = 8 * BLOCK_CELLS as u32 + ((8 << 4) | 4);
+        set_chunk_cell(&mut edited, flat, 5, &test_blocks()).expect("glowstone");
+        let store = ChunkStore::with_saved(
+            ReadyChunks::new(vec![edited]),
+            test_blocks(),
+            Arc::new(CollisionShapes::default()),
+            vec![SavedChunk {
+                chunk_x: 0,
+                chunk_z: 0,
+                baseline: Arc::new(template),
+                cells: vec![(flat, 5)],
+                light: Some(ChunkLight::zeroed()),
+            }],
+        )
+        .with_light(test_light(), 10_000);
+        assert_eq!(
+            store.block_light(4, 64, 8),
+            Some(0),
+            "the saved arrays are the truth, no relight"
+        );
+        assert_eq!(store.dirty_chunks(), 0, "nothing to rewrite");
+    }
+
+    #[test]
+    fn a_saved_v1_diff_is_relit_and_marked_for_its_v2_rewrite() {
+        let template = test_chunk(0, 0);
+        let mut edited = template.clone();
+        let flat = 8 * BLOCK_CELLS as u32 + ((8 << 4) | 4);
+        set_chunk_cell(&mut edited, flat, 5, &test_blocks()).expect("glowstone");
+        let store = ChunkStore::with_saved(
+            ReadyChunks::new(vec![edited]),
+            test_blocks(),
+            Arc::new(CollisionShapes::default()),
+            vec![SavedChunk {
+                chunk_x: 0,
+                chunk_z: 0,
+                baseline: Arc::new(template),
+                cells: vec![(flat, 5)],
+                light: None,
+            }],
+        )
+        .with_light(test_light(), 10_000);
+        assert_eq!(store.block_light(5, 64, 8), Some(14), "the v1 relight");
+        let batch = store.autosave_batch(16);
+        assert_eq!(batch[0].changes, vec![(flat, 5)]);
+        assert!(
+            batch[0].light.is_some(),
+            "the next autosave writes the v2 light block"
+        );
+    }
+
     /// Шаг 33b: a saved glowstone on the border lights the neighbour chunk at
     /// startup (the `d8` restart case), even though that chunk has no save
     /// diff of its own.
@@ -1565,6 +1763,7 @@ mod tests {
             chunk_z: 0,
             baseline: Arc::new(template),
             cells: vec![(flat, 5)],
+            light: None,
         };
         let store = ChunkStore::with_saved(
             ReadyChunks::new(vec![edited, test_chunk(1, 0)]),
@@ -1894,6 +2093,7 @@ mod tests {
             chunk_z: 0,
             generation,
             ok: true,
+            light: false,
         });
         assert_eq!(store.dirty_chunks(), 0, "the saved chunk is clean");
         assert!(
@@ -1924,6 +2124,7 @@ mod tests {
             chunk_z: 0,
             generation,
             ok: true,
+            light: false,
         });
         assert_eq!(store.dirty_chunks(), 1, "the newer edit is still pending");
 
@@ -1955,6 +2156,7 @@ mod tests {
             chunk_z: 0,
             generation: save.generation,
             ok: false,
+            light: false,
         });
         assert_eq!(store.dirty_chunks(), 1);
         assert_eq!(
@@ -2008,6 +2210,7 @@ mod tests {
                 chunk_z: 0,
                 baseline,
                 cells: vec![(flat_cell(8, 64, 8), 1)],
+                light: None,
             }],
         );
         assert_eq!(store.block(8, 64, 8), Some(1), "the saved cell is there");
@@ -2044,6 +2247,7 @@ mod tests {
                 chunk_z: 0,
                 baseline: Arc::new(template),
                 cells: vec![(flat_cell(8, 64, 8), 1)],
+                light: None,
             }],
         );
         store.set_block(9, 64, 9, 2).expect("geometry edit");

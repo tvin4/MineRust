@@ -130,6 +130,13 @@ impl LightJob {
         self.working.get(&(chunk_x, chunk_z))
     }
 
+    /// The pre-job payload of one chunk, used as the light baseline when a
+    /// changed chunk is recorded for the world save (Шаг 34c.4).
+    pub fn base_chunk(&self, chunk_x: i32, chunk_z: i32) -> Option<&LevelChunkWithLight> {
+        let position = self.base.position(chunk_x, chunk_z)?;
+        self.base.chunks().get(position).map(|chunk| chunk.as_ref())
+    }
+
     /// Whether both queues are empty: no further step will change light.
     pub fn done(&self) -> bool {
         self.remove.is_empty()
@@ -595,6 +602,146 @@ pub fn sky_light_at(chunk: &LevelChunkWithLight, x: i32, y: i32, z: i32) -> Opti
         return None;
     }
     Some(sky_light_nibble(&chunk.light, slot, cell_index(x, y, z)))
+}
+
+/// Sections one chunk payload's light block covers: Y −4..19 (Шаг 34c.4).
+pub const LIGHT_SECTIONS: usize = 24;
+
+/// The calculated light of one chunk, independent of the wire masks.
+///
+/// Both layers are flat `LIGHT_SECTIONS × LIGHT_ARRAY_BYTES` nibble arrays in
+/// section order, so the world save can store exactly what the running
+/// engine computed (Шаг 34b/34c.4). The wire masks depend on the engine top
+/// and are rebuilt from the template when the arrays are applied back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChunkLight {
+    /// Block-light nibbles, one 2048-byte section after another.
+    block: Vec<u8>,
+    /// Sky-light nibbles, in the same layout.
+    sky: Vec<u8>,
+}
+
+impl ChunkLight {
+    /// An all-zero light block.
+    pub fn zeroed() -> Self {
+        Self {
+            block: vec![0; LIGHT_SECTIONS * LIGHT_ARRAY_BYTES],
+            sky: vec![0; LIGHT_SECTIONS * LIGHT_ARRAY_BYTES],
+        }
+    }
+
+    /// Builds a light block from two flat arrays, or `None` when their length
+    /// is not [`LIGHT_SECTIONS`] × [`LIGHT_ARRAY_BYTES`].
+    pub fn from_flat(block: Vec<u8>, sky: Vec<u8>) -> Option<Self> {
+        let expected = LIGHT_SECTIONS * LIGHT_ARRAY_BYTES;
+        if block.len() == expected && sky.len() == expected {
+            Some(Self { block, sky })
+        } else {
+            None
+        }
+    }
+
+    /// Block-light bytes of one section.
+    pub fn block_slot(&self, slot: usize) -> &[u8] {
+        &self.block[slot * LIGHT_ARRAY_BYTES..][..LIGHT_ARRAY_BYTES]
+    }
+
+    /// Sky-light bytes of one section.
+    pub fn sky_slot(&self, slot: usize) -> &[u8] {
+        &self.sky[slot * LIGHT_ARRAY_BYTES..][..LIGHT_ARRAY_BYTES]
+    }
+
+    /// Reads every section's arrays out of a chunk payload.
+    pub fn from_chunk(chunk: &LevelChunkWithLight) -> Self {
+        let mut out = Self::zeroed();
+        let slots = chunk.sections.len().min(LIGHT_SECTIONS);
+        for slot in 0..slots {
+            copy_slot(
+                &chunk.light.block_mask,
+                &chunk.light.block_arrays,
+                slot,
+                &mut out.block[slot * LIGHT_ARRAY_BYTES..][..LIGHT_ARRAY_BYTES],
+            );
+            copy_slot(
+                &chunk.light.sky_mask,
+                &chunk.light.sky_arrays,
+                slot,
+                &mut out.sky[slot * LIGHT_ARRAY_BYTES..][..LIGHT_ARRAY_BYTES],
+            );
+        }
+        out
+    }
+
+    /// Writes both layers back into a payload, leaving the template's empty
+    /// masks (the engine's top range) alone for zero sections.
+    pub fn apply_to(&self, light: &mut LightData) {
+        apply_layer(
+            &mut light.block_mask,
+            &mut light.block_arrays,
+            &mut light.empty_block_mask,
+            &self.block,
+        );
+        apply_layer(
+            &mut light.sky_mask,
+            &mut light.sky_arrays,
+            &mut light.empty_sky_mask,
+            &self.sky,
+        );
+    }
+
+    /// Whether both layers are all zero.
+    pub fn is_zero(&self) -> bool {
+        self.block.iter().all(|byte| *byte == 0) && self.sky.iter().all(|byte| *byte == 0)
+    }
+}
+
+/// Copies one section's nibble array out of a masked array list.
+fn copy_slot(mask: &[u8], arrays: &[Vec<u8>], slot: usize, out: &mut [u8]) {
+    let bit = slot + 1;
+    if !bit_set(mask, bit) {
+        return;
+    }
+    let index = array_index(mask, bit);
+    let Some(array) = arrays.get(index) else {
+        return;
+    };
+    let copy = array.len().min(out.len());
+    out[..copy].copy_from_slice(&array[..copy]);
+}
+
+/// Replaces a whole layer's arrays in a payload, one section at a time.
+fn apply_layer(mask: &mut Vec<u8>, arrays: &mut Vec<Vec<u8>>, empty: &mut [u8], data: &[u8]) {
+    for slot in 0..LIGHT_SECTIONS {
+        let bit = slot + 1;
+        let bytes = &data[slot * LIGHT_ARRAY_BYTES..][..LIGHT_ARRAY_BYTES];
+        if bytes.iter().all(|byte| *byte == 0) {
+            remove_slot(mask, arrays, bit);
+            continue;
+        }
+        clear_mask_bit(empty, bit);
+        if !bit_set(mask, bit) {
+            let index = array_index(mask, bit);
+            set_mask_bit(mask, bit);
+            arrays.insert(index, bytes.to_vec());
+            continue;
+        }
+        let index = array_index(mask, bit);
+        if let Some(array) = arrays.get_mut(index) {
+            array.copy_from_slice(bytes);
+        }
+    }
+}
+
+/// Drops one section's array and mask bit after it became all zero.
+fn remove_slot(mask: &mut [u8], arrays: &mut Vec<Vec<u8>>, bit: usize) {
+    if !bit_set(mask, bit) {
+        return;
+    }
+    let index = array_index(mask, bit);
+    clear_mask_bit(mask, bit);
+    if index < arrays.len() {
+        arrays.remove(index);
+    }
 }
 
 /// The nibble at one section cell; 0 when the section carries no array.

@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use data::{BlockStates, CollisionShapes};
+use data::{BlockStates, CollisionShapes, LightProps};
 use net::chunks::ReadyChunks;
 use net::game::WorldSave as _;
 use net::store::{chunk_cell_state, set_chunk_cell, ChunkStore};
@@ -42,11 +42,26 @@ fn blocks() -> Arc<BlockStates> {
         BlockStates::parse(
             r#"{
               "minecraft:air": {"states": [{"id": 0, "default": true}]},
-              "minecraft:stone": {"states": [{"id": 1, "default": true}]}
+              "minecraft:stone": {"states": [{"id": 1, "default": true}]},
+              "minecraft:glowstone": {"states": [{"id": 2, "default": true}]}
             }"#,
             "test".to_owned(),
         )
         .expect("report"),
+    )
+}
+
+fn light_props() -> Arc<LightProps> {
+    Arc::new(
+        LightProps::parse(
+            r#"{"statesById": {
+              "0": {"emission": 0, "dampening": 0, "permeable": true},
+              "1": {"emission": 0, "dampening": 15, "permeable": false},
+              "2": {"emission": 15, "dampening": 15, "permeable": false}
+            }}"#,
+            "test".to_owned(),
+        )
+        .expect("light report"),
     )
 }
 
@@ -160,5 +175,63 @@ fn a_break_survives_a_restart_and_restoring_the_template_deletes_the_file() {
         "a chunk back at the template has no file"
     );
 
+    let _ = std::fs::remove_dir_all(&save_dir);
+}
+
+/// Шаг 34c.4: an edit near the border lights the neighbour, both chunks are
+/// written as version 2, and a fresh start reads the light back without a
+/// relight (the neighbour has no block diff of its own).
+#[test]
+fn light_and_its_neighbour_survive_a_restart_without_a_relight() {
+    let save_dir = temp_dir("light-restart");
+    let store = worldsave::Store::open(&save_dir, &identity(), false).expect("save root");
+
+    let first = ChunkStore::new(
+        ReadyChunks::new(vec![template_chunk(0, 0), template_chunk(1, 0)]),
+        blocks(),
+    )
+    .with_light(light_props(), 10_000);
+    first
+        .set_block(14, 64, 8, 2)
+        .expect("glowstone near the border");
+    let batch = first.autosave_batch(16);
+    assert_eq!(batch.len(), 2, "the source and the lit neighbour");
+    let neighbour = batch
+        .iter()
+        .find(|save| (save.chunk_x, save.chunk_z) == (1, 0))
+        .expect("neighbour entry");
+    assert!(neighbour.changes.is_empty(), "no block cell there");
+    assert!(neighbour.light.is_some(), "its light is in the document");
+
+    let (runtime, writer) = worldsave::spawn(store.clone(), DEFAULT_CAPACITY).expect("spawn");
+    assert!(runtime.submit(batch));
+    writer
+        .shutdown(std::time::Duration::from_secs(10))
+        .expect("writer stops");
+
+    let reopened = worldsave::Store::open(&save_dir, &identity(), false).expect("reopen");
+    let mut template = vec![
+        Arc::new(template_chunk(0, 0)),
+        Arc::new(template_chunk(1, 0)),
+    ];
+    let saved = reopened.apply(&mut template, &blocks()).expect("apply");
+    assert_eq!(saved.len(), 2, "both documents apply");
+    assert!(
+        saved.iter().all(|chunk| chunk.light.is_some()),
+        "both carry calculated light"
+    );
+    let second = ChunkStore::with_saved(
+        ReadyChunks::from_arcs(template),
+        blocks(),
+        Arc::new(CollisionShapes::default()),
+        saved,
+    )
+    .with_light(light_props(), 10_000);
+    assert_eq!(
+        second.block_light(16, 64, 8),
+        Some(13),
+        "the neighbour's light came from its file, not a relight"
+    );
+    assert_eq!(second.block_light(15, 64, 8), Some(14));
     let _ = std::fs::remove_dir_all(&save_dir);
 }

@@ -3,13 +3,15 @@
 //!
 //! One directory holds everything: `world.json` (see [`crate::meta`]) and
 //! `chunks/<x>.<z>.mrchunk`, one file per chunk whose cells differ from the
-//! template. A chunk whose cells returned to the template values has no file;
-//! the writer deletes it instead of storing an empty document.
+//! template or whose calculated light differs (Шаг 34c.4). A chunk whose
+//! cells and light are back at the template values has no file; the writer
+//! deletes it instead of storing an empty document.
 //!
 //! Reading happens once, at startup, before `warm_world` and before the port
 //! is bound: [`Store::apply`] clones only the template chunks that carry a
-//! diff and replaces their changed cells, and returns the baselines the store
-//! needs to keep diffs relative to the template during the run.
+//! diff, replaces their changed cells and applies the stored light arrays,
+//! and returns the baselines the store needs to keep diffs relative to the
+//! template during the run.
 //!
 //! SOURCE: the owner's decision of Шаг 22b (`docs/DECISIONS.md`,
 //! `docs/WORLD-SAVE.md`): diffs over the template, a file per chunk, a version
@@ -285,7 +287,7 @@ impl Store {
                 }
                 Err(err) => return Err(err),
             };
-            if diff.changes.is_empty() {
+            if diff.is_empty() {
                 continue;
             }
             let Some(index) = chunks
@@ -320,10 +322,16 @@ impl Store {
                 );
                 continue;
             }
+            if let Some(light) = &diff.light {
+                // Version 2 stores the calculated arrays: applying them is the
+                // whole load, there is no relight (Шаг 34b/34c.4).
+                light.apply_to(&mut applied.light);
+            }
             info!(
                 chunk_x,
                 chunk_z,
                 cells = diff.changes.len(),
+                light = diff.light.is_some(),
                 "applied a saved chunk diff"
             );
             chunks[index] = Arc::new(applied);
@@ -332,6 +340,7 @@ impl Store {
                 chunk_z,
                 baseline,
                 cells: diff.changes,
+                light: diff.light,
             });
         }
         Ok(out)
