@@ -1,0 +1,29 @@
+{
+  "id": "s27a",
+  "title": "client light recalculation: block light around a placed source (step 32b)",
+  "playerA": "LightA",
+  "playerB": "LightB",
+  "controlPortA": 25576,
+  "controlPortB": 25577,
+  "settleMs": 700,
+  "forceload": [160, -50, 190, -30],
+  "notes": "The step-32b experiment. A flat stone platform at y=200 above the terrain carries one base block at (170,201,-40); the light source goes into the air cell above it (170,202,-40). A places and breaks a glowstone through the real client use path (creative item + hotbar1 + use tap), then places and breaks an opaque stone next to it. A and B read Level.getBrightness(BLOCK) at 1/2/4/8 blocks before, right after, and 1 s later. Our server sends only block_update, so a changed reading means the client recalculates the light itself. The same script runs on vanilla (which also sends light_update) as the reference. Vanilla builds the fixture over its console after the forceload; our server reads the same commands from -OursDevGeometry at startup. The cells are above terrain and carry no block light before the source. B reconnects after the edits (late join); on our server the scenario additionally stops and restarts the server on the same save_dir (restart case).",
+  "geometry": [
+    "fill 164 200 -46 183 200 -34 minecraft:stone",
+    "setblock 170 201 -40 minecraft:stone",
+    "setblock 171 201 -40 minecraft:stone"
+  ],
+  "source": [170, 202, -40],
+  "aimBase": [170, 201, -40],
+  "standA": [170.5, 201, -37.5, 180, 17.2],
+  "standB": [178.5, 201, -37.5, 180, 0],
+  "opaqueCell": [171, 202, -40],
+  "aimOpaqueBase": [171, 201, -40],
+  "opaqueStand": [171.5, 201, -37.5, 180, 17.2],
+  "probes": [
+    { "name": "d1", "x": 171, "y": 202, "z": -40 },
+    { "name": "d2", "x": 172, "y": 202, "z": -40 },
+    { "name": "d4", "x": 174, "y": 202, "z": -40 },
+    { "name": "d8", "x": 178, "y": 202, "z": -40 }
+  ]
+}

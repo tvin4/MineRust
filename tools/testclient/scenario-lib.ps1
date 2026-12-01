@@ -416,6 +416,16 @@ function New-BlockCmd {
 	return '{"id":"' + $Id + '","cmd":"block","args":{"x":' + $X + ',"y":' + $Y + ',"z":' + $Z + '}}'
 }
 
+# Шаг 32b: read the sky/block light of named cells through the mod's `light`
+# command (Level.getBrightness, the client's stored light). `Points` is an
+# array of objects with name/x/y/z; the mod answers with the same names plus
+# sky/block/seeSky.
+function New-LightCmd {
+	param([string]$Id, $Points)
+	$payload = ConvertTo-Json -InputObject @($Points) -Depth 6 -Compress
+	return '{"id":"' + $Id + '","cmd":"light","args":{"points":' + $payload + '}}'
+}
+
 function New-DigPacketCmd {
 	param([string]$Id, [int]$X, [int]$Y, [int]$Z, [int]$Ticks = 1)
 	return '{"id":"' + $Id + '","cmd":"digpacket","args":{"x":' + $X + ',"y":' + $Y + ',"z":' + $Z + ',"k":' + $Ticks + '}}'
