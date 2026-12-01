@@ -6255,6 +6255,27 @@ function Invoke-S27a {
 	$lateB = Read-S27aLight $portB 'late-b'
 	Add-S27aRow 'B reconnected after the edit (late join)' $null $lateB 'fresh client loads the chunk from the server'
 
+	# 4b. Sky probe for stage 2 (Шаг 33c, data only): put the opaque stone
+	# back and keep it, then reconnect B under the new roof. A fresh client
+	# trusts the server's sky array, so a fresh B that still reads 15 under the
+	# stone (vanilla recalculates sky and stores 0) shows that the server-side
+	# sky recalculation is needed for late joiners and restarts.
+	Add-S27aPlace $portA 'roof' 'minecraft:stone' $opaqueStand $aimOpaqueBase
+	$roofA = Get-S27aBlock $portA 'roof-a' $opaqueCell[0] $opaqueCell[1] $opaqueCell[2]
+	$roofB = Get-S27aBlock $portB 'roof-b' $opaqueCell[0] $opaqueCell[1] $opaqueCell[2]
+	Add-Check $Result 'S27a: the roof block is next to the source for both clients' `
+		($roofA -eq 'minecraft:stone' -and $roofB -eq 'minecraft:stone') ("A=$roofA B=$roofB")
+	try { $null = Invoke-TestCmd $portB (New-SessionCmd 's27a-roof-off-b' 'disconnect') } catch { }
+	Start-Sleep -Seconds 3
+	Stop-ClientByName $nickB
+	Start-Sleep -Seconds 2
+	$null = Start-Client $nickB $portB (Get-Date)
+	$null = Wait-ObserverChunksStable $portB 30
+	Set-S27aStand $portB $nickB $standB 'b-roof-late'
+	$roofLateB = Read-S27aLight $portB 'roof-late-b'
+	Add-S27aRow 'roof kept: fresh B under it' $null $roofLateB `
+		'stage-2 probe: client trusts the server sky array'
+
 	# 5. Our server only: graceful stop + restart on the same save_dir, then a
 	# fresh join reads the same cells. Vanilla has no equivalent here.
 	if ($ours) {
