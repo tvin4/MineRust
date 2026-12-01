@@ -37,10 +37,11 @@ param(
 	# Per-step timeout. The full ours run (with the golden producer) is the
 	# longest step, so the default leaves room for two vanilla runs.
 	[int]$StepTimeoutSec = 3600,
-	# Replay timing: the recorded pace and the compressed one.
+	# Replay timing: the recorded pace and the compressed one. Шаг 31e: the
+	# owner asked for one compressed run at --speed 4 --max-gap-ticks 1.
 	[double]$SlowSpeed = 1.0,
-	[double]$FastSpeed = 2.0,
-	[int]$FastMaxGapTicks = 2,
+	[double]$FastSpeed = 4.0,
+	[int]$FastMaxGapTicks = 1,
 	# Optional partial runs (the full run does all four).
 	[switch]$SkipGolden,
 	[switch]$SkipLight,
