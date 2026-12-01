@@ -78,6 +78,15 @@ CI runs the same checks on every push and pull request
    default autosave is 6000 ticks (5 minutes); a quit and a graceful stop
    always save.
 
+   Block and sky light recalculation is **on by default** (`light_recalc =
+   true`): block edits relight the chunk store, so a late join and a restart
+   see the same light a connected client computed. It needs `light_report`, a
+   JSON generated from your own game jar by the test client's `lightprops`
+   command; the repository does not ship it. Without the report the server
+   warns once at startup and keeps the light arrays stored in the world
+   template. `light_recalc = false` restores the old behaviour, where only a
+   connected client relights its own copy.
+
 2. Start the server:
 
    ```bash

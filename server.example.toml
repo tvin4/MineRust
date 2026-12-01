@@ -172,14 +172,17 @@ client_jar = "path/to/client.jar"
 # unknown to the client, like vanilla hides them from the command tree.
 # ops = ["Alice", "11111111-2222-3333-4444-555555555555"]
 
-# Block-light recalculation (Шаг 32c). Off by default: `light_recalc` needs
-# `light_report`, a JSON with per-state emission/dampening/permeability that the
-# test client generates from the user's own game jar (`lightprops`); the
-# repository does not ship it. When on, a block edit relights the edited chunk
-# (a late join and a restart then see it), but sky light and cross-chunk light
-# are not covered yet.
+# Block and sky light recalculation (Шаги 32c, 34d). On by default: the store
+# keeps the light arrays of `level_chunk_with_light` correct, so a client that
+# joins later or a restart sees the same light a live edit produced (block
+# light, sky light and cross-chunk borders). It needs `light_report`, a JSON
+# with per-state emission/dampening/permeability that the test client
+# generates from the user's own game jar (`lightprops`); the repository does
+# not ship it. Without the report the server warns once at startup and leaves
+# the template arrays alone. Set `light_recalc = false` for the old behaviour
+# (a connected client still relights its own copy on `block_update`).
 # light_report = "generated/reports/lightprops.json"
-# light_recalc = false
+# light_recalc = true
 # Cells one edit may relight before the rest is carried to the next tick
 # (default 4096; only used when `light_recalc` is on).
 # light_budget_cells = 4096

@@ -727,7 +727,7 @@ fn game_loop(
                 us = stats.micros,
                 pending = stats.pending,
                 edges = stats.edges,
-                "block light totals"
+                "light totals"
             );
         }
     }

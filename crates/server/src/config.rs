@@ -44,6 +44,13 @@ fn default_light_budget() -> usize {
     DEFAULT_LIGHT_BUDGET_CELLS
 }
 
+/// Serde default of `light_recalc` (Шаг 34d): on. The owner's decision after
+/// sky light matched the vanilla S27b trace at tolerance 0; a missing
+/// `light_report` then warns once and leaves the template arrays alone.
+fn default_light_recalc() -> bool {
+    true
+}
+
 /// Serde default of `world_autosave_ticks` (Шаг 22b): the same five minutes
 /// at 20 TPS as the player save, but an independent setting.
 fn default_world_autosave_ticks() -> u64 {
@@ -166,15 +173,16 @@ pub struct ServerConfig {
     /// game copy by the test client's `lightprops` command.
     #[serde(default)]
     pub light_report: Option<String>,
-    /// Recalculate block light in the server's chunk store (Шаг 32c).
+    /// Recalculate block and sky light in the server's chunk store.
     ///
-    /// Off by default (the owner's decision): the 32b stand proved a client
-    /// recalculates block light itself on `block_update`, so the live picture
-    /// is already right without this. On, the store keeps the arrays of
+    /// On by default (Шаг 34d; the owner's decision after the S27b sky trace
+    /// matched vanilla at tolerance 0). On, the store keeps the arrays of
     /// `level_chunk_with_light` correct, which is what a client that joins
     /// later or a restart sees. Needs `light_report`; without the report the
-    /// setting is refused at startup rather than silently doing nothing.
-    #[serde(default)]
+    /// server warns once at startup and leaves the template arrays alone.
+    /// `false` keeps the pre-stage-1 behaviour (the client still relights its
+    /// own copy on `block_update`).
+    #[serde(default = "default_light_recalc")]
     pub light_recalc: bool,
     /// Cells one block edit or one tick may process before the rest of a
     /// relight is carried to the next tick (`light_recalc` only).
@@ -405,11 +413,6 @@ impl ServerConfig {
             .is_some_and(|path| path.trim().is_empty())
         {
             return Err(ConfigError::Invalid("light_report is empty".to_owned()));
-        }
-        if self.light_recalc && self.light_report.is_none() {
-            return Err(ConfigError::Invalid(
-                "light_recalc is on but light_report is not set".to_owned(),
-            ));
         }
         if self.light_budget_cells == 0 {
             return Err(ConfigError::Invalid(
@@ -851,29 +854,31 @@ simulation_distance = 4
     }
 
     #[test]
-    fn light_recalc_is_off_and_the_budget_has_a_default() {
+    fn light_recalc_is_on_by_default_and_the_budget_has_a_default() {
         let config: ServerConfig = toml::from_str(&example_toml()).expect("valid toml");
         assert!(
-            !config.light_recalc,
-            "off by default (the owner's decision)"
+            config.light_recalc,
+            "on by default since Шаг 34d (S27b at tolerance 0)"
         );
         assert_eq!(config.light_report, None);
         assert_eq!(config.light_budget_cells, DEFAULT_LIGHT_BUDGET_CELLS);
         config
             .validate()
-            .expect("valid: the report is only needed when on");
+            .expect("valid: a missing report only warns at startup");
     }
 
     #[test]
-    fn light_recalc_refuses_a_missing_report_and_a_zero_budget() {
-        let without_report = example_toml()
-            + r#"light_recalc = true
-"#;
-        let config: ServerConfig = toml::from_str(&without_report).expect("valid toml");
-        assert!(
-            matches!(config.validate(), Err(ConfigError::Invalid(message)) if message.contains("light_report")),
-            "on without a report must be refused by name"
-        );
+    fn light_recalc_accepts_a_missing_report_and_still_refuses_a_zero_budget() {
+        let mut config: ServerConfig = toml::from_str(&example_toml()).expect("valid toml");
+        config.light_recalc = true;
+        config
+            .validate()
+            .expect("on without a report is allowed and warns at startup");
+
+        config.light_recalc = false;
+        config
+            .validate()
+            .expect("off needs no report (the pre-stage-1 behaviour)");
 
         let zero_budget = example_toml()
             + r#"light_report = "generated/reports/lightprops.json"
