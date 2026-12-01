@@ -6149,11 +6149,14 @@ function Invoke-S27a {
 		Start-Sleep -Milliseconds $settle
 	}
 	# Breaks the block under the crosshair in creative (the start action breaks).
+	#
+	# One quick tap, not a held attack: a held attack that reaches the 5-tick
+	# break cooldown (250 ms) chains into the base block below the placed one,
+	# which made the later `glow2`/`opaque` aim checks flaky on vanilla. A
+	# 100 ms tap ends before the cooldown, so exactly the intended block breaks.
 	function Invoke-S27aBreak {
 		param([int]$Port, [string]$Tag)
-		$null = Invoke-TestCmd $Port (New-KeyCmd "s27a-$Tag-down" 'attack' 'down')
-		Start-Sleep -Milliseconds 250
-		$null = Invoke-TestCmd $Port (New-KeyCmd "s27a-$Tag-up" 'attack' 'up')
+		$null = Invoke-TestCmd $Port (New-KeyCmd "s27a-$Tag-tap" 'attack' 'tap' 100)
 		Start-Sleep -Milliseconds $settle
 	}
 

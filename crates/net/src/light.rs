@@ -1,4 +1,4 @@
-//! Stage-1 block-light recalculation (Шаг 32c).
+//! Block-light recalculation (Шаги 32c and 33b).
 //!
 //! The 32b experiment (`docs/MECHANICS.md`) proved the client recalculates
 //! block light itself on `block_update`, but a client that loads the chunk
@@ -17,35 +17,41 @@
 //! * addition grows light back from the new emission, the collected border
 //!   and (when nothing was removed) the lit neighbours of the opened cell.
 //!
-//! **Stage-1 boundary:** the walk never leaves the chunk. Sky light
-//! (stage 2) and cross-chunk propagation (stage 3) are deliberately out of
-//! scope; a cell whose light comes from a neighbouring chunk is not restored
-//! by this module. Both boundaries are marked in `docs/LIGHT-M5-PLAN.md`.
+//! **Cross-chunk (Шаг 33b).** A job holds the immutable snapshot it started
+//! from plus a working set of the chunks it edits. The walk is in world
+//! coordinates, so it crosses the four side borders; vertical borders were
+//! already inside one chunk. A chunk that is only read is taken from the
+//! snapshot; the first write promotes it into the working set. A neighbour
+//! that is not in the snapshot at all is the edge of the ready zone: the walk
+//! stops there and counts an `edge_hits` marker.
+//!
+//! Sky light (stage 2) is still out of scope; both boundaries are marked in
+//! `docs/LIGHT-M5-PLAN.md`.
 //!
 //! SOURCE: the per-state numbers are `reports/lightprops.json` (30a.4); the
 //! 1/2/4/8 falloff 14/13/11/7 and the opaque-neighbour result 0/11/9/5 are
 //! the live vanilla S27a readings of step 32b, not memory.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
 use data::LightProps;
 use protocol::{LevelChunkWithLight, LightData, LIGHT_ARRAY_BYTES};
 
+use crate::chunks::ReadyChunks;
 use crate::store::{cell_index, container_state, section_index};
 
-/// One cell of the chunk in local coordinates: x and z inside the section
-/// (0..=15), `y` the absolute chunk-local height (0..=sections·16), `level`
-/// the light that cell carries through the walk.
+/// One world-space cell with the light level it carries through the walk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Pos {
-    x: u8,
-    y: u16,
-    z: u8,
+    x: i32,
+    y: i32,
+    z: i32,
     level: u8,
 }
 
 impl Pos {
-    fn new(x: u8, y: u16, z: u8, level: u8) -> Self {
+    fn new(x: i32, y: i32, z: i32, level: u8) -> Self {
         Self { x, y, z, level }
     }
 }
@@ -60,28 +66,54 @@ pub struct LightRun {
     pub changed: usize,
 }
 
-/// A resumable within-chunk relight.
+/// A resumable block-light relight over one or more chunks (Шаг 33b).
 ///
-/// The job owns the payload it edits. A caller either finishes it in one
+/// The job owns the working set it edits. A caller either finishes it in one
 /// call or stores it and calls [`Self::run`] again next tick; the store
-/// publishes the payload after every step.
-#[derive(Debug, Clone)]
+/// publishes every touched chunk after each step.
+#[derive(Clone)]
 pub struct LightJob {
-    chunk: LevelChunkWithLight,
+    /// The snapshot the job reads untouched neighbour chunks from. It is the
+    /// pre-edit snapshot, so no cell outside the working set is stale: the
+    /// game thread flushes every pending job before the next block edit.
+    base: Arc<ReadyChunks>,
+    /// Chunks this job seeded or wrote to. A read-only neighbour stays out of
+    /// here and is served from `base`.
+    working: HashMap<(i32, i32), LevelChunkWithLight>,
     remove: VecDeque<Pos>,
     add: VecDeque<Pos>,
     changed: usize,
+    /// Cross-border cells the walk could not enter because their chunk is not
+    /// in the ready snapshot (the edge of the loaded zone).
+    edge_hits: usize,
 }
 
 impl LightJob {
-    /// The payload as it stands now (the caller publishes it).
-    pub fn chunk(&self) -> &LevelChunkWithLight {
-        &self.chunk
+    /// A job over `base` with no chunk touched yet.
+    pub fn new(base: Arc<ReadyChunks>) -> Self {
+        Self {
+            base,
+            working: HashMap::new(),
+            remove: VecDeque::new(),
+            add: VecDeque::new(),
+            changed: 0,
+            edge_hits: 0,
+        }
     }
 
-    /// Consumes the job into its finished payload.
-    pub fn into_chunk(self) -> LevelChunkWithLight {
-        self.chunk
+    /// The chunks this job seeded or wrote to (the store publishes them).
+    pub fn chunks(&self) -> impl Iterator<Item = &LevelChunkWithLight> {
+        self.working.values()
+    }
+
+    /// Consumes the job into the chunks it touched.
+    pub fn into_chunks(self) -> impl Iterator<Item = LevelChunkWithLight> {
+        self.working.into_values()
+    }
+
+    /// The payload this job produced for one coordinate, if it touched it.
+    pub fn chunk(&self, chunk_x: i32, chunk_z: i32) -> Option<&LevelChunkWithLight> {
+        self.working.get(&(chunk_x, chunk_z))
     }
 
     /// Whether both queues are empty: no further step will change light.
@@ -92,6 +124,12 @@ impl LightJob {
     /// Cells whose light this job changed so far.
     pub fn changed(&self) -> usize {
         self.changed
+    }
+
+    /// Cross-border cells skipped because their chunk is outside the ready
+    /// snapshot (the marker of the stage-3 boundary).
+    pub fn edge_hits(&self) -> usize {
+        self.edge_hits
     }
 
     /// Processes at most `budget` queue entries.
@@ -112,11 +150,115 @@ impl LightJob {
         run
     }
 
+    /// Zeros one saved chunk and seeds the walk with all of its emitters.
+    ///
+    /// Used at startup for a chunk whose saved block diff made its stored
+    /// light stale. Sections whose block container is one non-emitting value
+    /// (air, stone, ...) are skipped without scanning their 4096 cells.
+    pub fn seed_full_chunk(&mut self, mut chunk: LevelChunkWithLight, props: &LightProps) {
+        for array in &mut chunk.light.block_arrays {
+            array.fill(0);
+        }
+        let (chunk_x, chunk_z) = (chunk.chunk_x, chunk.chunk_z);
+        let mut seeds: Vec<(i32, i32, i32, u8)> = Vec::new();
+        for (slot, section) in chunk.sections.iter().enumerate() {
+            if let protocol::PaletteContainer::Single(state) = &section.blocks {
+                if props.emission(*state).unwrap_or(0) == 0 {
+                    continue;
+                }
+            }
+            for cell in 0..protocol::BLOCK_CELLS {
+                let Some(state) = container_state(&section.blocks, cell) else {
+                    continue;
+                };
+                let emission = props.emission(state).unwrap_or(0);
+                if emission == 0 {
+                    continue;
+                }
+                let y =
+                    (crate::store::MIN_SECTION_Y + slot as i32) * 16 + ((cell >> 8) & 15) as i32;
+                seeds.push(((cell & 15) as i32, y, ((cell >> 4) & 15) as i32, emission));
+            }
+        }
+        self.working.insert((chunk_x, chunk_z), chunk);
+        for (local_x, y, local_z, emission) in seeds {
+            let x = chunk_x * 16 + local_x;
+            let z = chunk_z * 16 + local_z;
+            self.set_light_at(x, y, z, emission);
+            self.changed += 1;
+            self.add.push_back(Pos::new(x, y, z, emission));
+        }
+    }
+
+    /// Seeds the job with one edited cell. The payload must already hold the
+    /// new block state; its light arrays still hold the pre-edit light.
+    ///
+    /// Returns the payload back when the cell cannot be relit (outside the
+    /// payload or a malformed container): a malformed chunk is never relit on
+    /// a guess, and the caller still owns the edit to publish.
+    pub fn seed_edit(
+        &mut self,
+        chunk: LevelChunkWithLight,
+        props: &LightProps,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> Result<(), Box<LevelChunkWithLight>> {
+        let Ok(slot) = section_index(y) else {
+            return Err(Box::new(chunk));
+        };
+        if slot >= chunk.sections.len() {
+            return Err(Box::new(chunk));
+        }
+        let cell = cell_index(x, y, z);
+        let Some(state) = chunk
+            .sections
+            .get(slot)
+            .and_then(|section| container_state(&section.blocks, cell))
+        else {
+            return Err(Box::new(chunk));
+        };
+        let old_level = block_light_nibble(&chunk.light, slot, cell);
+        let (chunk_x, chunk_z) = (chunk.chunk_x, chunk.chunk_z);
+        self.working.insert((chunk_x, chunk_z), chunk);
+
+        if old_level > 0 {
+            self.set_light_at(x, y, z, 0);
+            self.changed += 1;
+            self.remove.push_back(Pos::new(x, y, z, old_level));
+        } else {
+            // Nothing was removed, so the light of an opened cell can only
+            // come from its lit neighbours; seed them to pull it in.
+            for (nx, ny, nz) in neighbours(Pos::new(x, y, z, 0)) {
+                if let Some(level) = self.light_at(nx, ny, nz) {
+                    if level > 0 {
+                        self.add.push_back(Pos::new(nx, ny, nz, level));
+                    }
+                }
+            }
+        }
+        let emission = props.emission(state).unwrap_or(0);
+        if emission > self.light_at(x, y, z).unwrap_or(0) {
+            self.set_light_at(x, y, z, emission);
+            self.changed += 1;
+        }
+        if emission > 0 {
+            self.add.push_back(Pos::new(x, y, z, emission));
+        }
+        Ok(())
+    }
+
     /// One removal step: clear the dimmer neighbours and collect the border.
     fn step_remove(&mut self, props: &LightProps, pos: Pos) -> usize {
         let mut changed = 0;
         for (x, y, z) in neighbours(pos) {
-            let level = self.light_at(x, y, z);
+            if section_index(y).is_err() {
+                continue;
+            }
+            let Some(level) = self.light_at(x, y, z) else {
+                self.edge_hits += 1;
+                continue;
+            };
             if level == 0 {
                 continue;
             }
@@ -126,7 +268,7 @@ impl LightJob {
                 // A cleared cell that is a source must light itself again.
                 if let Some(state) = self.state_at(x, y, z) {
                     let emission = props.emission(state).unwrap_or(0);
-                    if emission > 0 && emission > self.light_at(x, y, z) {
+                    if emission > 0 && emission > self.light_at(x, y, z).unwrap_or(0) {
                         self.set_light_at(x, y, z, emission);
                         changed += 1;
                     }
@@ -147,7 +289,11 @@ impl LightJob {
     fn step_add(&mut self, props: &LightProps, pos: Pos) -> usize {
         let mut changed = 0;
         for (x, y, z) in neighbours(pos) {
+            if section_index(y).is_err() {
+                continue;
+            }
             let Some(state) = self.state_at(x, y, z) else {
+                self.edge_hits += 1;
                 continue;
             };
             if !props.permeable(state).unwrap_or(false) {
@@ -155,7 +301,7 @@ impl LightJob {
             }
             let loss = props.dampening(state).unwrap_or(15).saturating_add(1);
             let target = pos.level.saturating_sub(loss);
-            if target > self.light_at(x, y, z) {
+            if target > self.light_at(x, y, z).unwrap_or(0) {
                 self.set_light_at(x, y, z, target);
                 changed += 1;
                 if target > 1 {
@@ -166,30 +312,57 @@ impl LightJob {
         changed
     }
 
-    /// The state id at a local cell, or `None` outside the chunk / on a
-    /// malformed container.
-    fn state_at(&self, x: u8, y: u16, z: u8) -> Option<i32> {
-        let slot = usize::from(y >> 4);
-        let section = self.chunk.sections.get(slot)?;
-        let cell = (((y & 15) << 8) | (u16::from(z) << 4) | u16::from(x)) as usize;
-        container_state(&section.blocks, cell)
+    /// A chunk from the working set, or the base snapshot.
+    fn chunk_payload(&self, chunk_x: i32, chunk_z: i32) -> Option<&LevelChunkWithLight> {
+        if let Some(chunk) = self.working.get(&(chunk_x, chunk_z)) {
+            return Some(chunk);
+        }
+        let position = self.base.position(chunk_x, chunk_z)?;
+        self.base.chunks().get(position).map(|arc| arc.as_ref())
     }
 
-    fn light_at(&self, x: u8, y: u16, z: u8) -> u8 {
-        block_light_nibble(
-            &self.chunk.light,
-            usize::from(y >> 4),
-            (((y & 15) << 8) | (u16::from(z) << 4) | u16::from(x)) as usize,
-        )
+    /// A mutable chunk: a first write promotes it from the snapshot into the
+    /// working set. `None` when the coordinate is outside the ready zone.
+    fn chunk_mut(&mut self, chunk_x: i32, chunk_z: i32) -> Option<&mut LevelChunkWithLight> {
+        if !self.working.contains_key(&(chunk_x, chunk_z)) {
+            let cloned = {
+                let position = self.base.position(chunk_x, chunk_z)?;
+                let source = self.base.chunks().get(position)?;
+                source.as_ref().clone()
+            };
+            self.working.insert((chunk_x, chunk_z), cloned);
+        }
+        self.working.get_mut(&(chunk_x, chunk_z))
     }
 
-    fn set_light_at(&mut self, x: u8, y: u16, z: u8, value: u8) {
-        set_block_light_nibble(
-            &mut self.chunk.light,
-            usize::from(y >> 4),
-            (((y & 15) << 8) | (u16::from(z) << 4) | u16::from(x)) as usize,
-            value,
-        );
+    /// The block state at a world cell, or `None` outside the ready zone.
+    fn state_at(&self, x: i32, y: i32, z: i32) -> Option<i32> {
+        let slot = section_index(y).ok()?;
+        let chunk = self.chunk_payload(x >> 4, z >> 4)?;
+        let section = chunk.sections.get(slot)?;
+        container_state(&section.blocks, cell_index(x, y, z))
+    }
+
+    fn light_at(&self, x: i32, y: i32, z: i32) -> Option<u8> {
+        let slot = section_index(y).ok()?;
+        let chunk = self.chunk_payload(x >> 4, z >> 4)?;
+        if slot >= chunk.sections.len() {
+            return None;
+        }
+        Some(block_light_nibble(&chunk.light, slot, cell_index(x, y, z)))
+    }
+
+    fn set_light_at(&mut self, x: i32, y: i32, z: i32, value: u8) {
+        let Ok(slot) = section_index(y) else {
+            return;
+        };
+        let Some(chunk) = self.chunk_mut(x >> 4, z >> 4) else {
+            return;
+        };
+        if slot >= chunk.sections.len() {
+            return;
+        }
+        set_block_light_nibble(&mut chunk.light, slot, cell_index(x, y, z), value);
     }
 }
 
@@ -197,98 +370,30 @@ impl LightJob {
 /// the new state id; its light arrays still hold the pre-edit light).
 ///
 /// `None` when the cell is outside the payload or its container does not
-/// decode: a malformed chunk is never relit on a guess.
+/// decode: a malformed chunk is never relit on a guess. The store calls
+/// [`LightJob::seed_edit`] directly so it keeps the edit even then.
 pub fn after_edit(
-    chunk: &LevelChunkWithLight,
+    base: Arc<ReadyChunks>,
+    chunk: LevelChunkWithLight,
     props: &LightProps,
     x: i32,
     y: i32,
     z: i32,
 ) -> Option<LightJob> {
-    let slot = section_index(y).ok()?;
-    if slot >= chunk.sections.len() {
-        return None;
-    }
-    let cell = cell_index(x, y, z);
-    let local_y = local_y(y)?;
-    let state = container_state(&chunk.sections.get(slot)?.blocks, cell)?;
-    let old_level = block_light_nibble(&chunk.light, slot, cell);
-    let mut job = LightJob {
-        chunk: chunk.clone(),
-        remove: VecDeque::new(),
-        add: VecDeque::new(),
-        changed: 0,
-    };
-    let origin = Pos::new((x & 15) as u8, local_y, (z & 15) as u8, old_level);
-    if old_level > 0 {
-        job.set_light_at(origin.x, origin.y, origin.z, 0);
-        job.changed += 1;
-        job.remove.push_back(origin);
-    } else {
-        // Nothing was removed, so the light of an opened cell can only come
-        // from its lit neighbours; seed them to pull it in.
-        for (x, y, z) in neighbours(origin) {
-            let level = job.light_at(x, y, z);
-            if level > 0 {
-                job.add.push_back(Pos::new(x, y, z, level));
-            }
-        }
-    }
-    let emission = props.emission(state).unwrap_or(0);
-    if emission > job.light_at(origin.x, origin.y, origin.z) {
-        job.set_light_at(origin.x, origin.y, origin.z, emission);
-        job.changed += 1;
-    }
-    if emission > 0 {
-        job.add
-            .push_back(Pos::new(origin.x, origin.y, origin.z, emission));
-    }
+    let mut job = LightJob::new(base);
+    job.seed_edit(chunk, props, x, y, z).ok()?;
     Some(job)
 }
 
-/// A full within-chunk relight: zeros every stored block-light array and
-/// grows light from every emitting cell of the chunk.
-///
-/// Used at startup for chunks whose saved block diff makes the stored light
-/// stale (`ChunkStore::with_saved`). Sections whose block container is one
-/// non-emitting value (air, stone, ...) are skipped without scanning their
-/// 4096 cells.
-pub fn full_relight(chunk: &LevelChunkWithLight, props: &LightProps) -> LightJob {
-    let mut job = LightJob {
-        chunk: chunk.clone(),
-        remove: VecDeque::new(),
-        add: VecDeque::new(),
-        changed: 0,
-    };
-    for array in &mut job.chunk.light.block_arrays {
-        array.fill(0);
-    }
-    for (slot, section) in chunk.sections.iter().enumerate() {
-        if let protocol::PaletteContainer::Single(state) = &section.blocks {
-            if props.emission(*state).unwrap_or(0) == 0 {
-                continue;
-            }
-        }
-        for cell in 0..protocol::BLOCK_CELLS {
-            let Some(state) = container_state(&section.blocks, cell) else {
-                continue;
-            };
-            let emission = props.emission(state).unwrap_or(0);
-            if emission == 0 {
-                continue;
-            }
-            let local_y = (slot as u16) * 16 + ((cell >> 8) & 15) as u16;
-            let pos = Pos::new(
-                (cell & 15) as u8,
-                local_y,
-                ((cell >> 4) & 15) as u8,
-                emission,
-            );
-            set_block_light_nibble(&mut job.chunk.light, slot, cell, emission);
-            job.changed += 1;
-            job.add.push_back(pos);
-        }
-    }
+/// A full relight of one chunk: zeros its stored block-light arrays and grows
+/// light from every emitting cell, crossing into the neighbours of `base`.
+pub fn full_relight(
+    base: Arc<ReadyChunks>,
+    chunk: LevelChunkWithLight,
+    props: &LightProps,
+) -> LightJob {
+    let mut job = LightJob::new(base);
+    job.seed_full_chunk(chunk, props);
     job
 }
 
@@ -355,29 +460,14 @@ fn set_block_light_nibble(light: &mut LightData, slot: usize, cell: usize, value
     *byte = (*byte & !(0x0F << shift)) | ((value & 0x0F) << shift);
 }
 
-/// Chunk-local absolute y of a world y, or `None` above/below the slots.
-fn local_y(y: i32) -> Option<u16> {
-    u16::try_from(y - crate::store::MIN_SECTION_Y * 16).ok()
-}
-
-/// The six axial neighbours of `pos`, dropping the ones outside the chunk.
-///
-/// The chunk always carries the 24 template slots (Y −64..319), so the local
-/// height bound is 384.
-fn neighbours(pos: Pos) -> impl Iterator<Item = (u8, u16, u8)> {
-    const OX: [i8; 6] = [1, -1, 0, 0, 0, 0];
-    const OY: [i8; 6] = [0, 0, 1, -1, 0, 0];
-    const OZ: [i8; 6] = [0, 0, 0, 0, 1, -1];
-    let mut out = [None; 6];
-    for (index, slot) in out.iter_mut().enumerate() {
-        let x = i16::from(pos.x) + i16::from(OX[index]);
-        let y = i32::from(pos.y) + i32::from(OY[index]);
-        let z = i16::from(pos.z) + i16::from(OZ[index]);
-        if (0..16).contains(&x) && (0..384).contains(&y) && (0..16).contains(&z) {
-            *slot = Some((x as u8, y as u16, z as u8));
-        }
-    }
-    out.into_iter().flatten()
+/// The six axial neighbours of `pos` in world coordinates. The chunk always
+/// carries the 24 template slots (Y −64..319), so the caller bounds `y`
+/// through [`section_index`]; `x`/`z` may cross a chunk border.
+fn neighbours(pos: Pos) -> impl Iterator<Item = (i32, i32, i32)> {
+    const OX: [i32; 6] = [1, -1, 0, 0, 0, 0];
+    const OY: [i32; 6] = [0, 0, 1, -1, 0, 0];
+    const OZ: [i32; 6] = [0, 0, 0, 0, 1, -1];
+    (0..6).map(move |index| (pos.x + OX[index], pos.y + OY[index], pos.z + OZ[index]))
 }
 
 fn bit_set(mask: &[u8], bit: usize) -> bool {
@@ -431,10 +521,10 @@ mod tests {
         LightProps::parse(report, "test".to_owned()).expect("valid light report")
     }
 
-    fn chunk() -> LevelChunkWithLight {
+    fn chunk_at(chunk_x: i32, chunk_z: i32) -> LevelChunkWithLight {
         LevelChunkWithLight {
-            chunk_x: 0,
-            chunk_z: 0,
+            chunk_x,
+            chunk_z,
             heightmaps: Vec::new(),
             sections: (0..24)
                 .map(|_| ChunkSection {
@@ -456,41 +546,66 @@ mod tests {
         }
     }
 
+    fn world(chunks: Vec<LevelChunkWithLight>) -> Arc<ReadyChunks> {
+        Arc::new(ReadyChunks::new(chunks))
+    }
+
     fn put(chunk: &mut LevelChunkWithLight, x: i32, y: i32, z: i32, state: i32) {
         let flat = (crate::store::section_index(y).expect("inside") * protocol::BLOCK_CELLS
             + cell_index(x, y, z)) as u32;
         crate::store::set_chunk_cell(chunk, flat, state, &blocks()).expect("writable");
     }
 
-    /// Runs a job to completion and returns the finished chunk.
-    fn finish(mut job: LightJob, budget: usize) -> LevelChunkWithLight {
+    /// Runs a job to completion.
+    fn finish(mut job: LightJob, budget: usize) -> LightJob {
         while !job.done() {
             job.run(&props(), budget);
         }
-        job.into_chunk()
+        job
     }
 
+    /// Applies one edit to the chunk that owns `(x, y, z)` and finishes it.
     fn edit(
-        chunk: &mut LevelChunkWithLight,
+        chunks: Vec<LevelChunkWithLight>,
         x: i32,
         y: i32,
         z: i32,
         state: i32,
         budget: usize,
-    ) -> LevelChunkWithLight {
-        put(chunk, x, y, z, state);
-        let job = after_edit(chunk, &props(), x, y, z).expect("editable cell");
+    ) -> LightJob {
+        let base = world(chunks);
+        let position = base.position(x >> 4, z >> 4).expect("chunk loaded");
+        let mut chunk = base
+            .chunks()
+            .get(position)
+            .expect("payload")
+            .as_ref()
+            .clone();
+        put(&mut chunk, x, y, z, state);
+        let job = after_edit(Arc::clone(&base), chunk, &props(), x, y, z).expect("editable cell");
         finish(job, budget)
     }
 
-    fn levels(chunk: &LevelChunkWithLight, xs: &[i32], y: i32, z: i32) -> Vec<Option<u8>> {
-        xs.iter().map(|x| block_light_at(chunk, *x, y, z)).collect()
+    /// The finished chunk for one coordinate (a test helper).
+    fn only_chunk(job: &LightJob, chunk_x: i32, chunk_z: i32) -> &LevelChunkWithLight {
+        job.chunk(chunk_x, chunk_z)
+            .expect("chunk in the working set")
+    }
+
+    /// The light the job left at a world cell, reading the working set first
+    /// and the base snapshot otherwise.
+    fn level(job: &LightJob, x: i32, y: i32, z: i32) -> Option<u8> {
+        job.chunk_payload(x >> 4, z >> 4)
+            .and_then(|chunk| block_light_at(chunk, x, y, z))
+    }
+
+    fn levels(job: &LightJob, xs: &[i32], y: i32, z: i32) -> Vec<Option<u8>> {
+        xs.iter().map(|x| level(job, *x, y, z)).collect()
     }
 
     #[test]
     fn a_glowstone_lights_its_air_neighbours() {
-        let mut chunk = chunk();
-        let lit = edit(&mut chunk, 4, 64, 8, GLOWSTONE, 10_000);
+        let lit = edit(vec![chunk_at(0, 0)], 4, 64, 8, GLOWSTONE, 10_000);
         assert_eq!(
             levels(&lit, &[4, 5, 6, 8, 12], 64, 8),
             vec![Some(15), Some(14), Some(13), Some(11), Some(7)],
@@ -500,11 +615,16 @@ mod tests {
 
     #[test]
     fn an_opaque_neighbour_matches_the_live_vanilla_shape() {
-        let mut seeded = chunk();
-        let lit = edit(&mut seeded, 4, 64, 8, GLOWSTONE, 10_000);
+        let lit = edit(vec![chunk_at(0, 0)], 4, 64, 8, GLOWSTONE, 10_000);
         assert_eq!(levels(&lit, &[5, 12], 64, 8), vec![Some(14), Some(7)]);
-        let mut with_stone = lit.clone();
-        let blocked = edit(&mut with_stone, 5, 64, 8, STONE, 10_000);
+        let blocked = edit(
+            vec![only_chunk(&lit, 0, 0).clone()],
+            5,
+            64,
+            8,
+            STONE,
+            10_000,
+        );
         assert_eq!(
             levels(&blocked, &[5, 6, 8, 12], 64, 8),
             vec![Some(0), Some(11), Some(9), Some(5)],
@@ -514,12 +634,23 @@ mod tests {
 
     #[test]
     fn breaking_the_opaque_neighbour_restores_the_falloff() {
-        let mut seeded = chunk();
-        let lit = edit(&mut seeded, 4, 64, 8, GLOWSTONE, 10_000);
-        let mut with_stone = lit.clone();
-        let blocked = edit(&mut with_stone, 5, 64, 8, STONE, 10_000);
-        let mut with_air = blocked.clone();
-        let after = edit(&mut with_air, 5, 64, 8, AIR, 10_000);
+        let lit = edit(vec![chunk_at(0, 0)], 4, 64, 8, GLOWSTONE, 10_000);
+        let blocked = edit(
+            vec![only_chunk(&lit, 0, 0).clone()],
+            5,
+            64,
+            8,
+            STONE,
+            10_000,
+        );
+        let after = edit(
+            vec![only_chunk(&blocked, 0, 0).clone()],
+            5,
+            64,
+            8,
+            AIR,
+            10_000,
+        );
         assert_eq!(
             levels(&after, &[5, 6, 8, 12], 64, 8),
             vec![Some(14), Some(13), Some(11), Some(7)]
@@ -528,11 +659,9 @@ mod tests {
 
     #[test]
     fn breaking_the_source_clears_the_region() {
-        let mut seeded = chunk();
-        let lit = edit(&mut seeded, 4, 64, 8, GLOWSTONE, 10_000);
+        let lit = edit(vec![chunk_at(0, 0)], 4, 64, 8, GLOWSTONE, 10_000);
         assert_eq!(levels(&lit, &[5], 64, 8), vec![Some(14)]);
-        let mut with_source = lit.clone();
-        let dark = edit(&mut with_source, 4, 64, 8, AIR, 10_000);
+        let dark = edit(vec![only_chunk(&lit, 0, 0).clone()], 4, 64, 8, AIR, 10_000);
         assert_eq!(
             levels(&dark, &[5, 6, 8, 12], 64, 8),
             vec![Some(0), Some(0), Some(0), Some(0)]
@@ -541,14 +670,8 @@ mod tests {
 
     #[test]
     fn a_tiny_budget_gives_the_same_final_light() {
-        let one = {
-            let mut single = chunk();
-            put(&mut single, 4, 64, 8, GLOWSTONE);
-            let job = after_edit(&single, &props(), 4, 64, 8).expect("editable");
-            finish(job, 1)
-        };
-        let mut fresh = chunk();
-        let many = edit(&mut fresh, 4, 64, 8, GLOWSTONE, 10_000);
+        let one = edit(vec![chunk_at(0, 0)], 4, 64, 8, GLOWSTONE, 1);
+        let many = edit(vec![chunk_at(0, 0)], 4, 64, 8, GLOWSTONE, 10_000);
         assert_eq!(
             levels(&one, &[5, 6, 8, 12], 64, 8),
             levels(&many, &[5, 6, 8, 12], 64, 8)
@@ -557,9 +680,9 @@ mod tests {
 
     #[test]
     fn a_full_relight_finds_a_source_written_straight_into_the_blocks() {
-        let mut chunk = chunk();
+        let mut chunk = chunk_at(0, 0);
         put(&mut chunk, 4, 64, 8, GLOWSTONE);
-        let job = full_relight(&chunk, &props());
+        let job = full_relight(world(vec![chunk_at(0, 0)]), chunk, &props());
         assert!(job.changed() > 0, "the source seeds light");
         let lit = finish(job, 10_000);
         assert_eq!(
@@ -570,31 +693,163 @@ mod tests {
 
     #[test]
     fn light_crosses_section_borders_inside_the_chunk() {
-        let mut chunk = chunk();
-        let lit = edit(&mut chunk, 8, 79, 8, GLOWSTONE, 10_000);
-        assert_eq!(block_light_at(&lit, 8, 80, 8), Some(14), "next section up");
-        assert_eq!(
-            block_light_at(&lit, 8, 78, 8),
-            Some(14),
-            "next section down"
-        );
+        let lit = edit(vec![chunk_at(0, 0)], 8, 79, 8, GLOWSTONE, 10_000);
+        assert_eq!(level(&lit, 8, 80, 8), Some(14), "next section up");
+        assert_eq!(level(&lit, 8, 78, 8), Some(14), "next section down");
     }
 
     #[test]
     fn an_edited_cell_becomes_an_array_and_a_mask_bit() {
-        let mut chunk = chunk();
-        let lit = edit(&mut chunk, 4, 64, 8, GLOWSTONE, 10_000);
-        assert!(bit_set(&lit.light.block_mask, 9), "section slot 8 → bit 9");
+        let lit = edit(vec![chunk_at(0, 0)], 4, 64, 8, GLOWSTONE, 10_000);
+        let chunk = only_chunk(&lit, 0, 0);
         assert!(
-            !bit_set(&lit.light.empty_block_mask, 9),
+            bit_set(&chunk.light.block_mask, 9),
+            "section slot 8 → bit 9"
+        );
+        assert!(
+            !bit_set(&chunk.light.empty_block_mask, 9),
             "a lit section is not reported empty"
         );
     }
 
     #[test]
     fn a_cell_outside_the_payload_has_no_job() {
-        let chunk = chunk();
-        assert!(after_edit(&chunk, &props(), 8, 400, 8).is_none());
-        assert!(block_light_at(&chunk, 8, 400, 8).is_none());
+        let chunk = chunk_at(0, 0);
+        let base = world(vec![chunk_at(0, 0)]);
+        assert!(after_edit(base, chunk, &props(), 8, 400, 8).is_none());
+        assert!(block_light_at(&chunk_at(0, 0), 8, 400, 8).is_none());
+    }
+
+    #[test]
+    fn light_crosses_the_x_border_into_the_next_chunk() {
+        let lit = edit(
+            vec![chunk_at(0, 0), chunk_at(1, 0)],
+            14,
+            64,
+            8,
+            GLOWSTONE,
+            10_000,
+        );
+        assert_eq!(level(&lit, 15, 64, 8), Some(14));
+        assert_eq!(level(&lit, 16, 64, 8), Some(13), "inside chunk (1, 0)");
+        assert_eq!(level(&lit, 17, 64, 8), Some(12));
+        assert!(
+            lit.chunk(1, 0).is_some(),
+            "the written neighbour is in the working set"
+        );
+    }
+
+    #[test]
+    fn light_crosses_the_z_border_into_the_next_chunk() {
+        let lit = edit(
+            vec![chunk_at(0, 0), chunk_at(0, 1)],
+            8,
+            64,
+            14,
+            GLOWSTONE,
+            10_000,
+        );
+        assert_eq!(level(&lit, 8, 64, 15), Some(14));
+        assert_eq!(level(&lit, 8, 64, 16), Some(13), "inside chunk (0, 1)");
+    }
+
+    #[test]
+    fn light_reaches_the_diagonal_corner_chunk() {
+        let lit = edit(
+            vec![
+                chunk_at(0, 0),
+                chunk_at(1, 0),
+                chunk_at(0, 1),
+                chunk_at(1, 1),
+            ],
+            14,
+            64,
+            14,
+            GLOWSTONE,
+            10_000,
+        );
+        assert_eq!(level(&lit, 15, 64, 15), Some(13));
+        assert_eq!(level(&lit, 16, 64, 15), Some(12));
+        assert_eq!(level(&lit, 15, 64, 16), Some(12));
+        assert_eq!(level(&lit, 16, 64, 16), Some(11), "the diagonal chunk");
+    }
+
+    #[test]
+    fn an_opaque_shell_keeps_the_light_out_of_the_neighbour() {
+        let mut sealed = chunk_at(0, 0);
+        for (dx, dy, dz) in [
+            (-1, 0, 0),
+            (1, 0, 0),
+            (0, -1, 0),
+            (0, 1, 0),
+            (0, 0, -1),
+            (0, 0, 1),
+        ] {
+            put(&mut sealed, 14 + dx, 64 + dy, 8 + dz, STONE);
+        }
+        let lit = edit(vec![sealed, chunk_at(1, 0)], 14, 64, 8, GLOWSTONE, 10_000);
+        assert_eq!(level(&lit, 14, 64, 8), Some(15), "the sealed source");
+        assert_eq!(
+            level(&lit, 16, 64, 8),
+            Some(0),
+            "the opaque shell stops the border"
+        );
+    }
+
+    #[test]
+    fn two_sources_take_the_maximum_not_the_sum() {
+        let mut left = chunk_at(0, 0);
+        put(&mut left, 14, 64, 8, GLOWSTONE);
+        let mut right = chunk_at(1, 0);
+        put(&mut right, 16, 64, 8, GLOWSTONE);
+        let base = world(vec![chunk_at(0, 0), chunk_at(1, 0)]);
+        let mut job = LightJob::new(base);
+        job.seed_full_chunk(left, &props());
+        job.seed_full_chunk(right, &props());
+        let lit = finish(job, 10_000);
+        assert_eq!(level(&lit, 15, 64, 8), Some(14));
+        assert_eq!(level(&lit, 13, 64, 8), Some(14));
+        assert_eq!(level(&lit, 16, 64, 8), Some(15));
+        assert_eq!(level(&lit, 17, 64, 8), Some(14));
+    }
+
+    #[test]
+    fn breaking_a_source_on_the_border_clears_both_chunks() {
+        let lit = edit(
+            vec![chunk_at(0, 0), chunk_at(1, 0)],
+            15,
+            64,
+            8,
+            GLOWSTONE,
+            10_000,
+        );
+        assert_eq!(level(&lit, 14, 64, 8), Some(14));
+        assert_eq!(level(&lit, 16, 64, 8), Some(14));
+        let cleared = edit(
+            vec![
+                only_chunk(&lit, 0, 0).clone(),
+                only_chunk(&lit, 1, 0).clone(),
+            ],
+            15,
+            64,
+            8,
+            AIR,
+            10_000,
+        );
+        assert_eq!(level(&cleared, 15, 64, 8), Some(0));
+        assert_eq!(level(&cleared, 14, 64, 8), Some(0));
+        assert_eq!(
+            level(&cleared, 16, 64, 8),
+            Some(0),
+            "the neighbour clears too"
+        );
+    }
+
+    #[test]
+    fn the_edge_of_the_ready_zone_is_marked_not_crossed() {
+        let lit = edit(vec![chunk_at(0, 0)], 15, 64, 8, GLOWSTONE, 10_000);
+        assert_eq!(level(&lit, 14, 64, 8), Some(14));
+        assert!(lit.edge_hits() > 0, "the missing neighbour is marked");
+        assert!(lit.chunk(1, 0).is_none(), "no payload outside the zone");
     }
 }

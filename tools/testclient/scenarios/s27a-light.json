@@ -7,9 +7,9 @@
   "controlPortB": 25577,
   "settleMs": 700,
   "forceload": [160, -50, 190, -30],
-  "notes": "The step-32b experiment. A flat stone platform at y=200 above the terrain carries one base block at (170,201,-40); the light source goes into the air cell above it (170,202,-40). A places and breaks a glowstone through the real client use path (creative item + hotbar1 + use tap), then places and breaks an opaque stone next to it. A and B read Level.getBrightness(BLOCK) at 1/2/4/8 blocks before, right after, and 1 s later. Our server sends only block_update, so a changed reading means the client recalculates the light itself. The same script runs on vanilla (which also sends light_update) as the reference. Vanilla builds the fixture over its console after the forceload; our server reads the same commands from -OursDevGeometry at startup. The cells are above terrain and carry no block light before the source. B reconnects after the edits (late join); on our server the scenario additionally stops and restarts the server on the same save_dir (restart case).",
+  "notes": "Step 33b: cross-chunk block light. A flat stone platform at y=200 above the terrain carries one base block at (170,201,-40); the light source goes into the air cell above it (170,202,-40). The source chunk is (10,-3) (x 160..175, z -48..-33); the probes check the falloff inside it (d1/d2/d4/d8), one cell across the +x border (x=176, chunk (11,-3)), one across the +z border (z=-32, chunk (10,-2)) and the 4-chunk corner (x=176, z=-32, chunk (11,-2)). A places and breaks a glowstone through the real client use path (creative item + hotbar1 + use tap), then places and breaks an opaque stone next to it. A and B read Level.getBrightness(BLOCK) before, right after, and 1 s later. Our server sends only block_update, so a changed reading means the client recalculates the light itself; the late join and restart rows read the light arrays the server stored. The same script runs on vanilla as the reference. Vanilla builds the fixture over its console after the forceload; our server reads the same commands from -OursDevGeometry at startup. The two air layers above the platform are already air in the template (vanilla reports 'No blocks were filled' for a clear fill), so the geometry does not touch them: dev geometry is applied after the saved diff on restart, and an air fill would wipe a saved block in the source cell.",
   "geometry": [
-    "fill 164 200 -46 183 200 -34 minecraft:stone",
+    "fill 164 200 -46 183 200 -32 minecraft:stone",
     "setblock 170 201 -40 minecraft:stone",
     "setblock 171 201 -40 minecraft:stone"
   ],
@@ -24,6 +24,9 @@
     { "name": "d1", "x": 171, "y": 202, "z": -40 },
     { "name": "d2", "x": 172, "y": 202, "z": -40 },
     { "name": "d4", "x": 174, "y": 202, "z": -40 },
-    { "name": "d8", "x": 178, "y": 202, "z": -40 }
+    { "name": "d8", "x": 178, "y": 202, "z": -40 },
+    { "name": "bx", "x": 176, "y": 202, "z": -40 },
+    { "name": "bz", "x": 170, "y": 202, "z": -32 },
+    { "name": "corner", "x": 176, "y": 202, "z": -32 }
   ]
 }
