@@ -218,6 +218,17 @@ Update Tags, а состав тегов проверяется парити-те
 | Сжатие простоя replay | записанные трейсы S26b/S22 | 28c; чистая функция + тесты, live-доказ не снят |
 | `light_update` (после ломания/установки) | ванильные трейсы S22 r4 (119 шт.) / S26b r5 (234 шт.) | 28e; id **49** (в постановке «118»); byte-length BitSet; 0 trailing; план — `docs/LIGHT-M5-PLAN.md` |
 
+## Таблица 10 — наблюдения Шага 30
+
+| Что | Источник | Статус |
+|---|---|---|
+| `/tp` — redirect на `teleport` | ванильное дерево S21 (узлы 64/65), `command_tree.rs --dump` | 30b; `tp` — литерал с redirect, один обработчик; `targets` — долг |
+| Маски света, регрессия | ванильные трейсы S22 r4/S26b r5, `light_fixture.rs` → `fixtures/light_masks.json` (24 чанка) | 30c; тест `light_mask_fixture.rs`, 24/24, 0 на допуске |
+| `light_update` байт-в-байт | ванильные трейсы S22 r4/S26b r5, `light_update_fixture.rs` → `fixtures/light_updates.json` | 30d; 353 пакета проверено, 12 в фикстуре (49 364 Б), round-trip ok |
+| Живой свет клиентом | `step30-light` (7 точек), vanilla vs ours | 30a.3; 7/7, допуск 0 (прогоны `step30-live-r1`, `-r2`) |
+| `lightprops` | `E:\MineRust-data\reports\lightprops.json` (вне git) | 30a.4; 6 993 576 Б, 35 723 состояния, 1 626 излучающих |
+| Пересчёт block light (BFS) | — | **не начат**, долг; вход `lightprops.json` готов |
+
 ## Как проверить (команды)
 
 Отчёты генератора живут вне репозитория — в `E:\MineRust-data\reports\`

@@ -72,6 +72,38 @@ E:\MineRust-data\clients\<ник>` (вне репозитория), `-Xms512M -X
 `player joined player=Alice entity_id=1` и `player joined player=Bob
 entity_id=2`; на клиентах дальше видна загрузка чанков.
 
+## Живой прогон Шага 30 (одна команда, без ручных шагов)
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\testclient\run-live-step30.ps1
+```
+
+Скрипт сам проверяет предусловия (Java 25, свежесть `server`/`mcproxy`/
+`trace-dump`/`replay-bot` и мода, `gamemode=survival`, свободные порты
+`25565/25566/25575` и `25571..25581`, отсутствие чужих java-процессов проекта,
+семь световых точек, трейсы S22/S26b, `reports/`), затем выполняет шаги и
+пишет `summary-step30.md`/`.json` в каталог прогона (`-RunDir`, по умолчанию
+`E:\MineRust-data\autotests\step30-live-<время>`):
+
+1. golden S22/S26b/S17: `miss` (ванильный producer пишет эталон) → `hit`
+   (наш сервер), таблица времени/`hit`/`miss`/`diffs`;
+2. свет клиентом в семи точках, ваниль и наш сервер, допуск 0;
+3. экспорт `lightprops` в `reports/lightprops.json`;
+4. replay-bot S22/S26b медленно и с `--speed`/`--max-gap-ticks`.
+
+Полезные флаги: `-DryRun` (всё проверить и напечатать план без GUI), `-Build`
+(собрать бинарники и мод), `-SkipGolden`/`-SkipLight`/`-SkipReplay`,
+`-StepTimeoutSec` (таймаут шага), `-RunDir`, `-FastSpeed`. Каждый шаг при FAIL
+печатает последние 50 строк лога и прогон продолжается; в конце убиваются
+только процессы проекта. Коды выхода: `0` всё прошло, `1` был FAIL, `2` среда
+не готова, `3` нет интерактивного GUI (точная причина — в сводке).
+
+For the light probe the cells come from `step30-light-points.json` (chosen with
+`cargo run -p parity --example light_points -- <trace>`) and the scenario is
+`scenarios/step30-light.json`. The mod needs the `light` and `lightprops`
+commands; the seven cells are open sky, under an overhang, a pit, a cave near
+spawn, a pond, a shadowed slope and a surface cell above a cave.
+
 ## Что ещё не в репозитории (намеренно)
 
 Скачанные jar/ассеты, папки `clients/`, `autotests/`, `traces/`, `natives`,

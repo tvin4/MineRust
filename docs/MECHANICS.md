@@ -739,6 +739,63 @@ sky-слот (граница батча, `max(top 3×3)+2`), 6158 массиво
 темп (identity), тиковая выравненность движения сохраняется. Live-доказ
 0 diffs и тайминги до/после не снимались (нет поднятого сервера в сессии).
 
+### 30a: единый живой прогон `run-live-step30.ps1`
+
+Одна команда владельца, без ручных шагов:
+`powershell -NoProfile -ExecutionPolicy Bypass -File tools\testclient\run-live-step30.ps1`.
+Скрипт проверяет предусловия (Java 25, свежесть `server`/`mcproxy`/`trace-dump`/
+`replay-bot` и мода, `gamemode=survival`, порты `25565/25566/25575` и
+`25571..25581`, чужих java проекта, семь световых точек, наличие трейсов и
+`reports/`), печатает таблицу шагов и пишет `summary-step30.md`/`.json` в
+каталог прогона. Каждый шаг имеет таймаут (`-StepTimeoutSec`, по умолчанию
+3600 с), при FAIL в сводку попадают последние 50 строк лога, прогон
+продолжается, в `finally` убиваются только процессы проекта. `-DryRun`
+проверяет всё и печатает план без GUI/стенда; `-Build` собирает бинарники и мод.
+Коды выхода: `0` всё прошло, `1` был FAIL, `2` среда не готова (ничего не
+запускалось), `3` нет интерактивного GUI для клиентских шагов (точная причина в
+сводке). Шаги: golden S22/S26b/S17 (miss → ванильный producer → hit),
+свет клиентом в семи точках (допуск 0), экспорт `lightprops`, replay-bot
+S22/S26b медленно и с `--speed`/`--max-gap-ticks`.
+
+### 30b: `/tp` — redirect на `teleport`
+
+Ванильное дерево S21: узел 64 — литерал `teleport` (`destination` — сущность
+`flags 0x01`, затем `location` — vec3), узел 65 — литерал `tp` с флагом
+redirect на 64. У нас оба имени ведут в один обработчик; `tp` — литерал с
+`redirect = Some(teleport)`, без детей (`crates/net/src/game/commands.rs`).
+`parity/examples/command_tree.rs` дампит сырые байты узлов и разрешает redirect
+в имя цели, поэтому алиас сверяется по пути, а не по индексу. Поддерево
+`targets` осталось в долгах. Tab-подсказки — по-прежнему нужен трейс владельца.
+
+### 30c: регрессия масок света на фикстуре
+
+`crates/parity/examples/light_fixture.rs` извлекает из ванильных
+`level_chunk_with_light` (S22/S26b) только числа: координаты чанка, четыре
+маски, два счётчика массивов. Фикстура
+`crates/parity/tests/fixtures/light_masks.json` — 24 чанка; тест
+`crates/parity/tests/light_mask_fixture.rs` строит свет тем же путём, что
+`light_pin` (`server::TemplateWorld`, 3×3), и требует побайтного совпадения
+масок с единственным допуском — известный верхний sky-слот на границе батча
+(`sky_mask` ровно на `vanilla top + 1`, массив all-`0xFF`). 24/24 чанка
+прошли, 0 на допуске. Скрипт пересборки — `tools/extract-light-fixture.ps1`.
+
+### 30d: `light_update` (id 49) — кодек и фикстура
+
+`protocol::LightUpdate` (`crates/protocol/src/packets/chunk.rs`) читает и пишет
+payload как два **VarInt** координаты чанка + ровно блок света
+`level_chunk_with_light` (четыре BitSet-маски, затем группы sky/block:
+VarInt count и массивы по 2048 Б). Фикстура
+`crates/parity/tests/fixtures/light_updates.json` — 12 реальных пакетов
+(из 353 проверенных в S22/S26b; 49 364 Б payload: 8 block-only, 4 со sky),
+extractor
+`crates/parity/examples/light_update_fixture.rs` доказывает round-trip каждого
+перед записью; тест `crates/parity/tests/light_update_fixture.rs` повторяет
+decode → encode → байт-в-байт и проверяет, что маски и число массивов
+согласованы. Полный движок пересчёта (хранение block light, BFS
+источников/затухания по `lightprops.json`, лимит клеток, соседние секции и
+чанки, рассылка `light_update` при ломании/установке) **не начат** — вынесен в
+долги следующего шага, см. `docs/LIGHT-M5-PLAN.md` §0.
+
 ## Общие ограничения серверной части (обновлено 18.11.2026)
 
 - **Путь изменения блока есть, и с Шага 22b он сохраняется.** Шаг 13a добавил
