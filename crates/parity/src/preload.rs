@@ -289,17 +289,26 @@ pub fn min_median_max(values: &[Option<f64>]) -> Option<(f64, f64, f64)> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     use super::*;
+
+    /// Distinguishes the temp traces of parallel tests: the clock alone can
+    /// hand out the same nanosecond on Windows, and two tests sharing one path
+    /// would read each other's fixture.
+    static NEXT_TRACE: AtomicU64 = AtomicU64::new(0);
 
     /// Writes a trace in exactly the shape `walk::Jsonl` writes it —
     /// including the blank line every row is followed by.
     fn write_trace<S: AsRef<str>>(rows: &[S]) -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!(
-            "minerust-preload-{}.jsonl",
+            "minerust-preload-{}-{}-{}.jsonl",
+            std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .expect("clock")
-                .as_nanos()
+                .as_nanos(),
+            NEXT_TRACE.fetch_add(1, Ordering::Relaxed)
         ));
         let mut text = String::new();
         for row in rows {
