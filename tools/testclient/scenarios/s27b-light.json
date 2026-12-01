@@ -1,0 +1,466 @@
+﻿{
+    "id":  "s27b",
+    "title":  "sky light: roof, shaft, side opening, transparent blocks, slope, chunk borders (step 34a)",
+    "playerA":  "SkyA",
+    "playerB":  "SkyB",
+    "controlPortA":  25578,
+    "controlPortB":  25579,
+    "settleMs":  800,
+    "forceload":  [
+                      126,
+                      -46,
+                      178,
+                      -28
+                  ],
+    "notes":  "Step 34a: sky-light behaviour on a flat stone platform at y=200. A sealed 5x5 chamber (A) opens when its roof block is broken; a 1x1 shaft (B) through a 5-high stone mass measures vertical propagation; a 9x3 chamber open at its east end (C) measures horizontal falloff and its roof break; four sealed 1x1 chambers hold water (4-deep tube), glass, oak leaves and ice above the probe (D); a diagonal slope block covers pocket E; chambers F and G cross the x=160 and z=-32 chunk borders and open by a roof break at the border; H is a base the client places a stone on and leaves for the restart. A breaks through the real client attack path; A and B read Level.getBrightness(SKY) at every probe before and after each edit, after a late join, and (ours) after a restart. The geometry is applied by the vanilla console and by -OursDevGeometry at startup.",
+    "geometry":  [
+                     "fill 126 200 -46 178 200 -28 minecraft:stone",
+                     "fill 130 201 -44 130 201 -38 minecraft:stone",
+                     "fill 136 201 -44 136 201 -38 minecraft:stone",
+                     "fill 131 201 -44 135 201 -44 minecraft:stone",
+                     "fill 131 201 -38 135 201 -38 minecraft:stone",
+                     "fill 130 202 -44 136 202 -38 minecraft:stone",
+                     "fill 139 201 -43 141 205 -41 minecraft:stone",
+                     "fill 140 201 -42 140 205 -42 minecraft:air",
+                     "fill 145 201 -44 145 201 -40 minecraft:stone",
+                     "fill 145 201 -44 153 201 -44 minecraft:stone",
+                     "fill 145 201 -40 153 201 -40 minecraft:stone",
+                     "fill 145 202 -44 153 202 -40 minecraft:stone",
+                     "fill 131 201 -37 133 201 -35 minecraft:stone",
+                     "setblock 132 201 -36 minecraft:water",
+                     "fill 131 202 -37 133 202 -35 minecraft:stone",
+                     "setblock 132 202 -36 minecraft:water",
+                     "fill 131 203 -37 133 203 -35 minecraft:stone",
+                     "setblock 132 203 -36 minecraft:water",
+                     "fill 131 204 -37 133 204 -35 minecraft:stone",
+                     "setblock 132 204 -36 minecraft:water",
+                     "setblock 135 201 -36 minecraft:stone",
+                     "setblock 137 201 -36 minecraft:stone",
+                     "setblock 136 201 -37 minecraft:stone",
+                     "setblock 136 201 -35 minecraft:stone",
+                     "fill 135 202 -37 137 202 -35 minecraft:stone",
+                     "setblock 136 202 -36 minecraft:glass",
+                     "setblock 139 201 -36 minecraft:stone",
+                     "setblock 141 201 -36 minecraft:stone",
+                     "setblock 140 201 -37 minecraft:stone",
+                     "setblock 140 201 -35 minecraft:stone",
+                     "fill 139 202 -37 141 202 -35 minecraft:stone",
+                     "setblock 140 202 -36 minecraft:oak_leaves",
+                     "setblock 143 201 -36 minecraft:stone",
+                     "setblock 145 201 -36 minecraft:stone",
+                     "setblock 144 201 -37 minecraft:stone",
+                     "setblock 144 201 -35 minecraft:stone",
+                     "fill 143 202 -37 145 202 -35 minecraft:stone",
+                     "setblock 144 202 -36 minecraft:ice",
+                     "setblock 155 201 -33 minecraft:stone",
+                     "setblock 157 201 -33 minecraft:stone",
+                     "setblock 156 201 -34 minecraft:stone",
+                     "setblock 156 201 -32 minecraft:stone",
+                     "setblock 156 202 -33 minecraft:stone",
+                     "setblock 157 203 -33 minecraft:stone",
+                     "setblock 158 204 -33 minecraft:stone",
+                     "setblock 159 205 -33 minecraft:stone",
+                     "fill 156 201 -44 156 201 -40 minecraft:stone",
+                     "fill 164 201 -44 164 201 -40 minecraft:stone",
+                     "fill 157 201 -44 163 201 -44 minecraft:stone",
+                     "fill 157 201 -40 163 201 -40 minecraft:stone",
+                     "fill 156 202 -44 164 202 -40 minecraft:stone",
+                     "fill 169 201 -36 169 201 -28 minecraft:stone",
+                     "fill 175 201 -36 175 201 -28 minecraft:stone",
+                     "fill 170 201 -36 174 201 -36 minecraft:stone",
+                     "fill 170 201 -28 174 201 -28 minecraft:stone",
+                     "fill 169 202 -36 175 202 -28 minecraft:stone",
+                     "setblock 167 201 -46 minecraft:stone"
+                 ],
+    "probes":  [
+                   {
+                       "y":  201,
+                       "name":  "a_center",
+                       "z":  -41,
+                       "x":  133
+                   },
+                   {
+                       "y":  201,
+                       "name":  "a_x1",
+                       "z":  -41,
+                       "x":  134
+                   },
+                   {
+                       "y":  201,
+                       "name":  "a_x2",
+                       "z":  -41,
+                       "x":  135
+                   },
+                   {
+                       "y":  201,
+                       "name":  "a_z1",
+                       "z":  -40,
+                       "x":  133
+                   },
+                   {
+                       "y":  201,
+                       "name":  "a_z2",
+                       "z":  -39,
+                       "x":  133
+                   },
+                   {
+                       "y":  203,
+                       "name":  "a_above",
+                       "z":  -41,
+                       "x":  133
+                   },
+                   {
+                       "y":  201,
+                       "name":  "b_bottom",
+                       "z":  -42,
+                       "x":  140
+                   },
+                   {
+                       "y":  202,
+                       "name":  "b_low",
+                       "z":  -42,
+                       "x":  140
+                   },
+                   {
+                       "y":  203,
+                       "name":  "b_mid",
+                       "z":  -42,
+                       "x":  140
+                   },
+                   {
+                       "y":  205,
+                       "name":  "b_top",
+                       "z":  -42,
+                       "x":  140
+                   },
+                   {
+                       "y":  206,
+                       "name":  "b_above",
+                       "z":  -42,
+                       "x":  140
+                   },
+                   {
+                       "y":  201,
+                       "name":  "c_open",
+                       "z":  -42,
+                       "x":  154
+                   },
+                   {
+                       "y":  201,
+                       "name":  "c_1",
+                       "z":  -42,
+                       "x":  153
+                   },
+                   {
+                       "y":  201,
+                       "name":  "c_2",
+                       "z":  -42,
+                       "x":  152
+                   },
+                   {
+                       "y":  201,
+                       "name":  "c_4",
+                       "z":  -42,
+                       "x":  150
+                   },
+                   {
+                       "y":  201,
+                       "name":  "c_6",
+                       "z":  -42,
+                       "x":  148
+                   },
+                   {
+                       "y":  201,
+                       "name":  "c_8",
+                       "z":  -42,
+                       "x":  146
+                   },
+                   {
+                       "y":  201,
+                       "name":  "d_water",
+                       "z":  -36,
+                       "x":  132
+                   },
+                   {
+                       "y":  203,
+                       "name":  "d_water_mid",
+                       "z":  -36,
+                       "x":  132
+                   },
+                   {
+                       "y":  205,
+                       "name":  "d_water_top",
+                       "z":  -36,
+                       "x":  132
+                   },
+                   {
+                       "y":  201,
+                       "name":  "d_glass",
+                       "z":  -36,
+                       "x":  136
+                   },
+                   {
+                       "y":  202,
+                       "name":  "d_glass_top",
+                       "z":  -36,
+                       "x":  136
+                   },
+                   {
+                       "y":  201,
+                       "name":  "d_leaves",
+                       "z":  -36,
+                       "x":  140
+                   },
+                   {
+                       "y":  202,
+                       "name":  "d_leaves_top",
+                       "z":  -36,
+                       "x":  140
+                   },
+                   {
+                       "y":  201,
+                       "name":  "d_ice",
+                       "z":  -36,
+                       "x":  144
+                   },
+                   {
+                       "y":  202,
+                       "name":  "d_ice_top",
+                       "z":  -36,
+                       "x":  144
+                   },
+                   {
+                       "y":  201,
+                       "name":  "e_pocket",
+                       "z":  -33,
+                       "x":  156
+                   },
+                   {
+                       "y":  202,
+                       "name":  "e_step",
+                       "z":  -33,
+                       "x":  156
+                   },
+                   {
+                       "y":  201,
+                       "name":  "f_x0",
+                       "z":  -42,
+                       "x":  157
+                   },
+                   {
+                       "y":  201,
+                       "name":  "f_x1",
+                       "z":  -42,
+                       "x":  158
+                   },
+                   {
+                       "y":  201,
+                       "name":  "f_x2",
+                       "z":  -42,
+                       "x":  159
+                   },
+                   {
+                       "y":  201,
+                       "name":  "f_x3",
+                       "z":  -42,
+                       "x":  160
+                   },
+                   {
+                       "y":  201,
+                       "name":  "f_x4",
+                       "z":  -42,
+                       "x":  161
+                   },
+                   {
+                       "y":  201,
+                       "name":  "f_x5",
+                       "z":  -42,
+                       "x":  162
+                   },
+                   {
+                       "y":  201,
+                       "name":  "f_x6",
+                       "z":  -42,
+                       "x":  163
+                   },
+                   {
+                       "y":  203,
+                       "name":  "f_out",
+                       "z":  -42,
+                       "x":  160
+                   },
+                   {
+                       "y":  201,
+                       "name":  "g_z0",
+                       "z":  -35,
+                       "x":  172
+                   },
+                   {
+                       "y":  201,
+                       "name":  "g_z1",
+                       "z":  -34,
+                       "x":  172
+                   },
+                   {
+                       "y":  201,
+                       "name":  "g_z2",
+                       "z":  -33,
+                       "x":  172
+                   },
+                   {
+                       "y":  201,
+                       "name":  "g_z3",
+                       "z":  -32,
+                       "x":  172
+                   },
+                   {
+                       "y":  201,
+                       "name":  "g_z4",
+                       "z":  -31,
+                       "x":  172
+                   },
+                   {
+                       "y":  201,
+                       "name":  "g_z5",
+                       "z":  -30,
+                       "x":  172
+                   },
+                   {
+                       "y":  201,
+                       "name":  "g_z6",
+                       "z":  -29,
+                       "x":  172
+                   },
+                   {
+                       "y":  203,
+                       "name":  "g_out",
+                       "z":  -32,
+                       "x":  172
+                   },
+                   {
+                       "y":  202,
+                       "name":  "h_probe",
+                       "z":  -46,
+                       "x":  167
+                   }
+               ],
+    "steps":  [
+                  {
+                      "aimBase":  [
+                                      167,
+                                      201,
+                                      -46
+                                  ],
+                      "name":  "place persist stone",
+                      "stand":  [
+                                    167.5,
+                                    201,
+                                    -43.5,
+                                    180,
+                                    17.2
+                                ],
+                      "kind":  "place",
+                      "target":  [
+                                     167,
+                                     202,
+                                     -46
+                                 ],
+                      "item":  "minecraft:stone"
+                  },
+                  {
+                      "stand":  [
+                                    133.5,
+                                    203,
+                                    -38.5,
+                                    180,
+                                    45
+                                ],
+                      "name":  "break roof A",
+                      "target":  [
+                                     133,
+                                     202,
+                                     -41
+                                 ],
+                      "kind":  "break"
+                  },
+                  {
+                      "stand":  [
+                                    149.5,
+                                    203,
+                                    -39.5,
+                                    180,
+                                    45
+                                ],
+                      "name":  "break side roof C",
+                      "target":  [
+                                     149,
+                                     202,
+                                     -42
+                                 ],
+                      "kind":  "break"
+                  },
+                  {
+                      "stand":  [
+                                    153.5,
+                                    201,
+                                    -33,
+                                    270,
+                                    3
+                                ],
+                      "name":  "break slope E",
+                      "target":  [
+                                     156,
+                                     202,
+                                     -33
+                                 ],
+                      "kind":  "break"
+                  },
+                  {
+                      "stand":  [
+                                    160.5,
+                                    203,
+                                    -39.5,
+                                    180,
+                                    45
+                                ],
+                      "name":  "break x border F",
+                      "target":  [
+                                     160,
+                                     202,
+                                     -42
+                                 ],
+                      "kind":  "break"
+                  },
+                  {
+                      "stand":  [
+                                    172.5,
+                                    203,
+                                    -29.5,
+                                    180,
+                                    45
+                                ],
+                      "name":  "break z border G",
+                      "target":  [
+                                     172,
+                                     202,
+                                     -32
+                                 ],
+                      "kind":  "break"
+                  }
+              ],
+    "standA":  [
+                   150.5,
+                   201,
+                   -40.5,
+                   180,
+                   0
+               ],
+    "standB":  [
+                   166.5,
+                   201,
+                   -40.5,
+                   180,
+                   0
+               ],
+    "layout":  "A x131..135 z-43..-39; B x139..141 z-43..-41; C x145..154 z-44..-40; D x132/136/140/144 z-36; E x155..159 z-33; F x157..163 z-43..-41; G x170..174 z-35..-29; H 167,-46."
+}

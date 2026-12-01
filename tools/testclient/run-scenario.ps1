@@ -2473,6 +2473,14 @@ function Write-DevGeometryFile {
 		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
 		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
+	if ($Scenarios -contains 's27b') {
+		# Step 34a: the sky-light fixture. Like s27a it never fills the cells
+		# the edits use, so re-applying it after a restart cannot erase them.
+		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's27b-*.json' | Select-Object -First 1
+		if (-not $scenarioFile) { throw 'no s27b scenario file to build the geometry from' }
+		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
+		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
+	}
 	if ($lines.Count -eq 0) { throw 'no dev geometry for the selected scenarios' }
 	$lines | Set-Content -LiteralPath $Path -Encoding utf8
 	Write-Host ("  [info] dev geometry: {0} commands written to {1}" -f $lines.Count, $Path)
@@ -6337,6 +6345,280 @@ function Invoke-S27a {
 	$script:s7Facts.Add(("S27a rows -> {0}" -f $out)) | Out-Null
 }
 
+# --- S27b (Step 34a): the sky-light shape of the world ----------------------
+# Stage 2 starts from measured vanilla sky light, not from memory. A and B
+# read Level.getBrightness(SKY) at 45 probe cells of a fixture built on a flat
+# platform at y=200: a sealed roof chamber (A), a 1x1 shaft open at the top
+# (B), a chamber open at its east end (C), water/glass/leaves/ice over sealed
+# 1x1 chambers (D), a slope block over a pocket (E), and two chambers whose
+# roof holes sit on the x=160 and z=-32 chunk borders (F, G). A opens each one
+# through the real client attack path (or places one stone on a base for the
+# restart, H); every probe is read before the edits, after each edit, by a
+# late-joining B, and (ours) by a fresh join after a restart on the same save.
+# The same script runs on vanilla; the vanilla readings are the reference the
+# stage-2 rules are checked against.
+function Invoke-S27b {
+	param($Cfg, $Result)
+	$ours = -not $isVanilla
+	$portA = [int]$Cfg.controlPortA
+	$portB = [int]$Cfg.controlPortB
+	$nickA = [string]$Cfg.playerA
+	$nickB = [string]$Cfg.playerB
+	$settle = [int]$Cfg.settleMs
+	$inv = [Globalization.CultureInfo]::InvariantCulture
+	$prefix = if ($ours) { 'S27b ours' } else { 'S27b' }
+	if ($ours -and -not $OursDevGeometry) {
+		Add-Check $Result 'S27b ours: the fixture reached our store' $false `
+			'pass -OursDevGeometry <file>: the runner writes the s27b commands before start'
+		return
+	}
+	$standA = @($Cfg.standA)
+	$standB = @($Cfg.standB)
+	$probes = @($Cfg.probes)
+	$steps = @($Cfg.steps)
+	$points = @($probes | ForEach-Object {
+			[PSCustomObject]@{ name = [string]$_.name; x = [int]$_.x; y = [int]$_.y; z = [int]$_.z }
+		})
+	$rows = New-Object System.Collections.ArrayList
+
+	# Reads the probes on one client: name -> @{ sky; block }.
+	function Read-S27bLight {
+		param([int]$Port, [string]$Tag)
+		$resp = Invoke-TestCmd $Port (New-LightCmd "s27b-$Tag" $points) 20000
+		if (-not $resp.ok) { throw ("S27b light read failed on port {0}: {1}" -f $Port, $resp.error) }
+		$map = [ordered]@{}
+		foreach ($p in @($resp.result.points)) {
+			$map[[string]$p.name] = [PSCustomObject]@{ sky = [int]$p.sky; block = [int]$p.block }
+		}
+		return $map
+	}
+	function Format-S27bLight {
+		param($Reading, [string]$Layer = 'sky')
+		if ($null -eq $Reading) { return '' }
+		$parts = foreach ($key in @($Reading.Keys)) { "{0}={1}" -f $key, $Reading[$key].$Layer }
+		return ($parts -join ' ')
+	}
+	function Add-S27bRow {
+		param([string]$Step, $A, $B, [string]$Note = '')
+		$rows.Add([PSCustomObject]@{
+				step = $Step
+				skyA = (Format-S27bLight $A 'sky')
+				skyB = (Format-S27bLight $B 'sky')
+				blockA = (Format-S27bLight $A 'block')
+				note = $Note
+			}) | Out-Null
+	}
+	function Get-S27bValue {
+		param($Reading, [string]$Name)
+		if ($null -eq $Reading -or -not $Reading.Contains($Name)) { return $null }
+		return [int]$Reading[$Name].sky
+	}
+	function Set-S27bStand {
+		param([int]$Port, [string]$Nick, $Stand, [string]$Tag)
+		if ($ours) {
+			$null = Invoke-TestCmd $Port (New-TpCmd "s27b-tp-$Tag" ([double]$Stand[0]) `
+				([double]$Stand[1]) ([double]$Stand[2]) ([double]$Stand[3]) ([double]$Stand[4]))
+		} else {
+			$tp = [string]::Format($inv, "tp {0} {1} {2} {3} {4} {5}", $Nick, `
+					[double]$Stand[0], [double]$Stand[1], [double]$Stand[2], [double]$Stand[3], [double]$Stand[4])
+			Invoke-VanillaConsole $tp | Out-Null
+		}
+		Start-Sleep -Milliseconds 700
+	}
+	function Get-S27bBlock {
+		param([int]$Port, [string]$Tag, [int]$X, [int]$Y, [int]$Z)
+		$b = (Invoke-TestCmd $Port (New-BlockCmd "s27b-$Tag" $X $Y $Z)).result.block
+		return [string]$b.id
+	}
+	# Places one item through the real client path: creative slot 36, hotbar1,
+	# a crosshair check on the traced base and a use tap.
+	function Add-S27bPlace {
+		param([int]$Port, [string]$Tag, [string]$Item, $Stand, $AimBase)
+		Set-S27bStand $Port $nickA $Stand "$Tag-stand"
+		$null = Invoke-TestCmd $Port (New-CreativeCmd "s27b-$Tag-item" $Item 36)
+		$null = Invoke-TestCmd $Port (New-KeyCmd "s27b-$Tag-sel" 'hotbar1' 'tap')
+		Start-Sleep -Milliseconds 300
+		$aim = (Invoke-TestCmd $Port (New-ObserveCmd "s27b-$Tag-aim")).result
+		$onBase = ($aim.hitType -eq 'BLOCK' -and $null -ne $aim.hitBlock -and
+			[int]$aim.hitBlock.x -eq [int]$AimBase[0] -and [int]$aim.hitBlock.y -eq [int]$AimBase[1] -and
+			[int]$aim.hitBlock.z -eq [int]$AimBase[2])
+		Add-Check $Result ("{0} {1}: the crosshair is on the traced base" -f $prefix, $Tag) $onBase `
+			("hit={0} ({1},{2},{3}) expected=({4},{5},{6})" -f $aim.hitType, $aim.hitBlock.x, $aim.hitBlock.y, `
+				$aim.hitBlock.z, $AimBase[0], $AimBase[1], $AimBase[2])
+		$null = Invoke-TestCmd $Port (New-KeyCmd "s27b-$Tag-use" 'use' 'tap' 100)
+		Start-Sleep -Milliseconds $settle
+	}
+	# Breaks the block under the crosshair in creative with one short tap (the
+	# same 100 ms tap S27a uses so the 5-tick cooldown cannot chain).
+	function Invoke-S27bBreak {
+		param([int]$Port, [string]$Tag)
+		$null = Invoke-TestCmd $Port (New-KeyCmd "s27b-$Tag-tap" 'attack' 'tap' 100)
+		Start-Sleep -Milliseconds $settle
+	}
+
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	$null = Start-Client $nickB $portB (Get-Date)
+	$null = Wait-ObserverChunksStable $portB 30
+	$playable = Wait-ClientPlayable $portA 60
+	Add-Check $Result 'S27b: the loading screen is gone before the edits' $playable.playable `
+		("reads={0}" -f $playable.reads)
+	if ($ours) {
+		$mode = (Invoke-TestCmd $portA (New-ObserveCmd 's27b-mode')).result.gameMode
+		Add-Check $Result 'S27b ours: A is in creative' ($mode -eq 'creative') "mode=$mode"
+	} else {
+		Invoke-VanillaConsole ("gamemode creative {0}" -f $nickA) | Out-Null
+		Invoke-VanillaConsole ("gamemode creative {0}" -f $nickB) | Out-Null
+		Invoke-VanillaConsole 'gamerule randomTickSpeed 0' | Out-Null
+		Invoke-VanillaConsole 'gamerule doMobSpawning false' | Out-Null
+		$fl = @($Cfg.forceload)
+		if ($fl.Count -eq 4) {
+			Invoke-VanillaConsole ("forceload add {0} {1} {2} {3}" -f $fl[0], $fl[1], $fl[2], $fl[3]) | Out-Null
+		}
+		Start-Sleep -Seconds 2
+		foreach ($cmd in @($Cfg.geometry)) { Invoke-VanillaConsole $cmd | Out-Null }
+		Start-Sleep -Seconds 2
+	}
+	Set-S27bStand $portA $nickA $standA 'a'
+	Set-S27bStand $portB $nickB $standB 'b'
+	$null = Wait-ObserverChunksStable $portA 30
+
+	$beforeA = Read-S27bLight $portA 'before-a'
+	$beforeB = Read-S27bLight $portB 'before-b'
+	Add-S27bRow 'before (sealed fixture)' $beforeA $beforeB
+	# Stage-2 rules read off the vanilla reference (step 34a). A sealed air cell
+	# under the roof loses everything (sky 0); a cell open to the sky is 15; a
+	# vertical air shaft open at the top loses nothing on the way down (15 all
+	# the way), while a horizontal air run loses 1 per block. Glass (dampening
+	# 0) passes sky unchanged; water, leaves and ice (dampening 1) lose 1 per
+	# block vertically.
+	$expectZero = @('a_center', 'a_x1', 'a_x2', 'a_z1', 'a_z2', 'e_pocket',
+		'f_x0', 'f_x1', 'f_x2', 'f_x3', 'f_x4', 'f_x5', 'f_x6',
+		'g_z0', 'g_z1', 'g_z2', 'g_z3', 'g_z4', 'g_z5', 'g_z6')
+	$badZero = @($expectZero | Where-Object { (Get-S27bValue $beforeA $_) -ne 0 -or (Get-S27bValue $beforeB $_) -ne 0 })
+	Add-Check $Result 'S27b: the sealed probe cells start at sky 0 on both clients' ($badZero.Count -eq 0) `
+		("not zero on A/B: {0}" -f ($badZero -join ', '))
+	$expectFull = @('a_above', 'b_above', 'c_open', 'd_water_top', 'f_out', 'g_out', 'h_probe')
+	$badFull = @($expectFull | Where-Object { (Get-S27bValue $beforeA $_) -ne 15 -or (Get-S27bValue $beforeB $_) -ne 15 })
+	Add-Check $Result 'S27b: the open cells above the fixture start at sky 15' ($badFull.Count -eq 0) `
+		("not 15: {0}" -f ($badFull -join ', '))
+	# Vertical shaft: air loses nothing downward, so every cell of the shaft is
+	# 15 even five blocks below its open top.
+	$shaftBad = @('b_bottom', 'b_low', 'b_mid', 'b_top', 'b_above' |
+		Where-Object { (Get-S27bValue $beforeA $_) -ne 15 })
+	Add-Check $Result 'S27b: a vertical air shaft open at the top is sky 15 all the way down' `
+		($shaftBad.Count -eq 0) ("not 15: {0}" -f ($shaftBad -join ', '))
+	# Horizontal run inside the east-open chamber C: 15 at the mouth, then -1
+	# per block (c_1=14 c_2=13 c_4=11 c_6=9 c_8=7).
+	$falloff = @{ c_open = 15; c_1 = 14; c_2 = 13; c_4 = 11; c_6 = 9; c_8 = 7 }
+	$badFalloff = @($falloff.Keys | Where-Object { (Get-S27bValue $beforeA $_) -ne $falloff[$_] })
+	Add-Check $Result 'S27b: an east-open chamber loses 1 sky per horizontal block' ($badFalloff.Count -eq 0) `
+		("expected c_open=15 c_1=14 c_2=13 c_4=11 c_6=9 c_8=7, got {0}" -f (Format-S27bLight $beforeA))
+	# Transparent roofs over a sealed 1x1 chamber.
+	$transparent = @{
+		d_glass = 15; d_glass_top = 15;
+		d_water = 11; d_water_mid = 13; d_water_top = 15;
+		d_leaves = 13; d_leaves_top = 14;
+		d_ice = 13; d_ice_top = 14
+	}
+	$badTransparent = @($transparent.Keys | Where-Object { (Get-S27bValue $beforeA $_) -ne $transparent[$_] })
+	Add-Check $Result 'S27b: glass passes sky, water/leaves/ice lose 1 per block' ($badTransparent.Count -eq 0) `
+		("expected glass 15/15 water 11/13/15 leaves 13/14 ice 13/14, got {0}" -f (Format-S27bLight $beforeA))
+
+	foreach ($step in $steps) {
+		$name = [string]$step.name
+		$target = @($step.target)
+		$stand = @($step.stand)
+		if ([string]$step.kind -eq 'place') {
+			Add-S27bPlace $portA $name ([string]$step.item) $stand @($step.aimBase)
+			$placed = Get-S27bBlock $portA "$name-a" $target[0] $target[1] $target[2]
+			$placedB = Get-S27bBlock $portB "$name-b" $target[0] $target[1] $target[2]
+			Add-Check $Result ("{0}: {1} placed the block" -f $prefix, $name) `
+				($placed -eq 'minecraft:stone' -and $placedB -eq 'minecraft:stone') ("A=$placed B=$placedB")
+		} else {
+			Set-S27bStand $portA $nickA $stand "$name-stand"
+			Invoke-S27bBreak $portA $name
+			$broken = Get-S27bBlock $portA "$name-a" $target[0] $target[1] $target[2]
+			$brokenB = Get-S27bBlock $portB "$name-b" $target[0] $target[1] $target[2]
+			Add-Check $Result ("{0}: {1} opened the block" -f $prefix, $name) `
+				($broken -eq 'minecraft:air' -and $brokenB -eq 'minecraft:air') ("A=$broken B=$brokenB")
+		}
+		$rowA = Read-S27bLight $portA "$name-a"
+		$rowB = Read-S27bLight $portB "$name-b"
+		Add-S27bRow $name $rowA $rowB
+	}
+
+	# A late joiner loads the chunks from the server and trusts the sky arrays
+	# the server stored after the edits.
+	try { $null = Invoke-TestCmd $portB (New-SessionCmd 's27b-off-b' 'disconnect') } catch { }
+	Start-Sleep -Seconds 3
+	Stop-ClientByName $nickB
+	Start-Sleep -Seconds 2
+	$null = Start-Client $nickB $portB (Get-Date)
+	$null = Wait-ObserverChunksStable $portB 30
+	Set-S27bStand $portB $nickB $standB 'b-late'
+	$lateB = Read-S27bLight $portB 'late-b'
+	Add-S27bRow 'B reconnected after the edits (late join)' $null $lateB `
+		'fresh client loads the chunk from the server'
+
+	# Our server only: graceful stop + restart on the same save_dir, then a
+	# fresh join reads the same cells (the stored light, not a recalculation).
+	if ($ours) {
+		try { $null = Invoke-TestCmd $portA (New-SessionCmd 's27b-off-a2' 'disconnect') } catch { }
+		try { $null = Invoke-TestCmd $portB (New-SessionCmd 's27b-off-b2' 'disconnect') } catch { }
+		Start-Sleep -Seconds 3
+		Stop-ClientByName $nickA
+		Stop-ClientByName $nickB
+		Start-Sleep -Seconds 2
+		$stopped = Stop-OursServer -Mode graceful -TimeoutSec 30
+		Add-Check $Result 'S27b ours: the server stops gracefully before the restart' `
+			($stopped.exited -and $stopped.exitCode -eq 0) `
+			("exit={0} code={1}" -f $stopped.exited, $stopped.exitCode)
+		$null = Restart-OursServer
+		$null = Start-Client $nickA $portA (Get-Date)
+		$null = Wait-ObserverChunksStable $portA 30
+		Set-S27bStand $portA $nickA $standA 'a-restart'
+		$restartPersist = Get-S27bBlock $portA 'restart-h' 167 202 -46
+		Add-Check $Result 'S27b ours: the placed stone survived the restart' `
+			($restartPersist -eq 'minecraft:stone') ("cell=$restartPersist")
+		$restartA = Read-S27bLight $portA 'restart-a'
+		Add-S27bRow 'after server restart (fresh join)' $restartA $null 'same save_dir, new server generation'
+	}
+
+	try { $null = Invoke-TestCmd $portA (New-SessionCmd 's27b-off-final-a' 'disconnect') } catch { }
+	try { $null = Invoke-TestCmd $portB (New-SessionCmd 's27b-off-final-b' 'disconnect') } catch { }
+	Start-Sleep -Seconds 3
+
+	# Wire evidence: how many block_update and light_update packets each trace
+	# carried. Vanilla answers an edit with light_update; our server does not.
+	$files = @(Get-NewTraceFiles $traceDir $watermark)
+	$wire = New-Object System.Collections.ArrayList
+	foreach ($trace in $files) {
+		$counts = @{}
+		foreach ($row in @(Read-TraceMatches $trace.FullName @('minecraft:block_update', 'minecraft:light_update', 'minecraft:section_blocks_update'))) {
+			$key = [string]$row.name
+			if (-not $counts.ContainsKey($key)) { $counts[$key] = 0 }
+			$counts[$key]++
+		}
+		$wire.Add([PSCustomObject]@{
+				trace = $trace.Name
+				blockUpdate = [int]$counts['minecraft:block_update']
+				lightUpdate = [int]$counts['minecraft:light_update']
+				sectionBlocksUpdate = [int]$counts['minecraft:section_blocks_update']
+			}) | Out-Null
+	}
+
+	$out = Join-Path $RunDir 's27b-light.json'
+	[PSCustomObject]@{
+		target = $Target
+		probes = $probes
+		steps = $steps
+		rows = @($rows)
+		wire = @($wire)
+	} | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $out -Encoding utf8
+	$script:s7Facts.Add(("S27b rows -> {0}" -f $out)) | Out-Null
+}
+
 $scenarioDir = Join-Path $here 'scenarios'
 $allResults = @()
 try {
@@ -6354,7 +6636,9 @@ try {
 	# Step 32b: S27a restarts our server on the same save_dir, so it needs the
 	# persistence root and a fresh player save (like the light probe).
 	$s27aRequested = ($Scenarios -contains 's27a')
-	if (-not $isVanilla -and (($Scenarios -contains 's13') -or ($Scenarios -contains 's13-stop') -or ($Scenarios -contains 's13-gamemode') -or $s16Requested -or $s22Requested -or $lightRequested -or $s27aRequested)) {
+	# Step 34a: S27b also restarts our server on the same save_dir.
+	$s27bRequested = ($Scenarios -contains 's27b')
+	if (-not $isVanilla -and (($Scenarios -contains 's13') -or ($Scenarios -contains 's13-stop') -or ($Scenarios -contains 's13-gamemode') -or $s16Requested -or $s22Requested -or $lightRequested -or $s27aRequested -or $s27bRequested)) {
 		# РЁР°Рі 19a: the player save root lives inside the run directory. The
 		# gamemode variant reuses the directory of the preceding s13 run, so
 		# its file (with the patched mode) is still there.
@@ -6387,7 +6671,7 @@ try {
 	# only runs when s13/s16/s22/step30-light is requested, so running s26b or
 	# s17 alone used to leave game_mode unset and every placement was rejected
 	# in survival (step30-live-r1).
-	if (-not $isVanilla -and (($Scenarios -contains 's26b') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's27a'))) {
+	if (-not $isVanilla -and (($Scenarios -contains 's26b') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b'))) {
 		if ($OursGameMode -lt 0) { $OursGameMode = 1 }
 	}
 	# Step 26a: S22 always needs the pad geometry on our server; default the
@@ -6396,10 +6680,10 @@ try {
 	# Step 30a: S17 needs its setblock/fill fixture too; without it our run
 	# stops at the "fixture blocks reached our store" check and reports a
 	# harness error instead of a placement result (seen in step30-live-r2).
-	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's27a'))) {
+	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b'))) {
 		$OursDevGeometry = Join-Path $RunDir ("{0}-dev-geometry.txt" -f ($Scenarios -join '-'))
 	}
-	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a'))) {
+	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b'))) {
 		Write-DevGeometryFile $OursDevGeometry
 	}
 	# Step 27b: fail fast on stale binaries, then fill a missing golden baseline
@@ -6513,6 +6797,7 @@ try {
 			's22' { Invoke-S22 $cfg $result }
 			'step30-light' { Invoke-Step30Light $cfg $result }
 			's27a' { Invoke-S27a $cfg $result }
+			's27b' { Invoke-S27b $cfg $result }
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}
 		Stop-ClientByName $cfg.playerA
