@@ -249,6 +249,24 @@ impl TemplateWorld {
             Some(store) => store.apply(&mut payload, &self.refs.blocks)?,
             None => Vec::new(),
         };
+        // A saved diff is a block edit replayed at startup: rebuild the maps of
+        // the columns its cells touched, so a restart sends the same heightmaps
+        // a live edit would (Шаг 34c.3).
+        for chunk in &saved {
+            let Some(index) = payload.iter().position(|payload| {
+                (payload.chunk_x, payload.chunk_z) == (chunk.chunk_x, chunk.chunk_z)
+            }) else {
+                continue;
+            };
+            let mut applied = (*payload[index]).clone();
+            net::heightmap::recompute_cells(
+                &mut applied,
+                &self.refs.blocks,
+                &self.refs.collisions,
+                chunk.cells.iter().map(|&(cell, _)| cell as usize),
+            );
+            payload[index] = Arc::new(applied);
+        }
         info!(
             sent = payload.len(),
             refused,

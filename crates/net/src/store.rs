@@ -776,6 +776,16 @@ impl ChunkStore {
             .ok_or_else(section_missing)?;
         set_cell(section, cell, state_id, y)?;
         adjust_counts(section, old, state_id, &self.blocks);
+        // Heightmaps (Шаг 34c.3): the edit changes one column, so only its
+        // three cells are rewritten before the payload goes out (live edit or
+        // the relight job that carries it).
+        crate::heightmap::recompute_column(
+            &mut new_chunk,
+            &self.blocks,
+            &self.collisions,
+            x & 15,
+            z & 15,
+        );
         // Light (Шаги 32c, 33b): the payload still carries the pre-edit
         // arrays, so the job removes the old contribution and grows the new
         // one, crossing chunk borders. A budget that runs out leaves the rest
@@ -1292,15 +1302,19 @@ mod tests {
         }
     }
 
-    /// A chunk with every one of the 24 section slots Y −4..19.
+    /// A chunk with every one of the 24 section slots Y −4..19 and the three
+    /// heightmaps in the recorded order (4, 5, 1), each the full 37 longs.
     fn test_chunk(chunk_x: i32, chunk_z: i32) -> LevelChunkWithLight {
         LevelChunkWithLight {
             chunk_x,
             chunk_z,
-            heightmaps: vec![HeightmapRecord {
-                id: 4,
-                words: vec![0],
-            }],
+            heightmaps: [4, 5, 1]
+                .into_iter()
+                .map(|id| HeightmapRecord {
+                    id,
+                    words: vec![0; 37],
+                })
+                .collect(),
             sections: (0..24).map(|_| empty_section()).collect(),
             block_entities: Vec::new(),
             light: LightData {
@@ -1413,6 +1427,41 @@ mod tests {
 
         store.set_block(8, 202, 8, 0).expect("writable");
         assert_eq!(store.sky_light(8, 201, 8), Some(15), "the column is back");
+    }
+
+    /// The stored heightmap cell of one column, by map id.
+    fn heightmap_cell(store: &ChunkStore, id: i32, local_x: i32, local_z: i32) -> u16 {
+        let snapshot = store.snapshot();
+        let position = snapshot.position(0, 0).expect("chunk");
+        let chunk = snapshot.chunks().get(position).expect("payload");
+        let record = chunk
+            .heightmaps
+            .iter()
+            .find(|record| record.id == id)
+            .expect("the map is present");
+        let index = (local_x + 16 * local_z) as usize;
+        let word = record.words[index / 7] as u64;
+        ((word >> ((index % 7) * 9)) & 0x1FF) as u16
+    }
+
+    /// A block edit updates the heightmap cell of its column in the published
+    /// payload: the platform `265`, the roof `267` (vanilla S27b values,
+    /// Шаг 34a/34c.3).
+    #[test]
+    fn an_edit_updates_the_heightmap_of_its_column() {
+        let store = store_with_collisions(vec![test_chunk(0, 0)]);
+        store.set_block(8, 200, 8, 1).expect("writable");
+        assert_eq!(heightmap_cell(&store, 1, 8, 8), 265, "WORLD_SURFACE");
+        assert_eq!(heightmap_cell(&store, 4, 8, 8), 265, "MOTION_BLOCKING");
+        assert_eq!(
+            heightmap_cell(&store, 4, 9, 8),
+            0,
+            "a neighbour column is untouched"
+        );
+
+        store.set_block(8, 202, 8, 1).expect("writable");
+        assert_eq!(heightmap_cell(&store, 1, 8, 8), 267, "the roof");
+        assert_eq!(heightmap_cell(&store, 4, 8, 8), 267);
     }
 
     /// The sky light the payload carries is readable through the store without
