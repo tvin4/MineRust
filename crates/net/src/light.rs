@@ -407,14 +407,34 @@ pub fn block_light_at(chunk: &LevelChunkWithLight, x: i32, y: i32, z: i32) -> Op
     Some(block_light_nibble(&chunk.light, slot, cell_index(x, y, z)))
 }
 
+/// The sky-light nibble of one cell of a chunk payload, or `None` when
+/// `(x, y, z)` is outside every section.
+pub fn sky_light_at(chunk: &LevelChunkWithLight, x: i32, y: i32, z: i32) -> Option<u8> {
+    let slot = section_index(y).ok()?;
+    if slot >= chunk.sections.len() {
+        return None;
+    }
+    Some(sky_light_nibble(&chunk.light, slot, cell_index(x, y, z)))
+}
+
 /// The nibble at one section cell; 0 when the section carries no array.
 fn block_light_nibble(light: &LightData, slot: usize, cell: usize) -> u8 {
+    nibble(&light.block_mask, &light.block_arrays, slot, cell)
+}
+
+/// The sky nibble at one section cell; 0 when the section carries no array.
+fn sky_light_nibble(light: &LightData, slot: usize, cell: usize) -> u8 {
+    nibble(&light.sky_mask, &light.sky_arrays, slot, cell)
+}
+
+/// The nibble of `slot`/`cell` under one mask and its arrays.
+fn nibble(mask: &[u8], arrays: &[Vec<u8>], slot: usize, cell: usize) -> u8 {
     let bit = slot + 1;
-    if !bit_set(&light.block_mask, bit) {
+    if !bit_set(mask, bit) {
         return 0;
     }
-    let index = array_index(&light.block_mask, bit);
-    let Some(array) = light.block_arrays.get(index) else {
+    let index = array_index(mask, bit);
+    let Some(array) = arrays.get(index) else {
         return 0;
     };
     let Some(byte) = array.get(cell >> 1) else {
@@ -423,17 +443,50 @@ fn block_light_nibble(light: &LightData, slot: usize, cell: usize) -> u8 {
     (byte >> ((cell & 1) * 4)) & 0x0F
 }
 
-/// Writes one nibble, creating the section's array (and mask bit) when the
-/// cell becomes lit. A zero write keeps the array; masks are never trimmed
-/// after an edit, so the light block only ever grows within one session.
+/// Writes one block-light nibble, creating the section's array (and mask bit)
+/// when the cell becomes lit. A zero write keeps the array; masks are never
+/// trimmed after an edit, so the light block only ever grows within one
+/// session.
 fn set_block_light_nibble(light: &mut LightData, slot: usize, cell: usize, value: u8) {
+    set_nibble(
+        &mut light.block_mask,
+        &mut light.block_arrays,
+        &mut light.empty_block_mask,
+        slot,
+        cell,
+        value,
+    );
+}
+
+/// Writes one sky-light nibble with the same array/mask rules as the block
+/// side. Visible to the store tests so they can build a payload with stored
+/// sky light without a world.
+pub(crate) fn set_sky_light_nibble(light: &mut LightData, slot: usize, cell: usize, value: u8) {
+    set_nibble(
+        &mut light.sky_mask,
+        &mut light.sky_arrays,
+        &mut light.empty_sky_mask,
+        slot,
+        cell,
+        value,
+    );
+}
+
+fn set_nibble(
+    mask: &mut Vec<u8>,
+    arrays: &mut Vec<Vec<u8>>,
+    empty_mask: &mut [u8],
+    slot: usize,
+    cell: usize,
+    value: u8,
+) {
     let bit = slot + 1;
     if value == 0 {
-        if !bit_set(&light.block_mask, bit) {
+        if !bit_set(mask, bit) {
             return;
         }
-        let index = array_index(&light.block_mask, bit);
-        let Some(array) = light.block_arrays.get_mut(index) else {
+        let index = array_index(mask, bit);
+        let Some(array) = arrays.get_mut(index) else {
             return;
         };
         let Some(byte) = array.get_mut(cell >> 1) else {
@@ -443,14 +496,14 @@ fn set_block_light_nibble(light: &mut LightData, slot: usize, cell: usize, value
         *byte = (*byte & !(0x0F << shift)) | (value << shift);
         return;
     }
-    if !bit_set(&light.block_mask, bit) {
-        let index = array_index(&light.block_mask, bit);
-        set_mask_bit(&mut light.block_mask, bit);
-        light.block_arrays.insert(index, vec![0; LIGHT_ARRAY_BYTES]);
+    if !bit_set(mask, bit) {
+        let index = array_index(mask, bit);
+        set_mask_bit(mask, bit);
+        arrays.insert(index, vec![0; LIGHT_ARRAY_BYTES]);
     }
-    clear_mask_bit(&mut light.empty_block_mask, bit);
-    let index = array_index(&light.block_mask, bit);
-    let Some(array) = light.block_arrays.get_mut(index) else {
+    clear_mask_bit(empty_mask, bit);
+    let index = array_index(mask, bit);
+    let Some(array) = arrays.get_mut(index) else {
         return;
     };
     let Some(byte) = array.get_mut(cell >> 1) else {

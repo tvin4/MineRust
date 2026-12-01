@@ -409,6 +409,15 @@ impl ChunkStore {
         light::block_light_at(chunk, x, y, z)
     }
 
+    /// The sky-light nibble of a cell, or `None` when the store holds no
+    /// chunk/section for it (Шаг 34c.1).
+    pub fn sky_light(&self, x: i32, y: i32, z: i32) -> Option<u8> {
+        let snapshot = self.snapshot();
+        let position = snapshot.position(x >> 4, z >> 4)?;
+        let chunk = snapshot.chunks().get(position)?;
+        light::sky_light_at(chunk, x, y, z)
+    }
+
     /// The stage-1 light counters (Шаг 32c.4).
     pub fn light_stats(&self) -> LightStats {
         LightStats {
@@ -1373,6 +1382,51 @@ mod tests {
         assert_eq!(store.block_light(5, 64, 8), Some(14));
         assert_eq!(store.block_light(6, 64, 8), Some(13));
         assert_eq!(store.block_light(12, 64, 8), Some(7));
+    }
+
+    /// The sky light the payload carries is readable through the store without
+    /// any recalculation (34c.1 smoke: seven stored values stay as they are).
+    #[test]
+    fn stored_sky_light_is_read_back_unchanged() {
+        let mut chunk = test_chunk(0, 0);
+        for (index, (x, z, level)) in [
+            (8, 8, 15),
+            (9, 8, 14),
+            (10, 8, 13),
+            (12, 8, 11),
+            (14, 8, 9),
+            (0, 0, 7),
+            (15, 15, 0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let y = 200 + index as i32;
+            let slot = (y >> 4) as usize + 4;
+            light::set_sky_light_nibble(&mut chunk.light, slot, cell_index(x, y, z), level);
+        }
+        let store = store_with(vec![chunk]);
+        for (index, (x, z, level)) in [
+            (8, 8, 15),
+            (9, 8, 14),
+            (10, 8, 13),
+            (12, 8, 11),
+            (14, 8, 9),
+            (0, 0, 7),
+            (15, 15, 0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let y = 200 + index as i32;
+            assert_eq!(store.sky_light(x, y, z), Some(level), "{x} {y} {z}");
+            assert_eq!(store.block_light(x, y, z), Some(0), "block stays untouched");
+        }
+        assert_eq!(
+            store.sky_light(8, 400, 8),
+            None,
+            "outside the section slots"
+        );
     }
 
     /// A saved diff whose stored light is stale is relit before the first

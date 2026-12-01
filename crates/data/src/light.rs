@@ -11,7 +11,11 @@
 //!   when the cell is entered (air 0, water/leaves 1, solid 15);
 //! * `permeable` — `BlockState.isLightPermeable()`, whether light can enter
 //!   the cell at all (false for solid blocks and for a glowstone cell, true
-//!   for air, water, glass, leaves).
+//!   for air, water, glass, leaves);
+//! * `propagatesSky` — `BlockState.propagatesSkylightDown()`, whether a
+//!   column of the state stays fully open to the sky (air and glass: true;
+//!   water, leaves, every solid block: false). In the report this is exactly
+//!   `dampening == 0` except for `tinted_glass` (false, `dampening = 15`).
 //!
 //! The file is generated from the user's own copy of the game and stays
 //! outside the repository, like every other report; the server points at it
@@ -35,6 +39,9 @@ pub struct LightProps {
     dampening: BTreeMap<i32, u8>,
     /// State id → whether light may enter the cell (`isLightPermeable`).
     permeable: BTreeMap<i32, bool>,
+    /// State id → whether a column of the state stays open to the sky
+    /// (`propagatesSkylightDown`).
+    propagates_sky: BTreeMap<i32, bool>,
 }
 
 impl LightProps {
@@ -69,6 +76,7 @@ impl LightProps {
         let mut emission = BTreeMap::new();
         let mut dampening = BTreeMap::new();
         let mut permeable = BTreeMap::new();
+        let mut propagates_sky = BTreeMap::new();
         for (key, value) in states {
             let Some(id) = key.parse::<i32>().ok() else {
                 continue;
@@ -86,6 +94,9 @@ impl LightProps {
             if let Some(allowed) = value.get("permeable").and_then(Value::as_bool) {
                 permeable.insert(id, allowed);
             }
+            if let Some(propagates) = value.get("propagatesSky").and_then(Value::as_bool) {
+                propagates_sky.insert(id, propagates);
+            }
         }
         if emission.is_empty() && dampening.is_empty() && permeable.is_empty() {
             return Err(DataError::EmptyLightReport { path });
@@ -94,6 +105,7 @@ impl LightProps {
             emission,
             dampening,
             permeable,
+            propagates_sky,
         })
     }
 
@@ -115,6 +127,13 @@ impl LightProps {
     /// opaque, the safe direction.
     pub fn permeable(&self, state_id: i32) -> Option<bool> {
         self.permeable.get(&state_id).copied()
+    }
+
+    /// Whether a column of the state stays open to the sky
+    /// (`propagatesSkylightDown`), or `None` when the report does not describe
+    /// it. A caller in a tick treats a missing state as not propagating.
+    pub fn propagates_sky(&self, state_id: i32) -> Option<bool> {
+        self.propagates_sky.get(&state_id).copied()
     }
 
     /// Number of states the report describes (by the emission map, which the
@@ -158,6 +177,12 @@ mod tests {
         assert_eq!(report.dampening(1), Some(15));
         assert_eq!(report.permeable(0), Some(true));
         assert_eq!(report.permeable(3), Some(false));
+        assert_eq!(report.propagates_sky(0), Some(true));
+        assert_eq!(
+            report.propagates_sky(2),
+            Some(false),
+            "water stops a column"
+        );
     }
 
     #[test]
@@ -166,6 +191,7 @@ mod tests {
         assert_eq!(report.emission(99), None);
         assert_eq!(report.dampening(99), None);
         assert_eq!(report.permeable(99), None);
+        assert_eq!(report.propagates_sky(99), None);
     }
 
     #[test]
