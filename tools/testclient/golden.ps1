@@ -8,6 +8,12 @@
 #
 #   SHA-256( scenario file | server.jar | level.dat | settings profile )
 #
+# `spawn-protection` belongs to the profile because it decides whether S17 can
+# place at all: the template spawn is (96,145,-32) and the first six S17 cells
+# are inside the default 16-block square, where vanilla silently refuses the
+# placement. The stand keeps it at 0 (step 31b; `docs/MECHANICS.md`), and the
+# value is hashed so a change is a miss by construction.
+#
 # The settings profile is the stable projection of server.properties (only the
 # world/behaviour keys, never the generated timestamp, management secret or
 # ports) plus the gamerules the golden-relevant scenarios apply (mobs off,
