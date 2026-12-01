@@ -1160,6 +1160,59 @@ under it»: непрозрачный камень ставят рядом с и�
 **Не сделано:** реализация sky и запись sky-массивов; `light_recalc`
 остаётся opt-in. Сырые строки — в `s27a-light.json` обоих прогонов.
 
+### 33d: `light_recalc` в локальном `server.toml` — итоговые строки и ручная проверка
+
+Локальный `server.toml` (не в git) получил три строки после `save_dir`:
+
+```text
+light_report = 'E:/MineRust-data/reports/lightprops.json'
+light_recalc = true
+light_budget_cells = 4096
+```
+
+`light_report` — фактический путь к отчёту из копии игры владельца
+(`E:\MineRust-data\reports\lightprops.json`, 6 993 576 Б, 35 723 состояния).
+Без отчёта `light_recalc = true` не стартует. Ручная проверка — в
+`docs/HANDOFF.md`, «Ручная проверка block light»: точные координаты S27a,
+`/tp` и предупреждение, что **sky light сервер ещё не пересчитывает**.
+
+### 33e: `time/set/timemarker` — расшифровка узла (долг)
+
+Ванильное дерево уровня 2 — `2026-11-18_s21-l2-vanilla-step25-r2`,
+`mcproxy/proxy-conn-1.jsonl` (первый clientbound `minecraft:commands`).
+Узел `time/set/timemarker` (`command_tree --dump`):
+
+```text
+16 00 0a "timemarker" 24 14 "minecraft:ask_server"
+```
+
+Расшифровка (флаги/поля — как у остальных узлов, `crates/protocol`):
+
+| поле | значение |
+|---|---|
+| flags | `0x16` = argument (`0x02`) + executable (`0x04`) + suggestions (`0x10`), redirect нет |
+| children | `0` |
+| name | `timemarker` |
+| parser | `0x24` = 36 = `minecraft:resource_location` (`reports/registries.json`, `command_argument_type`) |
+| parser properties | нет (`resource_location` не несёт байтов свойств) |
+| suggestions | `minecraft:ask_server` (строка 20 байт) |
+
+`set` — литерал с **двумя** детьми (`time` и `timemarker`). `time` — тот же
+байт-в-байт узел, что и у нас: `06 00 04 "time" 2b 00000000`
+(`minecraft:time`, min 0), без провайдера. `timemarker` — второй аргумент,
+принимает resource location и просит сервер дать подсказки
+(`ask_server`); ваниль использует его для маркеров времени из датапаков,
+которых в дереве нет литералами.
+
+**Решение.** Узел не добавляем: `/time set ` уже совпадает с golden по
+start/length и по списку ответа сервера (33a: `10/0`, четыре
+`minecraft:day|midnight|night|noon`). Видимое расхождение — только
+клиентский локальный список нашего клиента; это долг низкого приоритета
+(`docs/PROGRESS.md`, «Шаг 33», вопрос владельцу). Связь `timemarker` с
+четырьмя встроенными маркерами по трейсу **не установлена** (гипотеза:
+встроенные маркеры отдаёт серверный `minecraft:time`, а `timemarker` —
+датапак; код не копируем).
+
 ### 31b: `spawn-protection` — причина первых шести FAIL S17
 
 Мировой спавн шаблона — `(96,145,-32)`. Первые шесть клеток S17
