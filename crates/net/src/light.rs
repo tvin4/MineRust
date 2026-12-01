@@ -896,7 +896,9 @@ fn set_nibble(
         let index = array_index(mask, bit);
         set_mask_bit(mask, bit);
         clear_mask_bit(empty_mask, bit);
-        arrays.insert(index, vec![current; LIGHT_ARRAY_BYTES]);
+        // Both nibbles of every byte hold `current`, so the packed byte is
+        // `current * 0x11` (0x00 for block light, 0xFF for open sky).
+        arrays.insert(index, vec![current * 0x11; LIGHT_ARRAY_BYTES]);
     }
     let index = array_index(mask, bit);
     let Some(array) = arrays.get_mut(index) else {
@@ -1441,6 +1443,11 @@ mod tests {
         assert_eq!(sky_light_at(&chunk, 8, 130, 8), Some(0));
         assert_eq!(sky_light_at(&chunk, 8, 131, 8), Some(15));
         assert_eq!(sky_light_at(&chunk, 8, 130, 9), Some(15));
+        // The materialised section fills both nibbles of every byte with the
+        // missing level, so an odd in-section index stays 15 too (34c.5: the
+        // live a_above=14 came from filling 0x0F instead of 0xFF).
+        assert_eq!(sky_light_at(&chunk, 8, 130, 7), Some(15));
+        assert_eq!(sky_light_at(&chunk, 7, 130, 8), Some(15));
     }
 
     #[test]

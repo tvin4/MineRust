@@ -1548,6 +1548,39 @@ mod tests {
         assert_eq!(store.sky_light(8, 201, 8), Some(15), "the column is back");
     }
 
+    /// Шаг 34c.5 diagnostics: a 7x7 roof laid cell by cell over a chamber, as
+    /// the S27b dev geometry does, keeps the cell above the roof at 15. This
+    /// reproduced the live `a_above=14` (a materialised section was filled with
+    /// 0x0F per byte instead of 0xFF, so odd columns read 0).
+    #[test]
+    fn a_roof_plane_keeps_the_cell_above_it_open() {
+        let store = store_with(vec![test_chunk(0, 0)]).with_light(test_light(), 1_000_000);
+        // Platform floor, chamber walls at y=201, roof at y=202 (the S27b A
+        // fixture shape, without the rest of the scene).
+        for x in 3..=11 {
+            for z in 3..=11 {
+                store.set_block(x, 200, z, 1).expect("writable");
+            }
+        }
+        for x in 4..=10 {
+            for z in 4..=10 {
+                let edge = x == 4 || x == 10 || z == 4 || z == 10;
+                if edge {
+                    store.set_block(x, 201, z, 1).expect("writable");
+                }
+                store.set_block(x, 202, z, 1).expect("writable");
+            }
+        }
+        for (x, z) in [(7, 7), (4, 7), (10, 10), (8, 8)] {
+            assert_eq!(
+                store.sky_light(x, 203, z),
+                Some(15),
+                "above the roof at {x},{z}"
+            );
+            assert_eq!(store.sky_light(x, 201, z), Some(0), "inside at {x},{z}");
+        }
+    }
+
     /// The stored heightmap cell of one column, by map id.
     fn heightmap_cell(store: &ChunkStore, id: i32, local_x: i32, local_z: i32) -> u16 {
         let snapshot = store.snapshot();
