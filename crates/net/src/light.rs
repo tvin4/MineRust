@@ -202,6 +202,15 @@ impl LightJob {
         for array in &mut chunk.light.sky_arrays {
             array.fill(0);
         }
+        // A full relight starts from darkness. A sky slot in neither mask reads
+        // as the open sky (15), so mark it explicitly empty before the walk
+        // seeds the top; otherwise the untouched cells would look already lit.
+        for slot in 0..chunk.sections.len().min(LIGHT_SECTIONS) {
+            let bit = slot + 1;
+            if !bit_set(&chunk.light.sky_mask, bit) && !bit_set(&chunk.light.empty_sky_mask, bit) {
+                set_mask_bit(&mut chunk.light.empty_sky_mask, bit);
+            }
+        }
         let (chunk_x, chunk_z) = (chunk.chunk_x, chunk.chunk_z);
         let mut seeds: Vec<(i32, i32, i32, u8)> = Vec::new();
         for (slot, section) in chunk.sections.iter().enumerate() {
@@ -659,14 +668,18 @@ impl ChunkLight {
             copy_slot(
                 &chunk.light.block_mask,
                 &chunk.light.block_arrays,
+                &chunk.light.empty_block_mask,
                 slot,
                 &mut out.block[slot * LIGHT_ARRAY_BYTES..][..LIGHT_ARRAY_BYTES],
+                0,
             );
             copy_slot(
                 &chunk.light.sky_mask,
                 &chunk.light.sky_arrays,
+                &chunk.light.empty_sky_mask,
                 slot,
                 &mut out.sky[slot * LIGHT_ARRAY_BYTES..][..LIGHT_ARRAY_BYTES],
+                15,
             );
         }
         out
@@ -680,12 +693,14 @@ impl ChunkLight {
             &mut light.block_arrays,
             &mut light.empty_block_mask,
             &self.block,
+            0,
         );
         apply_layer(
             &mut light.sky_mask,
             &mut light.sky_arrays,
             &mut light.empty_sky_mask,
             &self.sky,
+            15,
         );
     }
 
@@ -696,9 +711,25 @@ impl ChunkLight {
 }
 
 /// Copies one section's nibble array out of a masked array list.
-fn copy_slot(mask: &[u8], arrays: &[Vec<u8>], slot: usize, out: &mut [u8]) {
+///
+/// `missing` is the level of a slot that is in neither mask: block light 0, and
+/// sky light 15 (the open sky above the chunk's light engine top). Such a slot
+/// takes `missing`; an explicitly empty one stays 0 (the output is zeroed).
+fn copy_slot(
+    mask: &[u8],
+    arrays: &[Vec<u8>],
+    empty: &[u8],
+    slot: usize,
+    out: &mut [u8],
+    missing: u8,
+) {
     let bit = slot + 1;
     if !bit_set(mask, bit) {
+        if !bit_set(empty, bit) {
+            // Both cells of a byte read `missing`, so the packed byte is
+            // `missing * 0x11` (0x00 for block light, 0xFF for open sky).
+            out.fill(missing * 0x11);
+        }
         return;
     }
     let index = array_index(mask, bit);
@@ -710,19 +741,46 @@ fn copy_slot(mask: &[u8], arrays: &[Vec<u8>], slot: usize, out: &mut [u8]) {
 }
 
 /// Replaces a whole layer's arrays in a payload, one section at a time.
-fn apply_layer(mask: &mut Vec<u8>, arrays: &mut Vec<Vec<u8>>, empty: &mut [u8], data: &[u8]) {
+///
+/// `rest` is the level a slot in neither mask reads (0 for block light, 15 for
+/// the open sky above the engine top). Such a slot keeps its compact "missing"
+/// form while its calculated data equals `rest`, and an all-zero section
+/// becomes explicitly empty, so a reload reads the same light without writing
+/// a 2048-byte array into the payload.
+fn apply_layer(
+    mask: &mut Vec<u8>,
+    arrays: &mut Vec<Vec<u8>>,
+    empty: &mut Vec<u8>,
+    data: &[u8],
+    rest: u8,
+) {
+    let rest_byte = rest * 0x11;
     for slot in 0..LIGHT_SECTIONS {
         let bit = slot + 1;
         let bytes = &data[slot * LIGHT_ARRAY_BYTES..][..LIGHT_ARRAY_BYTES];
-        if bytes.iter().all(|byte| *byte == 0) {
-            remove_slot(mask, arrays, bit);
-            continue;
-        }
-        clear_mask_bit(empty, bit);
+        let all_zero = bytes.iter().all(|byte| *byte == 0);
+        let all_rest = bytes.iter().all(|byte| *byte == rest_byte);
         if !bit_set(mask, bit) {
+            // Reads `rest` while missing and 0 while explicitly empty.
+            if all_zero {
+                if rest != 0 && !bit_set(empty, bit) {
+                    set_mask_bit(empty, bit);
+                }
+                continue;
+            }
+            if all_rest {
+                clear_mask_bit(empty, bit);
+                continue;
+            }
             let index = array_index(mask, bit);
             set_mask_bit(mask, bit);
+            clear_mask_bit(empty, bit);
             arrays.insert(index, bytes.to_vec());
+            continue;
+        }
+        if all_zero {
+            remove_slot(mask, arrays, bit);
+            set_mask_bit(empty, bit);
             continue;
         }
         let index = array_index(mask, bit);
@@ -744,22 +802,36 @@ fn remove_slot(mask: &mut [u8], arrays: &mut Vec<Vec<u8>>, bit: usize) {
     }
 }
 
-/// The nibble at one section cell; 0 when the section carries no array.
+/// The block-light nibble at one section cell; 0 when the section carries no
+/// array (block light is dark above the terrain).
 fn block_light_nibble(light: &LightData, slot: usize, cell: usize) -> u8 {
-    nibble(&light.block_mask, &light.block_arrays, slot, cell)
-}
-
-/// The sky nibble at one section cell; 0 when the section carries no array.
-fn sky_light_nibble(light: &LightData, slot: usize, cell: usize) -> u8 {
-    nibble(&light.sky_mask, &light.sky_arrays, slot, cell)
-}
-
-/// The nibble of `slot`/`cell` under one mask and its arrays.
-fn nibble(mask: &[u8], arrays: &[Vec<u8>], slot: usize, cell: usize) -> u8 {
     let bit = slot + 1;
-    if !bit_set(mask, bit) {
+    if !bit_set(&light.block_mask, bit) {
         return 0;
     }
+    array_nibble(&light.block_mask, &light.block_arrays, bit, cell)
+}
+
+/// The sky nibble at one section cell.
+///
+/// A section in neither wire mask was never sent: above the chunk's light
+/// engine top the real light is the open sky, level 15. Reading it as 0 (the
+/// old rule) made an edit above the template terrain start from darkness and
+/// pull sky sideways from the in-range neighbours (step 34c.5). A section with
+/// the empty bit set is genuinely dark (solid or a covered cave).
+fn sky_light_nibble(light: &LightData, slot: usize, cell: usize) -> u8 {
+    let bit = slot + 1;
+    if bit_set(&light.sky_mask, bit) {
+        array_nibble(&light.sky_mask, &light.sky_arrays, bit, cell)
+    } else if bit_set(&light.empty_sky_mask, bit) {
+        0
+    } else {
+        15
+    }
+}
+
+/// The nibble of `bit`/`cell` in the array list of a mask whose bit is set.
+fn array_nibble(mask: &[u8], arrays: &[Vec<u8>], bit: usize, cell: usize) -> u8 {
     let index = array_index(mask, bit);
     let Some(array) = arrays.get(index) else {
         return 0;
@@ -782,12 +854,15 @@ fn set_block_light_nibble(light: &mut LightData, slot: usize, cell: usize, value
         slot,
         cell,
         value,
+        0,
     );
 }
 
-/// Writes one sky-light nibble with the same array/mask rules as the block
-/// side. Visible to the store tests so they can build a payload with stored
-/// sky light without a world.
+/// Writes one sky-light nibble. A section in neither mask holds the open-sky
+/// value 15, so materialising it fills 15 first: writing 0 into it (a roof)
+/// keeps its untouched cells at 15, and an untouched 15 write is a no-op.
+/// Visible to the store tests so they can build a payload with stored sky light
+/// without a world.
 pub(crate) fn set_sky_light_nibble(light: &mut LightData, slot: usize, cell: usize, value: u8) {
     set_nibble(
         &mut light.sky_mask,
@@ -796,6 +871,7 @@ pub(crate) fn set_sky_light_nibble(light: &mut LightData, slot: usize, cell: usi
         slot,
         cell,
         value,
+        15,
     );
 }
 
@@ -806,29 +882,22 @@ fn set_nibble(
     slot: usize,
     cell: usize,
     value: u8,
+    missing: u8,
 ) {
     let bit = slot + 1;
-    if value == 0 {
-        if !bit_set(mask, bit) {
+    if !bit_set(mask, bit) {
+        // The section has no array yet. `missing` is the level every cell of it
+        // currently holds (0 for block light, 15 for the open sky above the
+        // engine top). A write of that same level leaves the section as it is.
+        let current = if bit_set(empty_mask, bit) { 0 } else { missing };
+        if value == current {
             return;
         }
         let index = array_index(mask, bit);
-        let Some(array) = arrays.get_mut(index) else {
-            return;
-        };
-        let Some(byte) = array.get_mut(cell >> 1) else {
-            return;
-        };
-        let shift = (cell & 1) * 4;
-        *byte = (*byte & !(0x0F << shift)) | (value << shift);
-        return;
-    }
-    if !bit_set(mask, bit) {
-        let index = array_index(mask, bit);
         set_mask_bit(mask, bit);
-        arrays.insert(index, vec![0; LIGHT_ARRAY_BYTES]);
+        clear_mask_bit(empty_mask, bit);
+        arrays.insert(index, vec![current; LIGHT_ARRAY_BYTES]);
     }
-    clear_mask_bit(empty_mask, bit);
     let index = array_index(mask, bit);
     let Some(array) = arrays.get_mut(index) else {
         return;
@@ -1333,6 +1402,56 @@ mod tests {
             1_000_000,
         );
         assert_eq!(sky(&opened, 8, 201, 8), Some(15), "the column is back");
+    }
+
+    /// Шаг 34c.5 regression: a template chunk carries no sky array for the
+    /// sections above its engine top (the world in the live run does exactly
+    /// that). Those slots read as the open sky, so an edit up there must not
+    /// start from darkness and pull sky sideways (the live gradient).
+    #[test]
+    fn an_edit_in_a_chunk_without_stored_sky_arrays_starts_from_the_open_sky() {
+        let base = chunk_at(0, 0);
+        assert_eq!(
+            sky_light_at(&base, 8, 250, 8),
+            Some(15),
+            "a slot in neither mask is open sky"
+        );
+        let covered = edit(vec![base], 8, 202, 8, STONE, 1_000_000);
+        assert_eq!(sky(&covered, 8, 202, 8), Some(0), "the roof");
+        assert_eq!(sky(&covered, 8, 201, 8), Some(14), "lateral 15");
+        assert_eq!(sky(&covered, 8, 203, 8), Some(15), "above the roof");
+    }
+
+    #[test]
+    fn a_section_marked_empty_reads_dark_not_open() {
+        let mut chunk = chunk_at(0, 0);
+        set_mask_bit(&mut chunk.light.empty_sky_mask, 13);
+        assert_eq!(sky_light_at(&chunk, 8, 130, 8), Some(0), "explicitly empty");
+        assert_eq!(
+            sky_light_at(&chunk, 8, 146, 8),
+            Some(15),
+            "the next slot is still missing"
+        );
+    }
+
+    #[test]
+    fn a_roof_written_into_a_missing_sky_section_keeps_the_rest_open() {
+        let mut chunk = chunk_at(0, 0);
+        set_sky_light_nibble(&mut chunk.light, 12, cell_index(8, 130, 8), 0);
+        assert_eq!(sky_light_at(&chunk, 8, 130, 8), Some(0));
+        assert_eq!(sky_light_at(&chunk, 8, 131, 8), Some(15));
+        assert_eq!(sky_light_at(&chunk, 8, 130, 9), Some(15));
+    }
+
+    #[test]
+    fn an_open_chunk_round_trips_without_materialising_sky_arrays() {
+        let mut chunk = chunk_at(0, 0);
+        let light = ChunkLight::from_chunk(&chunk);
+        assert_eq!(light.sky_slot(12)[0], 0xFF, "missing reads as open sky");
+        light.apply_to(&mut chunk.light);
+        assert!(chunk.light.sky_mask.is_empty(), "no sky arrays appear");
+        assert!(chunk.light.empty_sky_mask.is_empty());
+        assert_eq!(sky_light_at(&chunk, 8, 250, 8), Some(15));
     }
 
     #[test]
