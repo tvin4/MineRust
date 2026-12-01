@@ -254,7 +254,11 @@ function Start-OursServer {
 		$startInfo.EnvironmentVariables['RUST_LOG'] = 'net=debug'
 	} else {
 		$startInfo.EnvironmentVariables.Remove('MINECRAFT_SESSION_TRACE')
-		$startInfo.EnvironmentVariables.Remove('RUST_LOG')
+		# Keep a RUST_LOG the caller set (e.g. `net::store=debug` for the 32c
+		# light measurements); without it the server keeps its `info` default.
+		if (-not $env:RUST_LOG) {
+			$startInfo.EnvironmentVariables.Remove('RUST_LOG')
+		}
 	}
 	$process = New-Object System.Diagnostics.Process
 	$process.StartInfo = $startInfo

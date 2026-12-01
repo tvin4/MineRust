@@ -20,7 +20,7 @@
 //! owner's template, the same numbers `world::wire_section::SLOT` uses.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use data::{BlockStates, CollisionShapes, LightProps};
@@ -237,6 +237,9 @@ pub struct ChunkStore {
     /// Relights whose budget ran out, oldest first. Only the game thread
     /// pushes; a join reads the snapshot, never this queue.
     pending_light: Mutex<VecDeque<LightJob>>,
+    /// Length of `pending_light`, read once per tick without the lock: the
+    /// tick's hot path never touches the mutex while no relight is pending.
+    pending_light_count: AtomicUsize,
     /// Stage-1 counters for the 32c.4 measurement.
     light_stats: LightStatsCounters,
     /// Cells changed against the template, per chunk (Шаг 22b).
@@ -282,6 +285,7 @@ impl ChunkStore {
             light: None,
             light_budget: 0,
             pending_light: Mutex::new(VecDeque::new()),
+            pending_light_count: AtomicUsize::new(0),
             light_stats: LightStatsCounters::default(),
             dirty: Mutex::new(DirtyState::default()),
         }
@@ -355,9 +359,16 @@ impl ChunkStore {
         }
         *guard = current;
         drop(guard);
-        self.light_stats
-            .micros
-            .fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
+        let micros = started.elapsed().as_micros() as u64;
+        self.light_stats.micros.fetch_add(micros, Ordering::Relaxed);
+        let stats = self.light_stats();
+        tracing::info!(
+            chunks = stats.relights,
+            cells = stats.cells,
+            changed = stats.changed,
+            us = micros,
+            "saved chunks relit at startup"
+        );
         self
     }
 
@@ -382,21 +393,23 @@ impl ChunkStore {
             cells: self.light_stats.cells.load(Ordering::Relaxed),
             changed: self.light_stats.changed.load(Ordering::Relaxed),
             micros: self.light_stats.micros.load(Ordering::Relaxed),
-            pending: self
-                .pending_light
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .len(),
+            pending: self.pending_light_count.load(Ordering::Relaxed),
         }
     }
 
     /// Runs the relights whose budget ran out, oldest first, up to
     /// `light_budget_cells` queue entries. The tick calls this once per tick;
     /// a join never waits for it (it reads whatever snapshot is current).
+    ///
+    /// The empty-queue check is a single atomic load: a tick with no pending
+    /// relight never takes the queue lock and reads no clock.
     pub fn run_light_step(&self) -> LightRun {
         let Some(props) = self.light.as_deref() else {
             return LightRun::default();
         };
+        if self.pending_light_count.load(Ordering::Relaxed) == 0 {
+            return LightRun::default();
+        }
         let budget = self.light_budget;
         let started = std::time::Instant::now();
         let mut run = LightRun::default();
@@ -432,7 +445,11 @@ impl ChunkStore {
             .pending_light
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        pending.pop_front()
+        let job = pending.pop_front();
+        if job.is_some() {
+            self.pending_light_count.fetch_sub(1, Ordering::Relaxed);
+        }
+        job
     }
 
     /// Puts an unfinished job back at the front of the queue.
@@ -442,6 +459,7 @@ impl ChunkStore {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         pending.push_front(job.clone());
+        self.pending_light_count.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Publishes the light-only payload of a job. No dirty cell is recorded:
@@ -463,6 +481,9 @@ impl ChunkStore {
         let Some(props) = self.light.as_deref() else {
             return;
         };
+        if self.pending_light_count.load(Ordering::Relaxed) == 0 {
+            return;
+        }
         let mut jobs: Vec<LightJob> = Vec::new();
         {
             let mut pending = self
@@ -478,6 +499,8 @@ impl ChunkStore {
                 }
             }
             *pending = keep;
+            self.pending_light_count
+                .store(pending.len(), Ordering::Relaxed);
         }
         for mut job in jobs {
             let mut cells = 0_u64;
@@ -754,6 +777,7 @@ impl ChunkStore {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             queue.push_back(job);
+            self.pending_light_count.fetch_add(1, Ordering::Relaxed);
         }
         self.record_change(chunk, slot, cell, old, state_id);
         Ok(old)

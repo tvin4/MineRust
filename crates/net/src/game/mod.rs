@@ -717,6 +717,19 @@ fn game_loop(
     if let Err(err) = replay.flush() {
         warn!(%err, "could not flush the replay journal");
     }
+    if let Some(store) = config.store.as_deref() {
+        if store.light_recalc() {
+            let stats = store.light_stats();
+            info!(
+                relights = stats.relights,
+                cells = stats.cells,
+                changed = stats.changed,
+                us = stats.micros,
+                pending = stats.pending,
+                "block light totals"
+            );
+        }
+    }
     info!(ticks = tick, metrics = ?metrics.snapshot(), "game thread stopped");
 }
 
