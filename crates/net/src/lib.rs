@@ -11,6 +11,7 @@ pub mod entity_packets;
 mod error;
 mod frame;
 pub mod game;
+pub mod light;
 pub mod loader;
 pub mod store;
 pub mod trace;

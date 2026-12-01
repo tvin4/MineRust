@@ -19,13 +19,15 @@
 //! chunk_payload.rs`; the section slots (Y −4..19, 24 sections) are the
 //! owner's template, the same numbers `world::wire_section::SLOT` uses.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use data::{BlockStates, CollisionShapes};
+use data::{BlockStates, CollisionShapes, LightProps};
 use protocol::{ChunkSection, LevelChunkWithLight, PaletteContainer, BLOCK_CELLS};
 
 use crate::chunks::ReadyChunks;
+use crate::light::{self, LightJob, LightRun};
 
 /// Lowest section Y a chunk payload holds.
 ///
@@ -181,6 +183,35 @@ pub struct SavedChunk {
     pub cells: Vec<(u32, i32)>,
 }
 
+/// Stage-1 light counters (Шаг 32c.4), kept as atomics so a reader never takes
+/// a lock on the tick.
+#[derive(Debug, Default)]
+struct LightStatsCounters {
+    /// Relights that ran to completion.
+    relights: AtomicU64,
+    /// Queue entries processed.
+    cells: AtomicU64,
+    /// Cells whose nibble changed.
+    changed: AtomicU64,
+    /// Wall time spent in relight work.
+    micros: AtomicU64,
+}
+
+/// A snapshot of the stage-1 light counters.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LightStats {
+    /// Relights that ran to completion.
+    pub relights: u64,
+    /// Queue entries processed.
+    pub cells: u64,
+    /// Cells whose nibble changed.
+    pub changed: u64,
+    /// Wall time spent in relight work, in microseconds.
+    pub micros: u64,
+    /// Relights still waiting for the next tick.
+    pub pending: usize,
+}
+
 /// The shared world state: the current wire snapshot and the block report.
 ///
 /// See the module docs and `docs/DECISIONS.md` («Шаг 13a») for the single
@@ -197,6 +228,17 @@ pub struct ChunkStore {
     /// free-headroom query of the crawl rule (Шаг 15 п.5). Empty when the
     /// server was started without `collision_report`.
     collisions: Arc<CollisionShapes>,
+    /// Stage-1 block-light input (Шаг 32c): `None` leaves every light array
+    /// exactly as loaded and `set_block` changes no light.
+    light: Option<Arc<LightProps>>,
+    /// Cells one edit or one tick may process before the rest of a relight is
+    /// carried to the next tick (`light_budget_cells`).
+    light_budget: usize,
+    /// Relights whose budget ran out, oldest first. Only the game thread
+    /// pushes; a join reads the snapshot, never this queue.
+    pending_light: Mutex<VecDeque<LightJob>>,
+    /// Stage-1 counters for the 32c.4 measurement.
+    light_stats: LightStatsCounters,
     /// Cells changed against the template, per chunk (Шаг 22b).
     ///
     /// The lock is taken only by a block write and by the autosave snapshot,
@@ -237,6 +279,10 @@ impl ChunkStore {
             current: RwLock::new(Arc::new(ready)),
             blocks,
             collisions,
+            light: None,
+            light_budget: 0,
+            pending_light: Mutex::new(VecDeque::new()),
+            light_stats: LightStatsCounters::default(),
             dirty: Mutex::new(DirtyState::default()),
         }
     }
@@ -265,6 +311,189 @@ impl ChunkStore {
             }
         }
         store
+    }
+
+    /// Turns on the stage-1 block-light recalculation (Шаг 32c) with the
+    /// report's rules and the per-edit cell budget.
+    ///
+    /// Chunks whose saved diff made their stored light stale are relit right
+    /// here, before the first join: the saved block cells are already applied
+    /// by the world-save reader, but the arrays still carry the template
+    /// light. Without such a pass a client that joins after a restart would
+    /// see the old darkness (the 32b experiment: a fresh client trusts the
+    /// arrays of `level_chunk_with_light`).
+    pub fn with_light(mut self, props: Arc<LightProps>, budget_cells: usize) -> Self {
+        self.light = Some(Arc::clone(&props));
+        self.light_budget = budget_cells.max(1);
+        let saved: Vec<(i32, i32)> = {
+            let dirty = self.lock_dirty();
+            dirty.loaded.keys().copied().collect()
+        };
+        if saved.is_empty() {
+            return self;
+        }
+        let started = std::time::Instant::now();
+        let mut guard = self.write();
+        let mut current = Arc::clone(&guard);
+        for (chunk_x, chunk_z) in saved {
+            let Some(position) = current.position(chunk_x, chunk_z) else {
+                continue;
+            };
+            let Some(chunk) = current.chunks().get(position) else {
+                continue;
+            };
+            let mut job = light::full_relight(chunk, &props);
+            let run = job.run(&props, usize::MAX);
+            self.light_stats.relights.fetch_add(1, Ordering::Relaxed);
+            self.light_stats
+                .cells
+                .fetch_add(run.cells as u64, Ordering::Relaxed);
+            self.light_stats
+                .changed
+                .fetch_add(run.changed as u64, Ordering::Relaxed);
+            current = Arc::new(current.with_chunk(position, Arc::new(job.into_chunk())));
+        }
+        *guard = current;
+        drop(guard);
+        self.light_stats
+            .micros
+            .fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
+        self
+    }
+
+    /// Whether block-light recalculation is on.
+    pub fn light_recalc(&self) -> bool {
+        self.light.is_some()
+    }
+
+    /// The block-light nibble of a cell, or `None` when the store holds no
+    /// chunk/section for it.
+    pub fn block_light(&self, x: i32, y: i32, z: i32) -> Option<u8> {
+        let snapshot = self.snapshot();
+        let position = snapshot.position(x >> 4, z >> 4)?;
+        let chunk = snapshot.chunks().get(position)?;
+        light::block_light_at(chunk, x, y, z)
+    }
+
+    /// The stage-1 light counters (Шаг 32c.4).
+    pub fn light_stats(&self) -> LightStats {
+        LightStats {
+            relights: self.light_stats.relights.load(Ordering::Relaxed),
+            cells: self.light_stats.cells.load(Ordering::Relaxed),
+            changed: self.light_stats.changed.load(Ordering::Relaxed),
+            micros: self.light_stats.micros.load(Ordering::Relaxed),
+            pending: self
+                .pending_light
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .len(),
+        }
+    }
+
+    /// Runs the relights whose budget ran out, oldest first, up to
+    /// `light_budget_cells` queue entries. The tick calls this once per tick;
+    /// a join never waits for it (it reads whatever snapshot is current).
+    pub fn run_light_step(&self) -> LightRun {
+        let Some(props) = self.light.as_deref() else {
+            return LightRun::default();
+        };
+        let budget = self.light_budget;
+        let started = std::time::Instant::now();
+        let mut run = LightRun::default();
+        while let Some(mut job) = self.pop_pending_light() {
+            let step = job.run(props, budget.saturating_sub(run.cells));
+            run.cells += step.cells;
+            run.changed += step.changed;
+            self.publish_light_job(&job);
+            if !job.done() {
+                self.finish_light_step(&job);
+                break;
+            }
+            self.light_stats.relights.fetch_add(1, Ordering::Relaxed);
+            if run.cells >= budget {
+                break;
+            }
+        }
+        self.light_stats
+            .cells
+            .fetch_add(run.cells as u64, Ordering::Relaxed);
+        self.light_stats
+            .changed
+            .fetch_add(run.changed as u64, Ordering::Relaxed);
+        self.light_stats
+            .micros
+            .fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
+        run
+    }
+
+    /// Pops the oldest pending job.
+    fn pop_pending_light(&self) -> Option<LightJob> {
+        let mut pending = self
+            .pending_light
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        pending.pop_front()
+    }
+
+    /// Puts an unfinished job back at the front of the queue.
+    fn finish_light_step(&self, job: &LightJob) {
+        let mut pending = self
+            .pending_light
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        pending.push_front(job.clone());
+    }
+
+    /// Publishes the light-only payload of a job. No dirty cell is recorded:
+    /// the world save keeps block diffs only and the startup relight derives
+    /// light from them (Шаг 32c.3 deferred).
+    fn publish_light_job(&self, job: &LightJob) {
+        let chunk = job.chunk();
+        let mut guard = self.write();
+        let snapshot = Arc::clone(&guard);
+        let Some(position) = snapshot.position(chunk.chunk_x, chunk.chunk_z) else {
+            return;
+        };
+        *guard = Arc::new(snapshot.with_chunk(position, Arc::new(chunk.clone())));
+    }
+
+    /// Runs every pending relight of one chunk to completion, so a new block
+    /// edit starts from the finished light. Only the game thread writes.
+    fn flush_light_for(&self, chunk_x: i32, chunk_z: i32) {
+        let Some(props) = self.light.as_deref() else {
+            return;
+        };
+        let mut jobs: Vec<LightJob> = Vec::new();
+        {
+            let mut pending = self
+                .pending_light
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut keep = VecDeque::with_capacity(pending.len());
+            while let Some(job) = pending.pop_front() {
+                if job.chunk().chunk_x == chunk_x && job.chunk().chunk_z == chunk_z {
+                    jobs.push(job);
+                } else {
+                    keep.push_back(job);
+                }
+            }
+            *pending = keep;
+        }
+        for mut job in jobs {
+            let mut cells = 0_u64;
+            let mut changed = 0_u64;
+            while !job.done() {
+                let step = job.run(props, usize::MAX);
+                cells += step.cells as u64;
+                changed += step.changed as u64;
+            }
+            self.light_stats.relights.fetch_add(1, Ordering::Relaxed);
+            self.light_stats.cells.fetch_add(cells, Ordering::Relaxed);
+            self.light_stats
+                .changed
+                .fetch_add(changed, Ordering::Relaxed);
+            self.publish_light_job(&job);
+        }
     }
 
     /// The current snapshot, behind the shared `Arc`.
@@ -451,6 +680,11 @@ impl ChunkStore {
         let slot = section_index(y)?;
         let cell = cell_index(x, y, z);
 
+        // A relight of this chunk may still be waiting for a tick; finish it
+        // first so the new edit starts from its light (single writer: the
+        // game thread).
+        self.flush_light_for(chunk_x, chunk_z);
+
         let mut guard = self.write();
         let snapshot = Arc::clone(&guard);
         let missing = || StoreError::ChunkMissing {
@@ -479,7 +713,48 @@ impl ChunkStore {
             .ok_or_else(section_missing)?;
         set_cell(section, cell, state_id, y)?;
         adjust_counts(section, old, state_id, &self.blocks);
+        // Stage-1 light (Шаг 32c): the payload still carries the pre-edit
+        // arrays, so the job removes the old contribution and grows the new
+        // one. A budget that runs out leaves the rest for the next tick.
+        let mut pending = None;
+        if let Some(props) = self.light.as_deref() {
+            let started = std::time::Instant::now();
+            if let Some(mut job) = light::after_edit(&new_chunk, props, x, y, z) {
+                let run = job.run(props, self.light_budget);
+                self.light_stats
+                    .cells
+                    .fetch_add(run.cells as u64, Ordering::Relaxed);
+                self.light_stats
+                    .changed
+                    .fetch_add(run.changed as u64, Ordering::Relaxed);
+                if job.done() {
+                    self.light_stats.relights.fetch_add(1, Ordering::Relaxed);
+                    new_chunk = job.into_chunk();
+                } else {
+                    new_chunk = job.chunk().clone();
+                    pending = Some(job);
+                }
+                tracing::debug!(
+                    cells = run.cells,
+                    changed = run.changed,
+                    us = started.elapsed().as_micros() as u64,
+                    budget = self.light_budget,
+                    done = pending.is_none(),
+                    "block light recalculation"
+                );
+            }
+            self.light_stats
+                .micros
+                .fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
+        }
         *guard = Arc::new(snapshot.with_chunk(position, Arc::new(new_chunk)));
+        if let Some(job) = pending {
+            let mut queue = self
+                .pending_light
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            queue.push_back(job);
+        }
         self.record_change(chunk, slot, cell, old, state_id);
         Ok(old)
     }
@@ -735,7 +1010,7 @@ pub fn set_chunk_cell(
 }
 
 /// The section slot a block y belongs to, as the payload indexes it.
-fn section_index(y: i32) -> Result<usize, StoreError> {
+pub(crate) fn section_index(y: i32) -> Result<usize, StoreError> {
     let slot = (y >> 4) - MIN_SECTION_Y;
     usize::try_from(slot).map_err(|_| StoreError::OutsideWorld { y })
 }
@@ -744,13 +1019,13 @@ fn section_index(y: i32) -> Result<usize, StoreError> {
 ///
 /// The packing is the wire's: `(y & 15) << 8 | (z & 15) << 4 | (x & 15)` —
 /// the same index order `world::wire_section::prepare` unpacks cells in.
-fn cell_index(x: i32, y: i32, z: i32) -> usize {
+pub(crate) fn cell_index(x: i32, y: i32, z: i32) -> usize {
     (((y & CELL_MASK) << 8) | ((z & CELL_MASK) << 4) | (x & CELL_MASK)) as usize
 }
 
 /// The state id one cell of a block container holds, or `None` when the
 /// container is malformed (a bit width or packed length the codec rejects).
-fn container_state(container: &PaletteContainer, cell: usize) -> Option<i32> {
+pub(crate) fn container_state(container: &PaletteContainer, cell: usize) -> Option<i32> {
     match container {
         PaletteContainer::Single(value) => Some(*value),
         PaletteContainer::Packed {
@@ -900,9 +1175,24 @@ mod tests {
           ]},
           "minecraft:water": {"states": [
             {"id": 4, "default": true, "properties": {"level": "0"}}
-          ]}
+          ]},
+          "minecraft:glowstone": {"states": [{"id": 5, "default": true}]}
         }"#;
         Arc::new(BlockStates::parse(text, "test".to_owned()).expect("valid report"))
+    }
+
+    /// The light report the 32c tests read: air is clear, stone and the log
+    /// are opaque, water costs two levels, glowstone emits 15.
+    fn test_light() -> Arc<LightProps> {
+        let text = r#"{"statesById": {
+          "0": {"emission": 0, "dampening": 0, "permeable": true},
+          "1": {"emission": 0, "dampening": 15, "permeable": false},
+          "2": {"emission": 0, "dampening": 15, "permeable": false},
+          "3": {"emission": 0, "dampening": 15, "permeable": false},
+          "4": {"emission": 0, "dampening": 1, "permeable": true},
+          "5": {"emission": 15, "dampening": 15, "permeable": false}
+        }}"#;
+        Arc::new(LightProps::parse(text, "test".to_owned()).expect("valid light report"))
     }
 
     /// One empty section slot (all air, one biome).
@@ -954,6 +1244,83 @@ mod tests {
             test_blocks(),
             Arc::new(collisions),
         )
+    }
+
+    /// Lights a chunk with the live S27a glowstone: after the edit (9,64,8) is
+    /// 14, (10,64,8) 13 and (16,64,8) 7 — the 32b vanilla readings.
+    #[test]
+    fn a_glowstone_edit_lights_the_store_snapshot() {
+        let store = store_with(vec![test_chunk(0, 0)]).with_light(test_light(), 10_000);
+        assert!(store.light_recalc());
+        store.set_block(4, 64, 8, 5).expect("writable");
+        assert_eq!(store.block_light(5, 64, 8), Some(14));
+        assert_eq!(store.block_light(6, 64, 8), Some(13));
+        assert_eq!(store.block_light(12, 64, 8), Some(7));
+        // The same snapshot a joining client reads carries the light.
+        let snapshot = store.snapshot();
+        let chunk = snapshot
+            .chunks()
+            .get(snapshot.position(0, 0).expect("chunk"))
+            .expect("payload");
+        assert_eq!(light::block_light_at(chunk, 5, 64, 8), Some(14));
+    }
+
+    /// Breaking the glowstone clears its region again, through the store.
+    #[test]
+    fn breaking_a_glowstone_in_the_store_clears_its_light() {
+        let store = store_with(vec![test_chunk(0, 0)]).with_light(test_light(), 10_000);
+        store.set_block(4, 64, 8, 5).expect("writable");
+        store.set_block(4, 64, 8, 0).expect("writable");
+        assert_eq!(store.block_light(5, 64, 8), Some(0));
+        assert_eq!(store.block_light(12, 64, 8), Some(0));
+    }
+
+    /// A budget of one cell leaves the rest queued; the tick steps finish it
+    /// and the final light is the same as an unbudgeted edit (Шаг 32c.2).
+    #[test]
+    fn a_small_budget_carries_the_rest_to_the_next_step() {
+        let store = store_with(vec![test_chunk(0, 0)]).with_light(test_light(), 1);
+        store.set_block(4, 64, 8, 5).expect("writable");
+        assert!(
+            store.light_stats().pending > 0,
+            "one cell cannot finish the walk"
+        );
+        for _ in 0..10_000 {
+            if store.light_stats().pending == 0 {
+                break;
+            }
+            store.run_light_step();
+        }
+        assert_eq!(store.light_stats().pending, 0);
+        assert_eq!(store.block_light(5, 64, 8), Some(14));
+        assert_eq!(store.block_light(6, 64, 8), Some(13));
+        assert_eq!(store.block_light(12, 64, 8), Some(7));
+    }
+
+    /// A saved diff whose stored light is stale is relit before the first
+    /// join: the 32b restart case (our server sent 0/0/0/0 there).
+    #[test]
+    fn a_saved_chunk_is_relit_at_startup() {
+        let template = test_chunk(0, 0);
+        let mut edited = template.clone();
+        let flat = 8 * BLOCK_CELLS as u32 + ((8 << 4) | 4);
+        set_chunk_cell(&mut edited, flat, 5, &test_blocks()).expect("writable");
+        let saved = SavedChunk {
+            chunk_x: 0,
+            chunk_z: 0,
+            baseline: Arc::new(template),
+            cells: vec![(flat, 5)],
+        };
+        let store = ChunkStore::with_saved(
+            ReadyChunks::new(vec![edited]),
+            test_blocks(),
+            Arc::new(CollisionShapes::default()),
+            vec![saved],
+        )
+        .with_light(test_light(), 10_000);
+        assert_eq!(store.block_light(5, 64, 8), Some(14));
+        assert_eq!(store.block_light(6, 64, 8), Some(13));
+        assert_eq!(store.block_light(12, 64, 8), Some(7));
     }
 
     /// Packing and unpacking invert each other, and the first word pins the

@@ -91,7 +91,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use self::playerdata::{save_all, save_player, stage_all};
 use metrics::Recorder;
@@ -128,12 +128,19 @@ struct TickPhases {
     streams_us: u64,
     /// `deliver_entities`: spawn/motion events to the connections.
     entities_us: u64,
+    /// `run_light_step`: the carried-over block-light relight (Шаг 32c.4).
+    light_us: u64,
 }
 
 impl TickPhases {
     /// The sum of the recorded phases, in microseconds.
     fn total_us(&self) -> u64 {
-        self.apply_us + self.sched_us + self.moves_us + self.streams_us + self.entities_us
+        self.apply_us
+            + self.sched_us
+            + self.moves_us
+            + self.streams_us
+            + self.entities_us
+            + self.light_us
     }
 }
 
@@ -564,6 +571,21 @@ fn game_loop(
         let after_streams = Instant::now();
         deliver_entities(&mut scheduler, &outcome.entities);
         let after_entities = Instant::now();
+        let light_started = Instant::now();
+        if let Some(store) = config.store.as_deref() {
+            let run = store.run_light_step();
+            if run.cells > 0 {
+                debug!(
+                    tick,
+                    cells = run.cells,
+                    changed = run.changed,
+                    us = phase_us(light_started.elapsed()),
+                    pending = store.light_stats().pending,
+                    "block light step"
+                );
+            }
+        }
+        let after_light = Instant::now();
         // Autosave (Шаг 18a): the snapshot is queued for the writer thread,
         // the tick never writes. The period is checked after the tick applied
         // every position, so the saved pose is the one this tick settled on.
@@ -641,8 +663,9 @@ fn game_loop(
             moves_us: phase_us(after_record.duration_since(after_sched)),
             streams_us: phase_us(after_streams.duration_since(after_record)),
             entities_us: phase_us(after_entities.duration_since(after_streams)),
+            light_us: phase_us(after_light.duration_since(after_entities)),
         };
-        let finished = after_entities;
+        let finished = after_light;
         let late_ms = finished.saturating_duration_since(deadline);
         if late_ms > Duration::from_millis(PHASE_LOG_MS) {
             warn!(
@@ -655,6 +678,7 @@ fn game_loop(
                 moves_us = phases.moves_us,
                 streams_us = phases.streams_us,
                 entities_us = phases.entities_us,
+                light_us = phases.light_us,
                 n_moves = outcome.moves.len(),
                 n_streams = outcome.streams.len(),
                 n_entities = outcome.entities.len(),

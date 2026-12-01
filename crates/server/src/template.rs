@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
-use data::{BlockStates, CollisionShapes, GameData, RegistryIds};
+use data::{BlockStates, CollisionShapes, GameData, LightProps, RegistryIds};
 use net::chunks::ReadyChunks;
 use net::loader::LoadError;
 use net::store::{ChunkStore, SavedChunk};
@@ -98,6 +98,10 @@ pub struct TemplateWorld {
     /// sent (Шаг 22b). `None` keeps the template untouched: the parity stands
     /// read a world they did not create and must not inherit a save.
     saved: Option<Arc<worldsave::Store>>,
+    /// Stage-1 block-light recalculation (Шаг 32c): the report and the
+    /// per-edit cell budget. `None` (the default) leaves every light array
+    /// exactly as stored.
+    light: Option<(Arc<LightProps>, usize)>,
     /// The whole ready world, built once and then shared by every
     /// connection (`Arc`, first build wins the `OnceLock` slot). It carries
     /// the payloads and the `(x, z) -> position` index (M4.4 A), both built
@@ -124,6 +128,7 @@ impl TemplateWorld {
             data_version,
             refs,
             saved: None,
+            light: None,
             ready: OnceLock::new(),
         }
     }
@@ -133,6 +138,14 @@ impl TemplateWorld {
     /// the parity stands leave it unset.
     pub fn with_saved(mut self, store: Arc<worldsave::Store>) -> Self {
         self.saved = Some(store);
+        self
+    }
+
+    /// Turns on the stage-1 block-light recalculation of the shared store
+    /// (Шаг 32c). Called after [`Self::with_saved`]: the startup relight of a
+    /// chunk with a saved diff needs those diffs already applied.
+    pub fn with_light(mut self, props: Arc<LightProps>, budget_cells: usize) -> Self {
+        self.light = Some((props, budget_cells));
         self
     }
 
@@ -181,12 +194,16 @@ impl TemplateWorld {
             return Ok(Arc::clone(cached));
         }
         let (payload, saved) = self.build_batch()?;
-        let built = Arc::new(ChunkStore::with_saved(
+        let mut store = ChunkStore::with_saved(
             ReadyChunks::from_arcs(payload),
             Arc::clone(&self.refs.blocks),
             Arc::clone(&self.refs.collisions),
             saved,
-        ));
+        );
+        if let Some((props, budget)) = &self.light {
+            store = store.with_light(Arc::clone(props), *budget);
+        }
+        let built = Arc::new(store);
         Ok(Arc::clone(self.ready.get_or_init(|| built)))
     }
 

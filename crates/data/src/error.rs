@@ -158,6 +158,23 @@ pub enum DataError {
         path: String,
     },
 
+    /// The light-properties report file cannot be read.
+    #[error("cannot read light report {path}: {source}")]
+    LightReportRead {
+        /// Path of the report file.
+        path: String,
+        /// Underlying I/O error.
+        source: io::Error,
+    },
+
+    /// The light-properties report describes no state: it is not a report
+    /// the test client's `lightprops` command wrote.
+    #[error("light report {path} contains no block states")]
+    EmptyLightReport {
+        /// Path of the report file.
+        path: String,
+    },
+
     /// The registries report describes no registries: it is not a
     /// `reports/registries.json` of this game version.
     #[error("registries report {path} contains no registries")]

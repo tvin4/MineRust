@@ -34,6 +34,16 @@ fn default_autosave_ticks() -> u64 {
 /// Autosave period both the serde default and the example use.
 pub const DEFAULT_AUTOSAVE_TICKS: u64 = 6000;
 
+/// Serde default of `light_budget_cells` (Шаг 32c): a relight step of one
+/// edit or one tick stops after this many queue entries and carries the rest
+/// to the next tick. The first measurement (32c.4) sizes the default.
+pub const DEFAULT_LIGHT_BUDGET_CELLS: usize = 4096;
+
+/// Serde default of `light_budget_cells`.
+fn default_light_budget() -> usize {
+    DEFAULT_LIGHT_BUDGET_CELLS
+}
+
 /// Serde default of `world_autosave_ticks` (Шаг 22b): the same five minutes
 /// at 20 TPS as the player save, but an independent setting.
 fn default_world_autosave_ticks() -> u64 {
@@ -147,6 +157,32 @@ pub struct ServerConfig {
     /// keeps trusting the client about when a block is broken.
     #[serde(default)]
     pub hardness_report: Option<String>,
+    /// Optional path to a block-light properties report
+    /// (`reports/lightprops.json`, Шаг 32c).
+    ///
+    /// It maps every block state id to the light it emits, the light it
+    /// dampens when entered and whether light may enter it at all. The server
+    /// needs it only when `light_recalc` is on; generated from the user's own
+    /// game copy by the test client's `lightprops` command.
+    #[serde(default)]
+    pub light_report: Option<String>,
+    /// Recalculate block light in the server's chunk store (Шаг 32c).
+    ///
+    /// Off by default (the owner's decision): the 32b stand proved a client
+    /// recalculates block light itself on `block_update`, so the live picture
+    /// is already right without this. On, the store keeps the arrays of
+    /// `level_chunk_with_light` correct, which is what a client that joins
+    /// later or a restart sees. Needs `light_report`; without the report the
+    /// setting is refused at startup rather than silently doing nothing.
+    #[serde(default)]
+    pub light_recalc: bool,
+    /// Cells one block edit or one tick may process before the rest of a
+    /// relight is carried to the next tick (`light_recalc` only).
+    ///
+    /// Absent means [`DEFAULT_LIGHT_BUDGET_CELLS`]. The 32c.4 measurement
+    /// tunes it; a value of 0 is refused.
+    #[serde(default = "default_light_budget")]
+    pub light_budget_cells: usize,
     /// Optional finish-time tolerance of the mining timer, in ticks (Шаг 16a.3).
     ///
     /// Absent (the default) trusts the client about when a block is finished:
@@ -362,6 +398,23 @@ impl ServerConfig {
             .is_some_and(|path| path.trim().is_empty())
         {
             return Err(ConfigError::Invalid("hardness_report is empty".to_owned()));
+        }
+        if self
+            .light_report
+            .as_deref()
+            .is_some_and(|path| path.trim().is_empty())
+        {
+            return Err(ConfigError::Invalid("light_report is empty".to_owned()));
+        }
+        if self.light_recalc && self.light_report.is_none() {
+            return Err(ConfigError::Invalid(
+                "light_recalc is on but light_report is not set".to_owned(),
+            ));
+        }
+        if self.light_budget_cells == 0 {
+            return Err(ConfigError::Invalid(
+                "light_budget_cells must be positive".to_owned(),
+            ));
         }
         if self
             .world_dir
@@ -795,6 +848,60 @@ simulation_distance = 4
 "#;
         let config: ServerConfig = toml::from_str(&text).expect("valid toml");
         assert!(matches!(config.validate(), Err(ConfigError::Invalid(_))));
+    }
+
+    #[test]
+    fn light_recalc_is_off_and_the_budget_has_a_default() {
+        let config: ServerConfig = toml::from_str(&example_toml()).expect("valid toml");
+        assert!(
+            !config.light_recalc,
+            "off by default (the owner's decision)"
+        );
+        assert_eq!(config.light_report, None);
+        assert_eq!(config.light_budget_cells, DEFAULT_LIGHT_BUDGET_CELLS);
+        config
+            .validate()
+            .expect("valid: the report is only needed when on");
+    }
+
+    #[test]
+    fn light_recalc_refuses_a_missing_report_and_a_zero_budget() {
+        let without_report = example_toml()
+            + r#"light_recalc = true
+"#;
+        let config: ServerConfig = toml::from_str(&without_report).expect("valid toml");
+        assert!(
+            matches!(config.validate(), Err(ConfigError::Invalid(message)) if message.contains("light_report")),
+            "on without a report must be refused by name"
+        );
+
+        let zero_budget = example_toml()
+            + r#"light_report = "generated/reports/lightprops.json"
+light_recalc = true
+light_budget_cells = 0
+"#;
+        let config: ServerConfig = toml::from_str(&zero_budget).expect("valid toml");
+        assert!(
+            matches!(config.validate(), Err(ConfigError::Invalid(message)) if message.contains("light_budget_cells")),
+            "zero cells per step must be refused"
+        );
+    }
+
+    #[test]
+    fn light_settings_parse_when_consistent() {
+        let text = example_toml()
+            + r#"light_report = "generated/reports/lightprops.json"
+light_recalc = true
+light_budget_cells = 2048
+"#;
+        let config: ServerConfig = toml::from_str(&text).expect("valid toml");
+        config.validate().expect("consistent settings");
+        assert!(config.light_recalc);
+        assert_eq!(
+            config.light_report.as_deref(),
+            Some("generated/reports/lightprops.json")
+        );
+        assert_eq!(config.light_budget_cells, 2048);
     }
 
     #[test]
