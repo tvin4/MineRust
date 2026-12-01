@@ -8,14 +8,23 @@
 //!
 //! The rules come from `reports/lightprops.json` (see [`data::LightProps`]):
 //! light enters a cell only when the state is `permeable`, loses
-//! `1 + dampening` per step and starts at the state's `emission`. The
-//! propagation is the classic two-queue removal/addition walk:
+//! `max(1, dampening)` per step and starts at the state's `emission`. Sky
+//! light (stage 2, Шаг 34c) is seeded from the world top at level 15 and
+//! keeps 15 while it goes **down** into a state that propagates sky; every
+//! other step loses `max(1, dampening)` too. The propagation is the classic
+//! two-queue removal/addition walk:
 //!
 //! * removal clears every cell that was lit through the edited cell and
 //!   collects the brighter border as re-light seeds (a cleared source is
 //!   re-seeded at its own emission);
 //! * addition grows light back from the new emission, the collected border
 //!   and (when nothing was removed) the lit neighbours of the opened cell.
+//!
+//! **Sky downward.** A 15-column keeps its level through sky-propagating
+//! states, so a roof placed over it does not clear the cells below with the
+//! strict `<` rule of block light: sky removal clears the cell **directly
+//! below** at an equal level as well. A real lateral source re-adds it in the
+//! same job, so this only removes the vertical support the roof took away.
 //!
 //! **Cross-chunk (Шаг 33b).** A job holds the immutable snapshot it started
 //! from plus a working set of the chunks it edits. The walk is in world
@@ -24,9 +33,6 @@
 //! snapshot; the first write promotes it into the working set. A neighbour
 //! that is not in the snapshot at all is the edge of the ready zone: the walk
 //! stops there and counts an `edge_hits` marker.
-//!
-//! Sky light (stage 2) is still out of scope; both boundaries are marked in
-//! `docs/LIGHT-M5-PLAN.md`.
 //!
 //! SOURCE: the per-state numbers are `reports/lightprops.json` (30a.4); the
 //! 1/2/4/8 falloff 14/13/11/7 and the opaque-neighbour result 0/11/9/5 are
@@ -62,8 +68,10 @@ impl Pos {
 pub struct LightRun {
     /// Queue entries processed (the budget unit).
     pub cells: usize,
-    /// Cells whose block-light nibble changed.
+    /// Cells whose block-light or sky-light nibble changed.
     pub changed: usize,
+    /// Cells whose sky-light nibble changed (a subset of `changed`).
+    pub sky_changed: usize,
 }
 
 /// A resumable block-light relight over one or more chunks (Шаг 33b).
@@ -82,7 +90,10 @@ pub struct LightJob {
     working: HashMap<(i32, i32), LevelChunkWithLight>,
     remove: VecDeque<Pos>,
     add: VecDeque<Pos>,
+    remove_sky: VecDeque<Pos>,
+    add_sky: VecDeque<Pos>,
     changed: usize,
+    sky_changed: usize,
     /// Cross-border cells the walk could not enter because their chunk is not
     /// in the ready snapshot (the edge of the loaded zone).
     edge_hits: usize,
@@ -96,7 +107,10 @@ impl LightJob {
             working: HashMap::new(),
             remove: VecDeque::new(),
             add: VecDeque::new(),
+            remove_sky: VecDeque::new(),
+            add_sky: VecDeque::new(),
             changed: 0,
+            sky_changed: 0,
             edge_hits: 0,
         }
     }
@@ -118,12 +132,20 @@ impl LightJob {
 
     /// Whether both queues are empty: no further step will change light.
     pub fn done(&self) -> bool {
-        self.remove.is_empty() && self.add.is_empty()
+        self.remove.is_empty()
+            && self.add.is_empty()
+            && self.remove_sky.is_empty()
+            && self.add_sky.is_empty()
     }
 
     /// Cells whose light this job changed so far.
     pub fn changed(&self) -> usize {
         self.changed
+    }
+
+    /// Cells whose sky light this job changed so far.
+    pub fn sky_changed(&self) -> usize {
+        self.sky_changed
     }
 
     /// Cross-border cells skipped because their chunk is outside the ready
@@ -142,11 +164,22 @@ impl LightJob {
             } else if let Some(pos) = self.add.pop_front() {
                 run.cells += 1;
                 run.changed += self.step_add(props, pos);
+            } else if let Some(pos) = self.remove_sky.pop_front() {
+                run.cells += 1;
+                let changed = self.step_remove_sky(props, pos);
+                run.changed += changed;
+                run.sky_changed += changed;
+            } else if let Some(pos) = self.add_sky.pop_front() {
+                run.cells += 1;
+                let changed = self.step_add_sky(props, pos);
+                run.changed += changed;
+                run.sky_changed += changed;
             } else {
                 break;
             }
         }
         self.changed += run.changed;
+        self.sky_changed += run.sky_changed;
         run
     }
 
@@ -157,6 +190,9 @@ impl LightJob {
     /// (air, stone, ...) are skipped without scanning their 4096 cells.
     pub fn seed_full_chunk(&mut self, mut chunk: LevelChunkWithLight, props: &LightProps) {
         for array in &mut chunk.light.block_arrays {
+            array.fill(0);
+        }
+        for array in &mut chunk.light.sky_arrays {
             array.fill(0);
         }
         let (chunk_x, chunk_z) = (chunk.chunk_x, chunk.chunk_z);
@@ -180,6 +216,33 @@ impl LightJob {
                 seeds.push(((cell & 15) as i32, y, ((cell >> 4) & 15) as i32, emission));
             }
         }
+        // Sky (Шаг 34c.2): the world top above y=319 is 15 everywhere, so one
+        // seed per column at the top cell is enough. The walk applies the
+        // downward rule and spreads sideways into caves and under overhangs.
+        let mut sky_seeds: Vec<(i32, i32, i32, u8)> = Vec::new();
+        if let Some(top_slot) = chunk.sections.len().checked_sub(1) {
+            let top_y = (crate::store::MIN_SECTION_Y + top_slot as i32) * 16 + 15;
+            for local_x in 0..16_i32 {
+                for local_z in 0..16_i32 {
+                    let Some(section) = chunk.sections.get(top_slot) else {
+                        continue;
+                    };
+                    let Some(state) = container_state(
+                        &section.blocks,
+                        crate::store::cell_index(local_x, top_y, local_z),
+                    ) else {
+                        continue;
+                    };
+                    if !props.permeable(state).unwrap_or(false) {
+                        continue;
+                    }
+                    let level = sky_seed_level(props, state);
+                    if level > 0 {
+                        sky_seeds.push((local_x, top_y, local_z, level));
+                    }
+                }
+            }
+        }
         self.working.insert((chunk_x, chunk_z), chunk);
         for (local_x, y, local_z, emission) in seeds {
             let x = chunk_x * 16 + local_x;
@@ -187,6 +250,14 @@ impl LightJob {
             self.set_light_at(x, y, z, emission);
             self.changed += 1;
             self.add.push_back(Pos::new(x, y, z, emission));
+        }
+        for (local_x, y, local_z, level) in sky_seeds {
+            let x = chunk_x * 16 + local_x;
+            let z = chunk_z * 16 + local_z;
+            self.set_sky_light_at(x, y, z, level);
+            self.changed += 1;
+            self.sky_changed += 1;
+            self.add_sky.push_back(Pos::new(x, y, z, level));
         }
     }
 
@@ -219,6 +290,7 @@ impl LightJob {
             return Err(Box::new(chunk));
         };
         let old_level = block_light_nibble(&chunk.light, slot, cell);
+        let old_sky = sky_light_nibble(&chunk.light, slot, cell);
         let (chunk_x, chunk_z) = (chunk.chunk_x, chunk.chunk_z);
         self.working.insert((chunk_x, chunk_z), chunk);
 
@@ -244,6 +316,23 @@ impl LightJob {
         }
         if emission > 0 {
             self.add.push_back(Pos::new(x, y, z, emission));
+        }
+        // Sky (Шаг 34c.2): the same two-queue shape, with no emission. The
+        // payload still holds the pre-edit nibble, so the old contribution is
+        // removed; an opened dark cell pulls light in from its neighbours.
+        if old_sky > 0 {
+            self.set_sky_light_at(x, y, z, 0);
+            self.changed += 1;
+            self.sky_changed += 1;
+            self.remove_sky.push_back(Pos::new(x, y, z, old_sky));
+        } else {
+            for (nx, ny, nz) in neighbours(Pos::new(x, y, z, 0)) {
+                if let Some(level) = self.sky_light_at(nx, ny, nz) {
+                    if level > 0 {
+                        self.add_sky.push_back(Pos::new(nx, ny, nz, level));
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -299,13 +388,82 @@ impl LightJob {
             if !props.permeable(state).unwrap_or(false) {
                 continue;
             }
-            let loss = props.dampening(state).unwrap_or(15).saturating_add(1);
+            let loss = props.dampening(state).unwrap_or(15).max(1);
             let target = pos.level.saturating_sub(loss);
             if target > self.light_at(x, y, z).unwrap_or(0) {
                 self.set_light_at(x, y, z, target);
                 changed += 1;
                 if target > 1 {
                     self.add.push_back(Pos::new(x, y, z, target));
+                }
+            }
+        }
+        changed
+    }
+
+    /// One sky removal step. Unlike block light, the cell **directly below**
+    /// is cleared at an equal level too: a 15-column supports the cell below
+    /// through the downward shortcut, so a roof over it takes that support
+    /// away even though both nibbles are 15 (see the module docs).
+    fn step_remove_sky(&mut self, _props: &LightProps, pos: Pos) -> usize {
+        let mut changed = 0;
+        for (dx, dy, dz) in OFFSETS {
+            let (x, y, z) = (pos.x + dx, pos.y + dy, pos.z + dz);
+            if section_index(y).is_err() {
+                continue;
+            }
+            let Some(level) = self.sky_light_at(x, y, z) else {
+                self.edge_hits += 1;
+                continue;
+            };
+            if level == 0 {
+                continue;
+            }
+            let clears = if dy == -1 {
+                level <= pos.level
+            } else {
+                level < pos.level
+            };
+            if clears {
+                self.set_sky_light_at(x, y, z, 0);
+                changed += 1;
+                self.remove_sky.push_back(Pos::new(x, y, z, level));
+            } else {
+                // The border keeps its level; it becomes a new seed.
+                self.add_sky.push_back(Pos::new(x, y, z, level));
+            }
+        }
+        changed
+    }
+
+    /// One sky addition step. Straight down from level 15 through a state
+    /// that propagates sky keeps 15 (the vanilla downward shortcut); every
+    /// other step loses `max(1, dampening)`.
+    fn step_add_sky(&mut self, props: &LightProps, pos: Pos) -> usize {
+        let mut changed = 0;
+        for (dx, dy, dz) in OFFSETS {
+            let (x, y, z) = (pos.x + dx, pos.y + dy, pos.z + dz);
+            if section_index(y).is_err() {
+                continue;
+            }
+            let Some(state) = self.state_at(x, y, z) else {
+                self.edge_hits += 1;
+                continue;
+            };
+            if !props.permeable(state).unwrap_or(false) {
+                continue;
+            }
+            let loss = if dy == -1 && pos.level == 15 && propagates_sky(props, state) {
+                0
+            } else {
+                props.dampening(state).unwrap_or(15).max(1)
+            };
+            let target = pos.level.saturating_sub(loss);
+            if target > self.sky_light_at(x, y, z).unwrap_or(0) {
+                self.set_sky_light_at(x, y, z, target);
+                changed += 1;
+                if target > 1 {
+                    self.add_sky.push_back(Pos::new(x, y, z, target));
                 }
             }
         }
@@ -352,6 +510,15 @@ impl LightJob {
         Some(block_light_nibble(&chunk.light, slot, cell_index(x, y, z)))
     }
 
+    fn sky_light_at(&self, x: i32, y: i32, z: i32) -> Option<u8> {
+        let slot = section_index(y).ok()?;
+        let chunk = self.chunk_payload(x >> 4, z >> 4)?;
+        if slot >= chunk.sections.len() {
+            return None;
+        }
+        Some(sky_light_nibble(&chunk.light, slot, cell_index(x, y, z)))
+    }
+
     fn set_light_at(&mut self, x: i32, y: i32, z: i32, value: u8) {
         let Ok(slot) = section_index(y) else {
             return;
@@ -363,6 +530,19 @@ impl LightJob {
             return;
         }
         set_block_light_nibble(&mut chunk.light, slot, cell_index(x, y, z), value);
+    }
+
+    fn set_sky_light_at(&mut self, x: i32, y: i32, z: i32, value: u8) {
+        let Ok(slot) = section_index(y) else {
+            return;
+        };
+        let Some(chunk) = self.chunk_mut(x >> 4, z >> 4) else {
+            return;
+        };
+        if slot >= chunk.sections.len() {
+            return;
+        }
+        set_sky_light_nibble(&mut chunk.light, slot, cell_index(x, y, z), value);
     }
 }
 
@@ -513,6 +693,37 @@ fn set_nibble(
     *byte = (*byte & !(0x0F << shift)) | ((value & 0x0F) << shift);
 }
 
+/// The six axial direction offsets shared by the sky walk.
+const OFFSETS: [(i32, i32, i32); 6] = [
+    (1, 0, 0),
+    (-1, 0, 0),
+    (0, 1, 0),
+    (0, -1, 0),
+    (0, 0, 1),
+    (0, 0, -1),
+];
+
+/// Whether a column of `state` stays fully open to the sky.
+///
+/// The report writes `propagatesSky` for every state; a report without it
+/// (an old fixture) falls back to the report's own invariant
+/// `propagatesSky == (dampening == 0)`.
+fn propagates_sky(props: &LightProps, state: i32) -> bool {
+    props
+        .propagates_sky(state)
+        .unwrap_or_else(|| props.dampening(state) == Some(0))
+}
+
+/// The level a top-of-world cell holds: 15 for a sky-propagating state,
+/// otherwise 15 minus its first downward step.
+fn sky_seed_level(props: &LightProps, state: i32) -> u8 {
+    if propagates_sky(props, state) {
+        15
+    } else {
+        15_u8.saturating_sub(props.dampening(state).unwrap_or(15).max(1))
+    }
+}
+
 /// The six axial neighbours of `pos` in world coordinates. The chunk always
 /// carries the 24 template slots (Y −64..319), so the caller bounds `y`
 /// through [`section_index`]; `x`/`z` may cross a chunk border.
@@ -555,21 +766,33 @@ mod tests {
     const AIR: i32 = 0;
     const STONE: i32 = 1;
     const GLOWSTONE: i32 = 2;
+    const WATER: i32 = 3;
+    const LEAVES: i32 = 4;
+    const GLASS: i32 = 5;
+    const ICE: i32 = 6;
 
     fn blocks() -> BlockStates {
         let report = r#"{
             "minecraft:air": {"states": [{"id": 0, "default": true}]},
             "minecraft:stone": {"states": [{"id": 1, "default": true}]},
-            "minecraft:glowstone": {"states": [{"id": 2, "default": true}]}
+            "minecraft:glowstone": {"states": [{"id": 2, "default": true}]},
+            "minecraft:water": {"states": [{"id": 3, "default": true}]},
+            "minecraft:oak_leaves": {"states": [{"id": 4, "default": true}]},
+            "minecraft:glass": {"states": [{"id": 5, "default": true}]},
+            "minecraft:ice": {"states": [{"id": 6, "default": true}]}
         }"#;
         BlockStates::parse(report, "test".to_owned()).expect("valid blocks report")
     }
 
     fn props() -> LightProps {
         let report = r#"{"statesById": {
-            "0": {"emission": 0, "dampening": 0, "permeable": true},
-            "1": {"emission": 0, "dampening": 15, "permeable": false},
-            "2": {"emission": 15, "dampening": 15, "permeable": false}
+            "0": {"emission": 0, "dampening": 0, "permeable": true, "propagatesSky": true},
+            "1": {"emission": 0, "dampening": 15, "permeable": false, "propagatesSky": false},
+            "2": {"emission": 15, "dampening": 15, "permeable": false, "propagatesSky": false},
+            "3": {"emission": 0, "dampening": 1, "permeable": true, "propagatesSky": false},
+            "4": {"emission": 0, "dampening": 1, "permeable": true, "propagatesSky": false},
+            "5": {"emission": 0, "dampening": 0, "permeable": true, "propagatesSky": true},
+            "6": {"emission": 0, "dampening": 1, "permeable": true, "propagatesSky": false}
         }}"#;
         LightProps::parse(report, "test".to_owned()).expect("valid light report")
     }
@@ -904,5 +1127,201 @@ mod tests {
         assert_eq!(level(&lit, 14, 64, 8), Some(14));
         assert!(lit.edge_hits() > 0, "the missing neighbour is marked");
         assert!(lit.chunk(1, 0).is_none(), "no payload outside the zone");
+    }
+
+    /// The sky light a job left at a world cell.
+    fn sky(job: &LightJob, x: i32, y: i32, z: i32) -> Option<u8> {
+        job.chunk_payload(x >> 4, z >> 4)
+            .and_then(|chunk| sky_light_at(chunk, x, y, z))
+    }
+
+    /// A chunk carrying `edits` as its block state, fully relit.
+    fn relit(
+        mut chunk: LevelChunkWithLight,
+        edits: &[(i32, i32, i32, i32)],
+        budget: usize,
+    ) -> LightJob {
+        for &(x, y, z, state) in edits {
+            put(&mut chunk, x, y, z, state);
+        }
+        let base = world(vec![chunk_at(chunk.chunk_x, chunk.chunk_z)]);
+        finish(full_relight(base, chunk, &props()), budget)
+    }
+
+    #[test]
+    fn an_open_column_is_fifteen_to_the_bottom() {
+        let lit = relit(chunk_at(0, 0), &[(8, 200, 8, STONE)], 1_000_000);
+        assert_eq!(sky(&lit, 8, 319, 8), Some(15), "the world top");
+        assert_eq!(sky(&lit, 8, 201, 8), Some(15), "above the platform");
+        assert_eq!(sky(&lit, 8, 200, 8), Some(0), "the platform itself");
+    }
+
+    #[test]
+    fn a_roof_takes_the_column_under_it_down_to_the_side_level() {
+        // The equal-level downward support of a 15-column must be removed,
+        // otherwise the cell under the roof would stay 15 (live S27b A).
+        let open = relit(chunk_at(0, 0), &[], 1_000_000);
+        let covered = edit(
+            vec![only_chunk(&open, 0, 0).clone()],
+            8,
+            202,
+            8,
+            STONE,
+            1_000_000,
+        );
+        assert_eq!(sky(&covered, 8, 202, 8), Some(0), "the roof");
+        assert_eq!(
+            sky(&covered, 8, 201, 8),
+            Some(14),
+            "lateral 15 through one step"
+        );
+        assert_eq!(sky(&covered, 8, 203, 8), Some(15), "above the roof");
+
+        let opened = edit(
+            vec![only_chunk(&covered, 0, 0).clone()],
+            8,
+            202,
+            8,
+            AIR,
+            1_000_000,
+        );
+        assert_eq!(sky(&opened, 8, 201, 8), Some(15), "the column is back");
+    }
+
+    #[test]
+    fn a_shaft_carries_fifteen_to_the_cells_below() {
+        let mut edits = Vec::new();
+        for x in 6..=10 {
+            for z in 6..=10 {
+                if (x, z) != (8, 8) {
+                    edits.push((x, 202, z, STONE));
+                }
+            }
+        }
+        let lit = relit(chunk_at(0, 0), &edits, 1_000_000);
+        assert_eq!(sky(&lit, 8, 202, 8), Some(15), "the shaft cell");
+        assert_eq!(sky(&lit, 8, 201, 8), Some(15), "straight down");
+        assert_eq!(sky(&lit, 8, 150, 8), Some(15), "to the chunk bottom");
+        assert_eq!(sky(&lit, 9, 201, 8), Some(14), "one step from the shaft");
+    }
+
+    #[test]
+    fn a_side_opening_falls_off_like_the_vanilla_s27b_values() {
+        // Chamber C: floor y=200, air y=201 x=2..10 z=2..4, roof y=202
+        // x=1..10, west wall x=1 and side walls z=1/5; east x=11 is open.
+        let mut edits = Vec::new();
+        for x in 1..=11 {
+            for z in 1..=5 {
+                edits.push((x, 200, z, STONE));
+            }
+        }
+        for x in 1..=10 {
+            for z in 1..=5 {
+                edits.push((x, 202, z, STONE));
+            }
+        }
+        for z in 1..=5 {
+            edits.push((1, 201, z, STONE));
+        }
+        for x in 1..=10 {
+            edits.push((x, 201, 1, STONE));
+            edits.push((x, 201, 5, STONE));
+        }
+        let lit = relit(chunk_at(0, 0), &edits, 1_000_000);
+        assert_eq!(sky(&lit, 11, 201, 3), Some(15), "the opening");
+        assert_eq!(sky(&lit, 10, 201, 3), Some(14), "c_1");
+        assert_eq!(sky(&lit, 9, 201, 3), Some(13), "c_2");
+        assert_eq!(sky(&lit, 7, 201, 3), Some(11), "c_4");
+        assert_eq!(sky(&lit, 5, 201, 3), Some(9), "c_6");
+        assert_eq!(sky(&lit, 3, 201, 3), Some(7), "c_8");
+    }
+
+    #[test]
+    fn a_water_column_falls_off_by_one_per_cell() {
+        // The D chamber: a 3x3 stone tube with water in the centre at y=201..204.
+        let mut edits = Vec::new();
+        for y in 200..=204 {
+            for x in 7..=9 {
+                for z in 7..=9 {
+                    edits.push((x, y, z, STONE));
+                }
+            }
+            if y >= 201 {
+                edits.push((8, y, 8, WATER));
+            }
+        }
+        let lit = relit(chunk_at(0, 0), &edits, 1_000_000);
+        assert_eq!(sky(&lit, 8, 201, 8), Some(11));
+        assert_eq!(sky(&lit, 8, 202, 8), Some(12));
+        assert_eq!(sky(&lit, 8, 203, 8), Some(13));
+        assert_eq!(sky(&lit, 8, 204, 8), Some(14));
+        assert_eq!(sky(&lit, 8, 205, 8), Some(15));
+    }
+
+    #[test]
+    fn leaves_and_ice_lose_one_at_the_first_cell_and_one_below() {
+        // The D chamber: only the centre column is open, so the side light of
+        // the open air cannot hide the vertical falloff.
+        fn capped(centre: i32) -> LightJob {
+            let mut edits = Vec::new();
+            for x in 7..=9 {
+                for z in 7..=9 {
+                    edits.push((x, 202, z, STONE));
+                }
+            }
+            for (x, z) in [(7, 8), (9, 8), (8, 7), (8, 9)] {
+                edits.push((x, 201, z, STONE));
+            }
+            edits.push((8, 202, 8, centre));
+            relit(chunk_at(0, 0), &edits, 1_000_000)
+        }
+
+        let leaves = capped(LEAVES);
+        assert_eq!(sky(&leaves, 8, 202, 8), Some(14));
+        assert_eq!(sky(&leaves, 8, 201, 8), Some(13));
+
+        let ice = capped(ICE);
+        assert_eq!(sky(&ice, 8, 202, 8), Some(14));
+        assert_eq!(sky(&ice, 8, 201, 8), Some(13));
+
+        let glass = capped(GLASS);
+        assert_eq!(sky(&glass, 8, 202, 8), Some(15), "glass keeps the column");
+        assert_eq!(sky(&glass, 8, 201, 8), Some(15));
+    }
+
+    #[test]
+    fn sky_crosses_the_chunk_border_into_a_neighbour() {
+        // A roof over both chunks with one hole in the second chunk: the dark
+        // cells of chunk (0, 0) are lit only through the border.
+        let mut left = chunk_at(0, 0);
+        let mut right = chunk_at(1, 0);
+        for x in 10..=15 {
+            for z in 6..=10 {
+                put(&mut left, x, 202, z, STONE);
+            }
+        }
+        for x in 16..=20 {
+            for z in 6..=10 {
+                if (x, z) != (16, 8) {
+                    put(&mut right, x, 202, z, STONE);
+                }
+            }
+        }
+        let base = world(vec![chunk_at(0, 0), chunk_at(1, 0)]);
+        let mut job = full_relight(Arc::clone(&base), left, &props());
+        job.seed_full_chunk(right, &props());
+        let lit = finish(job, 1_000_000);
+        assert_eq!(sky(&lit, 16, 202, 8), Some(15), "the hole");
+        assert_eq!(sky(&lit, 15, 201, 8), Some(14), "one step across");
+        assert_eq!(sky(&lit, 14, 201, 8), Some(13), "two steps across");
+        assert!(lit.chunk(0, 0).is_some(), "the border wrote chunk (0, 0)");
+    }
+
+    #[test]
+    fn a_tiny_sky_budget_gives_the_same_final_sky() {
+        let one = relit(chunk_at(0, 0), &[(8, 200, 8, STONE)], 1);
+        let many = relit(chunk_at(0, 0), &[(8, 200, 8, STONE)], 1_000_000);
+        assert_eq!(sky(&one, 8, 201, 8), sky(&many, 8, 201, 8));
+        assert_eq!(sky(&one, 8, 319, 8), sky(&many, 8, 319, 8));
     }
 }

@@ -1384,6 +1384,37 @@ mod tests {
         assert_eq!(store.block_light(12, 64, 8), Some(7));
     }
 
+    /// Fills the whole payload with one sky level (a stand-in for a chunk whose
+    /// stored sky light is already the open-sky value).
+    fn fill_sky(chunk: &mut LevelChunkWithLight, level: u8) {
+        for y in -64..320 {
+            let slot = section_index(y).expect("inside the payload");
+            for z in 0..16 {
+                for x in 0..16 {
+                    light::set_sky_light_nibble(&mut chunk.light, slot, cell_index(x, y, z), level);
+                }
+            }
+        }
+    }
+
+    /// Placing a roof through the store clears the sky below it and keeps the
+    /// column above; breaking it restores 15 (34c.2 wiring through the store).
+    #[test]
+    fn a_roof_edit_changes_sky_light_in_the_store() {
+        let mut chunk = test_chunk(0, 0);
+        fill_sky(&mut chunk, 15);
+        let store = store_with(vec![chunk]).with_light(test_light(), 1_000_000);
+        assert_eq!(store.sky_light(8, 201, 8), Some(15));
+
+        store.set_block(8, 202, 8, 1).expect("writable");
+        assert_eq!(store.sky_light(8, 202, 8), Some(0), "the roof");
+        assert_eq!(store.sky_light(8, 201, 8), Some(14), "lateral step");
+        assert_eq!(store.sky_light(8, 203, 8), Some(15), "above the roof");
+
+        store.set_block(8, 202, 8, 0).expect("writable");
+        assert_eq!(store.sky_light(8, 201, 8), Some(15), "the column is back");
+    }
+
     /// The sky light the payload carries is readable through the store without
     /// any recalculation (34c.1 smoke: seven stored values stay as they are).
     #[test]
