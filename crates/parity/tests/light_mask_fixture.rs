@@ -36,7 +36,10 @@ const FIXTURE: &str = include_str!("fixtures/light_masks.json");
 /// Decodes a hex mask string into bytes.
 fn hex_bytes(text: &str) -> Vec<u8> {
     let text = text.trim();
-    assert!(text.len().is_multiple_of(2), "hex mask has an odd length: {text}");
+    assert!(
+        text.len().is_multiple_of(2),
+        "hex mask has an odd length: {text}"
+    );
     (0..text.len() / 2)
         .map(|i| u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).expect("hex mask"))
         .collect()

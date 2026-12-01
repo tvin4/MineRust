@@ -83,7 +83,16 @@ param(
 	[string[]]$Cases = @(),
 	# Rebuild server/mcproxy/trace-dump before running; without it the runner
 	# refuses binaries older than the newest crates\**\*.rs source file.
-	[switch]$Build
+	[switch]$Build,
+	# Step 30a.3/30a.4: the live light probe. `-LightPoints` is the JSON file
+	# of cells the `light` command reads (tools/testclient/step30-light-points.json);
+	# `-LightPropsPath` makes the same in-world client export the block-state
+	# light properties there (the stage-1 block-light input, outside git).
+	[string]$LightPoints = '',
+	[string]$LightPropsPath = '',
+	# Step 30a.1: apply the golden gamerules to the vanilla stand right after
+	# it reports Done (random ticks off, no mob spawning, immediate respawn).
+	[switch]$VanillaGamerules
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -149,7 +158,10 @@ function Assert-RunnerBinaries {
 		if ($LASTEXITCODE -ne 0) { throw 'cargo build -p parity (mcproxy, trace-dump) failed' }
 		return
 	}
+	# Examples, tests and benches are separate targets: editing them does not
+	# make server/mcproxy/trace-dump stale, so they must not trigger -Build.
 	$newest = Get-ChildItem -LiteralPath (Join-Path $script:repoRoot 'crates') -Recurse -File -Filter '*.rs' |
+		Where-Object { $_.FullName -notmatch '\\(examples|tests|benches)\\' } |
 		Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
 	foreach ($exe in $Exes) {
 		if (-not (Test-Path -LiteralPath $exe)) { throw "missing $exe; run with -Build" }
@@ -1188,6 +1200,33 @@ function Wait-ObserverChunksStable {
 		loadedChunks = $last
 		reads = $reads
 	}
+}
+
+# Step 30a: a freshly joined client keeps the "Loading terrain" screen up for
+# a while after the chunk count settles. Key bindings are ignored while a
+# screen is open (`Minecraft.tick` only runs `handleKeybinds` with no screen),
+# so the first placement cases silently did nothing (observed in
+# step30-live-r1: the first six S17 cases placed air, later ones worked).
+# `mouseGrabbed` is the observable "no screen" signal the mod reports.
+function Wait-ClientPlayable {
+	param([int]$Port, [int]$TimeoutSec = 60)
+	$deadline = (Get-Date).AddSeconds($TimeoutSec)
+	$last = $null
+	$reads = 0
+	while ((Get-Date) -lt $deadline) {
+		$reads++
+		try {
+			$response = Invoke-TestCmd $Port (New-ObserveCmd 'playable-gate') 5000
+			if ($response.ok -and $response.result.PSObject.Properties['mouseGrabbed']) {
+				$last = $response.result
+				if ($last.inGame -and $last.mouseGrabbed -eq $true) {
+					return [PSCustomObject]@{ playable = $true; reads = $reads; last = $last }
+				}
+			}
+		} catch { }
+		Start-Sleep -Milliseconds 200
+	}
+	return [PSCustomObject]@{ playable = $false; reads = $reads; last = $last }
 }
 
 # --- S22: teleport and client-observed chunk streaming diagnostics ---------
@@ -4095,6 +4134,9 @@ function Invoke-S17 {
 	$launchA = Start-Client $nickA $portA $watermark
 	$null = Start-Client $nickB $portB (Get-Date)
 	$null = Wait-ObserverChunksStable $portB 30
+	$playable = Wait-ClientPlayable $portA 60
+	Add-Check $Result 'S17: the loading screen is gone before the cases' $playable.playable `
+		("mouse grabbed after {0} read(s), inGame={1}" -f $playable.reads, $(if ($null -ne $playable.last) { $playable.last.inGame } else { 'none' }))
 	if ($ours) {
 		# Our server has no console: creative mode comes from the generated
 		# config (-OursGameMode 1) and the fixtures from -OursDevGeometry.
@@ -4840,6 +4882,9 @@ function Invoke-S26b {
 	$null = Start-Client $nickA $portA $watermark
 	$null = Start-Client $nickB $portB (Get-Date)
 	$null = Wait-ObserverChunksStable $portB 30
+	$playable = Wait-ClientPlayable $portA 60
+	Add-Check $Result 'S26b: the loading screen is gone before the cases' $playable.playable `
+		("mouse grabbed after {0} read(s), inGame={1}" -f $playable.reads, $(if ($null -ne $playable.last) { $playable.last.inGame } else { 'none' }))
 	if ($ours) {
 		$mode = (Invoke-TestCmd $portA (New-ObserveCmd 's26b-mode')).result.gameMode
 		Add-Check $Result 'S26b ours: A is in creative' ($mode -eq 'creative') "mode=$mode"
@@ -5719,6 +5764,64 @@ function Invoke-S21 {
 				$level, $marks.Count, $aTrace.Name, $bTrace.Name))
 }
 
+# Step 30a.3/30a.4: read the light of the chosen cells with the mod's `light`
+# command on the connected client, and optionally export the block-state light
+# properties from the same in-world client. The readings go to
+# `<RunDir>\step30-light.json` so the live runner can compare the vanilla and
+# ours targets point by point.
+function Invoke-Step30Light {
+	param($Cfg, $Result)
+	$prefix = if ($isVanilla) { 'Step30-light' } else { 'Step30-light ours' }
+	if (-not $LightPoints -or -not (Test-Path -LiteralPath $LightPoints)) {
+		Add-Check $Result ("{0}: the light points file is present" -f $prefix) $false `
+			("-LightPoints = '{0}'" -f $LightPoints)
+		return
+	}
+	$document = Get-Content -LiteralPath $LightPoints -Raw | ConvertFrom-Json
+	$points = @($document.points)
+	if ($points.Count -lt 7) {
+		Add-Check $Result ("{0}: the light points file carries the seven cells" -f $prefix) $false `
+			("points={0}" -f $points.Count)
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$wm = Get-Date
+	$null = Start-Client $nickA $portA $wm
+	Start-Sleep -Seconds 3
+	try {
+		$payload = ConvertTo-Json -InputObject $points -Depth 6 -Compress
+		$json = '{"id":"step30-light","cmd":"light","args":{"points":' + $payload + '}}'
+		$resp = Invoke-TestCmd $portA $json 20000
+		Add-Check $Result ("{0}: the light command answered" -f $prefix) ([bool]$resp.ok) `
+			("error={0}" -f $resp.error)
+		$readings = @($resp.result.points)
+		Add-Check $Result ("{0}: every point has a reading" -f $prefix) ($readings.Count -eq $points.Count) `
+			("readings={0} points={1}" -f $readings.Count, $points.Count)
+		$out = Join-Path $RunDir 'step30-light.json'
+		[PSCustomObject]@{
+			target     = $Target
+			pointsFile = $LightPoints
+			readings   = $readings
+		} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $out -Encoding utf8
+		$script:s7Facts.Add(("Step30 light: {0} reading(s) -> {1}" -f $readings.Count, $out)) | Out-Null
+		if ($LightPropsPath) {
+			$escaped = $LightPropsPath.Replace('\', '\\')
+			$propsJson = '{"id":"step30-lightprops","cmd":"lightprops","args":{"path":"' + $escaped + '"}}'
+			$props = Invoke-TestCmd $portA $propsJson 60000
+			$exists = Test-Path -LiteralPath $LightPropsPath
+			$size = if ($exists) { (Get-Item -LiteralPath $LightPropsPath).Length } else { 0 }
+			Add-Check $Result ("{0}: lightprops wrote the report" -f $prefix) `
+				([bool]$props.ok -and $exists) `
+				("states={0} bytes={1} error={2} path={3}" -f $props.result.states, $size, $props.error, $LightPropsPath)
+			$script:s7Facts.Add(("Step30 lightprops: states={0} bytes={1} path={2}" -f `
+						$props.result.states, $size, $LightPropsPath)) | Out-Null
+		}
+	} finally {
+		try { $null = Invoke-TestCmd $portA (New-SessionCmd 'step30-light-off' 'disconnect') } catch { }
+	}
+}
+
 $scenarioDir = Join-Path $here 'scenarios'
 $allResults = @()
 try {
@@ -5729,7 +5832,11 @@ try {
 	# the previous run's teleport landing (inside a tree in run
 	# 2026-11-21_1253) and makes ours and vanilla start in different places.
 	$s22Requested = ($Scenarios -contains 's22')
-	if (-not $isVanilla -and (($Scenarios -contains 's13') -or ($Scenarios -contains 's13-stop') -or ($Scenarios -contains 's13-gamemode') -or $s16Requested -or $s22Requested)) {
+	# Step 30a.3: the light probe joins the same zone on both targets, so our
+	# server needs a fresh player save too - a shared save_dir would respawn the
+	# probe player wherever an earlier run left them, not at the template spawn.
+	$lightRequested = ($Scenarios -contains 'step30-light')
+	if (-not $isVanilla -and (($Scenarios -contains 's13') -or ($Scenarios -contains 's13-stop') -or ($Scenarios -contains 's13-gamemode') -or $s16Requested -or $s22Requested -or $lightRequested)) {
 		# РЁР°Рі 19a: the player save root lives inside the run directory. The
 		# gamemode variant reuses the directory of the preceding s13 run, so
 		# its file (with the patched mode) is still there.
@@ -5753,13 +5860,17 @@ try {
 			if (-not $OursSaveIgnoreWorldMismatch) { $OursSaveIgnoreWorldMismatch = 'false' }
 			if ($OursGameMode -lt 0) { $OursGameMode = 1 }
 		}
-		# Step 26b: every case places/toggles through the real use path, so our
-		# server needs the same creative mode the vanilla console grants.
-		if ($Scenarios -contains 's26b') {
-			if ($OursGameMode -lt 0) { $OursGameMode = 1 }
-		}
 		Write-Host ("save root: {0} (player autosave {1}, world autosave {2}, ignore mismatch '{3}')" -f `
 			$OursSaveDir, $OursAutosaveTicks, $OursWorldAutosaveTicks, $OursSaveIgnoreWorldMismatch)
+	}
+	# Step 26b/30a: every s26b and s17 case places or toggles through the real
+	# creative use path, so our server needs the same creative mode the vanilla
+	# console grants. Kept outside the per-run save-dir block above: that block
+	# only runs when s13/s16/s22/step30-light is requested, so running s26b or
+	# s17 alone used to leave game_mode unset and every placement was rejected
+	# in survival (step30-live-r1).
+	if (-not $isVanilla -and (($Scenarios -contains 's26b') -or ($Scenarios -contains 's17'))) {
+		if ($OursGameMode -lt 0) { $OursGameMode = 1 }
 	}
 	# Step 26a: S22 always needs the pad geometry on our server; default the
 	# path inside the run directory when the caller did not pass one.
@@ -5791,6 +5902,17 @@ try {
 				$producerArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-Scenarios') +
 					@($Scenarios) + @('-Target', 'vanilla', '-RunDir', $producerDir, '-GoldenDir', $GoldenDir)
 				if ($RefreshGolden) { $producerArgs += '-RefreshGolden' }
+				if ($VanillaGamerules) { $producerArgs += '-VanillaGamerules' }
+				# The vanilla stand is shared by this producer run, so the
+				# operator settings have to travel with it: s22 needs its
+				# opLevel/playerA to teleport the client, and without them the
+				# scenario check fails before the baseline is written.
+				if ($null -ne $VanillaOpsLevel -and $VanillaOpsLevel -ge 0) {
+					$producerArgs += @('-VanillaOpsLevel', ([string]$VanillaOpsLevel))
+				}
+				if ($VanillaOpsPlayer) {
+					$producerArgs += @('-VanillaOpsPlayer', $VanillaOpsPlayer)
+				}
 				if ($Release) { $producerArgs += '-Release' }
 				# A child process, not `& $PSCommandPath`: the producer ends
 				# with `exit`, which must not terminate this run.
@@ -5802,6 +5924,15 @@ try {
 		}
 	}
 	Start-Stand
+	if ($isVanilla -and $VanillaGamerules) {
+		# Step 30a.1: the live run's vanilla settings. The console is ready as
+		# soon as Start-Stand returns; the gamerules are logged as facts so the
+		# summary can show they were applied.
+		foreach ($rule in @('randomTickSpeed 0', 'doMobSpawning false', 'doImmediateRespawn true')) {
+			Invoke-VanillaConsole ("gamerule {0}" -f $rule) | Out-Null
+			$script:s7Facts.Add(("vanilla gamerule: {0}" -f $rule)) | Out-Null
+		}
+	}
 	foreach ($id in $Scenarios) {
 		# The scenario id in the file is authoritative: `s13-stop` must not be
 		# picked by a prefix filter for `s13`.
@@ -5858,6 +5989,7 @@ try {
 			's21-l2' { Invoke-S21 $cfg $result }
 			's21-l4' { Invoke-S21 $cfg $result }
 			's22' { Invoke-S22 $cfg $result }
+			'step30-light' { Invoke-Step30Light $cfg $result }
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}
 		Stop-ClientByName $cfg.playerA
@@ -5867,11 +5999,25 @@ try {
 		if (-not $OursOnly -and (Test-GoldenCapable $cfg.id)) {
 			$parts = Get-GoldenKeyForScenario $cfg.id
 			if ($isVanilla) {
-				$samplesName = Split-Path -Leaf (Get-GoldenArtifactPath $cfg.id $RunDir $traceDir)
-				$cap = Invoke-GoldenCapture -ScenarioId $cfg.id -GoldenDir $GoldenDir -RunDir $RunDir `
-					-TraceDir $traceDir -Target $Target -KeyParts $parts -SamplesName $samplesName -RefreshGolden:$RefreshGolden
-				Write-Host ("  golden: {0} {1}" -f $cap.status, $cap.path)
-				$script:s7Facts.Add(("golden {0}: {1} key={2}" -f $cfg.id, $cap.status, $parts.key)) | Out-Null
+				# Step 30a: a vanilla run whose own checks failed is not a
+				# reference. It used to be stored anyway, so a later ours run
+				# compared against a broken baseline (s17 in
+				# step30-live-r1: the client placed nothing and the artifact
+				# recorded air). Refuse to record it and name the failing
+				# checks instead.
+				if ($result.failed) {
+					$bad = @($result.checks | Where-Object { -not $_.pass } | Select-Object -First 5 |
+						ForEach-Object { $_.name })
+					$reason = "{0} check(s) failed: {1}" -f @($result.checks | Where-Object { -not $_.pass }).Count, ($bad -join '; ')
+					Write-Host ("  golden: the vanilla baseline was not recorded ({0})" -f $reason)
+					$script:s7Facts.Add(("golden {0}: not recorded ({1})" -f $cfg.id, $reason)) | Out-Null
+				} else {
+					$samplesName = Split-Path -Leaf (Get-GoldenArtifactPath $cfg.id $RunDir $traceDir)
+					$cap = Invoke-GoldenCapture -ScenarioId $cfg.id -GoldenDir $GoldenDir -RunDir $RunDir `
+						-TraceDir $traceDir -Target $Target -KeyParts $parts -SamplesName $samplesName -RefreshGolden:$RefreshGolden
+					Write-Host ("  golden: {0} {1}" -f $cap.status, $cap.path)
+					$script:s7Facts.Add(("golden {0}: {1} key={2}" -f $cfg.id, $cap.status, $parts.key)) | Out-Null
+				}
 			} else {
 				$cmp = Invoke-GoldenCompare -ScenarioId $cfg.id -GoldenDir $GoldenDir -RunDir $RunDir `
 					-TraceDir $traceDir -KeyParts $parts -Cases $Cases

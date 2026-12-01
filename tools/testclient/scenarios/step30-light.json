@@ -1,0 +1,9 @@
+{
+  "id": "step30-light",
+  "title": "live light probe at the step-30a.3 cells (step 30a)",
+  "playerA": "LightA",
+  "controlPortA": 25576,
+  "settleMs": 900,
+  "viewDistance": 10,
+  "notes": "Run with -Target vanilla and -Target ours (same -LightPoints file). Each run connects one client, reads the sky/block light of the cells with the mod's light command, writes <RunDir>\\step30-light.json and, when -LightPropsPath is set, exports the block-state light properties. The cells come from tools/testclient/step30-light-points.json (chosen from the vanilla recording by parity/examples/light_points.rs)."
+}

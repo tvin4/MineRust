@@ -1,0 +1,55 @@
+{
+  "chunks": 25,
+  "note": "Step-30a.3 light-probe cells: chosen from the vanilla recording by parity/examples/light_points.rs; numbers and reasons only.",
+  "points": [
+    {
+      "name": "open_sky",
+      "why": "surface 80, sky 15, block 0",
+      "x": 84,
+      "y": 81,
+      "z": -26
+    },
+    {
+      "name": "under_overhang",
+      "why": "ceiling 4 above, sky 1",
+      "x": 104,
+      "y": 138,
+      "z": -13
+    },
+    {
+      "name": "pit",
+      "why": "surface 140, neighbour surface 143",
+      "x": 104,
+      "y": 141,
+      "z": -26
+    },
+    {
+      "name": "cave_near_spawn",
+      "why": "surface 141, depth 142, ceiling 1",
+      "x": 104,
+      "y": -1,
+      "z": -23
+    },
+    {
+      "name": "pond",
+      "why": "water surface 62",
+      "x": 89,
+      "y": 63,
+      "z": -21
+    },
+    {
+      "name": "shadowed_slope",
+      "why": "surface 120, sky 14, sloped",
+      "x": 94,
+      "y": 121,
+      "z": -17
+    },
+    {
+      "name": "surface_above_cave",
+      "why": "surface 141, air pocket 142 below",
+      "x": 104,
+      "y": 142,
+      "z": -23
+    }
+  ]
+}
