@@ -97,6 +97,10 @@ CI runs the same checks on every push and pull request
 - `tools\run-server-vanilla.bat` — starts the official vanilla jar from
   `E:\MineRust-data\vanilla` (port 25566) for hand comparisons; it never
   creates or copies a world.
+- `tools\run-server-ops.bat` — like `run-server.bat`, but grants operator
+  level 2 to the players launched by `tools\run-two-clients.bat` (Alice and
+  Bob by default) through a generated `server-ops.toml`; use it to check
+  command autocomplete and Tab suggestions in a real client.
 - Live verification checklist for the tick: `docs/LIVE-CHECK-M4.1.md`.
 
 Milestone M1 covers the handshake/status flow only: the server answers server
