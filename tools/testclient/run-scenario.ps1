@@ -5764,6 +5764,151 @@ function Invoke-S21 {
 				$level, $marks.Count, $aTrace.Name, $bTrace.Name))
 }
 
+# --- S24-Tab (Шаг 32a): live tab completion on the real client path ---------
+function Invoke-S24Tab {
+	param($Cfg, $Result)
+	$prefix = if ($isVanilla) { 'S24-Tab' } else { 'S24-Tab ours' }
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$level = if ($Cfg.PSObject.Properties.Name -contains 'opLevel') { [int]$Cfg.opLevel } else { 0 }
+
+	if ($isVanilla) {
+		$runnerLevel = [Math]::Max(0, $VanillaOpsLevel)
+		Add-Check $Result ("{0}: the stand runs at operator level {1} for '{2}'" -f $prefix, $level, $nickA) `
+			($level -eq $runnerLevel -and $VanillaOpsPlayer -eq $nickA) `
+			("scenario={0} runner={1} opPlayer='{2}'" -f $level, $runnerLevel, $VanillaOpsPlayer)
+		if ($level -ne $runnerLevel -or $VanillaOpsPlayer -ne $nickA) { return }
+	}
+
+	$wm = Get-Date
+	$null = Start-Client $nickA $portA $wm
+	$trace = Get-FreshTrace $wm
+	if (-not $trace) {
+		Add-Check $Result ("{0}: the connection produced a trace" -f $prefix) $false 'no fresh mcproxy trace'
+		return
+	}
+	Start-Sleep -Milliseconds 1200
+
+	$requests = @($Cfg.requests)
+	$collected = New-Object System.Collections.ArrayList
+	$index = 0
+	foreach ($text in $requests) {
+		$suggestId = 500 + $index
+		$client = $null
+		$clientError = ''
+		$clientList = @()
+		$clientStart = $null
+		$clientLength = $null
+		try {
+			$client = Invoke-TestCmd $portA (New-CompletionCmd ("s24-client-$index") ([string]$text)) 8000
+			if ($client -and $client.ok) {
+				$clientList = @($client.result.suggestions)
+				$clientStart = [int]$client.result.start
+				$clientLength = [int]$client.result.length
+			}
+		} catch {
+			$clientError = $_.Exception.Message
+		}
+		Start-Sleep -Milliseconds 400
+		$forced = $null
+		$forcedError = ''
+		try {
+			$forced = Invoke-TestCmd $portA (New-SuggestCmd ("s24-suggest-$index") ([string]$text) $suggestId) 8000
+		} catch {
+			$forcedError = $_.Exception.Message
+		}
+		Start-Sleep -Milliseconds 400
+		$collected.Add([PSCustomObject]@{
+				text         = [string]$text
+				suggestId    = $suggestId
+				clientOk     = [bool]($client -and $client.ok)
+				clientError  = $clientError
+				client       = $clientList
+				clientStart  = $clientStart
+				clientLength = $clientLength
+				suggestOk    = [bool]($forced -and $forced.ok)
+				suggestError = $forcedError
+			}) | Out-Null
+		$index++
+	}
+	try { $null = Invoke-TestCmd $portA (New-SessionCmd 's24-tab-off' 'disconnect') } catch { }
+	Start-Sleep -Seconds 3
+
+	$rows = @(Invoke-TraceDump -Path $trace.FullName -Names @('minecraft:command_suggestion', 'minecraft:command_suggestions'))
+	$sbRows = @($rows | Where-Object { $_.dir -eq 'serverbound' })
+	$cbRows = @($rows | Where-Object { $_.dir -eq 'clientbound' })
+	$script:s7Facts.Add(("S24-Tab: {0} request(s), wire rows sb={1} cb={2} trace={3}" -f `
+				$collected.Count, $sbRows.Count, $cbRows.Count, $trace.Name)) | Out-Null
+
+	$timeMarkers = @('minecraft:day', 'minecraft:midnight', 'minecraft:night', 'minecraft:noon')
+	$facts = New-Object System.Collections.ArrayList
+	foreach ($sample in $collected) {
+		$text = [string]$sample.text
+		$sb = @($sbRows | Where-Object { [string]$_.fields.text -eq $text })
+		$cb = @($cbRows | Where-Object { [int]$_.fields.suggestion_id -eq [int]$sample.suggestId })
+		$answer = if ($cb.Count -gt 0) { $cb[0].fields } else { $null }
+		$expected = Get-SuggestionOffsets $text
+		$matches = if ($answer) { @($answer.matches) } else { @() }
+		# The client-path request carries the client's own id, not our forced one.
+		$clientAsked = @($sb | Where-Object { [int]$_.fields.suggestion_id -ne [int]$sample.suggestId }).Count -gt 0
+
+		Add-Check $Result ("{0}: '{1}' reached the wire as command_suggestion" -f $prefix, $text) ($sb.Count -ge 1) `
+			("serverbound rows={0} clientAsked={1}" -f $sb.Count, $clientAsked)
+		Add-Check $Result ("{0}: '{1}' got a command_suggestions answer" -f $prefix, $text) ($cb.Count -ge 1) `
+			("clientbound rows={0}" -f $cb.Count)
+		if ($answer) {
+			Add-Check $Result ("{0}: '{1}' start/length = {2}/{3}" -f $prefix, $text, $expected.start, $expected.length) `
+				(([int]$answer.start -eq $expected.start) -and ([int]$answer.length -eq $expected.length)) `
+				("got={0}/{1} want={2}/{3}" -f $answer.start, $answer.length, $expected.start, $expected.length)
+		}
+		# The one answer verified against the owner's S24 trace. The other
+		# partials have no prior trace, so their content is recorded and left
+		# to the golden comparison (vanilla vs ours) rather than asserted here:
+		# a hardcoded list that vanilla itself does not produce would refuse
+		# the vanilla baseline and hide the real difference.
+		if ($text -eq '/time set ') {
+			Add-Check $Result ("{0}: '/time set ' answers the four time markers" -f $prefix) `
+				((@($matches | Sort-Object) -join '|') -eq (@($timeMarkers | Sort-Object) -join '|')) `
+				("matches=[{0}]" -f ($matches -join ','))
+		} else {
+			Add-Check $Result ("{0}: '{1}' answers at least one suggestion" -f $prefix, $text) ($matches.Count -ge 1) `
+				("matches=[{0}]" -f ($matches -join ','))
+		}
+
+		# The client's own completion path: `completion` returns the merged list
+		# the chat screen would render; the wire shows whether it asked the
+		# server (a request with the client's id) or filled the token locally.
+		# Only the local literal prefix is asserted here (`/g` must offer our
+		# `gamemode`); everything else is recorded and compared by the golden
+		# step.
+		Add-Check $Result ("{0}: the client completion path answered for '{1}'" -f $prefix, $text) $sample.clientOk `
+			("error={0}" -f $sample.clientError)
+		if ($sample.clientOk -and $text -eq '/g') {
+			Add-Check $Result ("{0}: '/g' completes locally to our literal" -f $prefix) (@($sample.client) -contains 'gamemode') `
+				("client=[{0}] asked={1}" -f (@($sample.client) -join ','), $clientAsked)
+		}
+		$facts.Add([PSCustomObject]@{
+				text         = $text
+				suggestId    = $sample.suggestId
+				start        = if ($answer) { [int]$answer.start } else { $null }
+				length       = if ($answer) { [int]$answer.length } else { $null }
+				matches      = @($matches)
+				client       = @($sample.client)
+				clientStart  = $sample.clientStart
+				clientLength = $sample.clientLength
+				clientAsked  = [bool]$clientAsked
+			}) | Out-Null
+	}
+
+	$out = Join-Path $traceDir 's24-tab-samples.json'
+	[PSCustomObject]@{
+		target   = $Target
+		opLevel  = $level
+		requests = @($facts)
+	} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $out -Encoding utf8
+	$script:s7Facts.Add(("S24-Tab: samples -> {0}" -f $out)) | Out-Null
+}
+
 # Step 30a.3/30a.4: read the light of the chosen cells with the mod's `light`
 # command on the connected client, and optionally export the block-state light
 # properties from the same in-world client. The readings go to
@@ -5991,6 +6136,7 @@ try {
 			's21-nonop' { Invoke-S21 $cfg $result }
 			's21-l2' { Invoke-S21 $cfg $result }
 			's21-l4' { Invoke-S21 $cfg $result }
+			's24-tab' { Invoke-S24Tab $cfg $result }
 			's22' { Invoke-S22 $cfg $result }
 			'step30-light' { Invoke-Step30Light $cfg $result }
 			default { throw "unknown scenario '$($cfg.id)'" }

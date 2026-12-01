@@ -1,0 +1,16 @@
+{
+  "id": "s24-tab",
+  "title": "live tab completion: client completion path and forced request pairs (step 32a)",
+  "playerA": "TabA",
+  "controlPortA": 25577,
+  "settleMs": 900,
+  "viewDistance": 10,
+  "opLevel": 2,
+  "requests": [
+    "/time set ",
+    "/tp ",
+    "/gamemode ",
+    "/g"
+  ],
+  "notes": "One operator-level-2 client. For every request the runner first calls the mod's `completion` (the live client's own CommandDispatcher/SuggestionProvider path, the same two calls the chat screen makes) and then `suggest` (the identical ServerboundCommandSuggestionPacket with an explicit id). The wire trace shows which requests the client answers locally and which it sends to the server; the clientbound answers are recorded per request. Vanilla needs -VanillaOpsLevel 2 -VanillaOpsPlayer TabA, ours -OursOps TabA."
+}

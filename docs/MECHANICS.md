@@ -809,8 +809,46 @@ start 10, length 0, `minecraft:day|midnight|night|noon`.
 partial у `time` отдаёт те же четыре значения, у `entity` (`/tp destination`) —
 ники онлайн, у литералов — префикс. `CommandSuggestion`/`CommandSuggestions`
 в `protocol::packets::play`; побайтные тесты в `play.rs` и `commands.rs`
-воспроизводят 12/72 Б. Живой S24-Tab на нашем сервере **не снят** (мод не
-умеет просить подсказку; см. `docs/PROGRESS.md`).
+воспроизводят 12/72 Б.
+
+### 32a: живой S24-Tab — клиентский путь против вынужденного запроса
+
+Сценарий `tools/testclient/scenarios/s24-tab.json`, `Invoke-S24Tab`
+(`run-scenario.ps1`), golden `s24-tab` (`golden.ps1`). Один клиент с правами
+уровня 2; для каждого текста мод сначала гоняет **свой** путь автодополнения
+(`completion`: `dispatcher.parse` + `getCompletionSuggestions`, ведущий `/`
+снимается как в `CommandSuggestions.updateCommandInfo`), затем посылает тот же
+`ServerboundCommandSuggestionPacket` с явным id (`suggest`). Записаны sb-15/cb-15,
+start/length/список ответа и список клиента.
+
+Ваниль (`2026-12-01_s24-tab-vanilla-step32-r2`) и наш
+(`2026-12-01_s24-tab-ours-step32-r1`), golden-hit, 0 диффов:
+
+| текст | start/length ваниль=наш | ответ сервера ваниль | ответ сервера наш | клиент ваниль | клиент наш |
+|---|---|---|---|---|---|
+| `/time set ` | 10/0 = 10/0 | 4 маркера `minecraft:*` | 4 маркера (те же) | 4 маркера | **пусто** |
+| `/gamemode ` | 10/0 = 10/0 | adventure/creative/spectator/survival | те же 4 | те же 4 | те же 4 |
+| `/tp ` | 4/0 = 4/0 | `@a,@e,@n,@p,@r,@s,<ник>,~,~ ~,~ ~ ~` | только `<ник>` | список селекторов + ник | `<ник>,~,~ ~,~ ~ ~` |
+| `/g` | 1/1 = 1/1 | gamemode/gamerule/give | gamemode | gamemode/gamerule/give | gamemode |
+
+Выводы:
+
+- `time/set/time` в дереве **совпадает** с ванилью побайтно
+  (`06 00 04 "time" 2b 00000000`, флага `0x10` нет) — пин-тест
+  `the_time_argument_node_matches_the_vanilla_tree_bytes`. Ответ `/time set `
+  (start 10, length 0, четыре маркера) совпадает.
+- `/gamemode ` (start 10, length 0, четыре режима) совпадает.
+- **`/tp ` серверные подсказки у нас свои:** по трейсу не требуются, у ванили
+  сервер добавляет селекторы и координаты. Оставляем как есть; golden их не
+  сравнивает (`MECHANICS.md`, этот раздел).
+- `/g` — подмножество: наше дерево объявляет меньше команд, поэтому список
+  короче; golden не сравнивает список, только start/length.
+- **Открытый вопрос:** у ванили в ветке `time/set` есть ещё узел
+  `time/set/timemarker` (resource-аргумент, `suggestions=minecraft:ask_server`),
+  которого у нас нет. Из-за него клиент ванили завершает `/time set ` локально
+  (4 маркера), а наш клиент — пусто (у `time` нет провайдера, а запрос клиент не
+  шлёт). Ответ **сервера** при этом верный. Узел не добавляли: детали
+  `resource`-аргумента по трейсу не установлены. Решение — за владельцем.
 
 ### 31b: `spawn-protection` — причина первых шести FAIL S17
 

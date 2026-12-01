@@ -5,20 +5,25 @@ import java.util.concurrent.CompletableFuture;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.multiplayer.ClientSuggestionProvider;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.client.Screenshot;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ServerboundCommandSuggestionPacket;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.mojang.brigadier.ParseResults;
+import com.mojang.brigadier.suggestion.Suggestion;
+import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.blaze3d.platform.NativeImage;
 
 /**
  * Session commands (stage B4): {@code connect}, {@code disconnect},
- * {@code wait}, {@code chat}, {@code command}, {@code suggest} and
- * {@code screenshot}.
+ * {@code wait}, {@code chat}, {@code command}, {@code completion},
+ * {@code suggest} and {@code screenshot}.
  *
  * <p>All of them go through public client APIs only:
  * {@link ConnectScreen#startConnecting} (the same entry the multiplayer
@@ -59,6 +64,7 @@ final class SessionCommands {
 		dispatcher.register("wait", this::wait);
 		dispatcher.register("chat", args -> CompletableFuture.completedFuture(chat(args)));
 		dispatcher.register("command", args -> CompletableFuture.completedFuture(command(args)));
+		dispatcher.register("completion", this::completion);
 		dispatcher.register("suggest", args -> CompletableFuture.completedFuture(suggest(args)));
 		dispatcher.register("screenshot", this::screenshot);
 	}
@@ -164,6 +170,58 @@ final class SessionCommands {
 		out.addProperty("sent", text);
 		out.addProperty("id", id);
 		return out;
+	}
+
+	/**
+	 * completion: runs the client's own tab-completion path for {@code text}
+	 * (step 32a). It is the same two calls the chat screen's
+	 * {@code CommandSuggestions} makes — {@code getCommands().parse(text,
+	 * getSuggestionsProvider())} and {@code getCompletionSuggestions(parse,
+	 * cursor)} — so a command, a game mode or a player name the client can
+	 * resolve from its tree/player list is filled locally, while an argument
+	 * whose provider is the default ask-server one makes the client send
+	 * {@code ServerboundCommandSuggestionPacket} and completes with the
+	 * server's answer. The wire trace shows which of the two happened; the
+	 * result here is the merged list the chat screen would render.
+	 *
+	 * <p>The public client API has no way to open the chat screen and press
+	 * Tab itself (the screen and {@code CommandSuggestions} are constructed by
+	 * the GUI), so this is the closest public entry point. It is not a
+	 * simulation: the dispatcher and provider are the live connection's own.
+	 *
+	 * <p>Args: {@code text} - the full text, leading {@code /} included.
+	 */
+	private CompletableFuture<JsonElement> completion(JsonObject args) {
+		LocalPlayerCheck.requireInGame(minecraft);
+		String text = Json.requireString(args, "text", "completion needs text");
+		// The chat screen strips the leading `/` before parsing (vanilla
+		// CommandSuggestions.updateCommandInfo skips it), so the dispatcher
+		// sees `time set `, not `/time set `. Parsing the slash itself fails
+		// and yields an empty list for every command.
+		String body = text.startsWith("/") ? text.substring(1) : text;
+		com.mojang.brigadier.CommandDispatcher<ClientSuggestionProvider> dispatcher =
+				minecraft.player.connection.getCommands();
+		ClientSuggestionProvider source = minecraft.player.connection.getSuggestionsProvider();
+		ParseResults<ClientSuggestionProvider> parse = dispatcher.parse(body, source);
+		CompletableFuture<Suggestions> pending = dispatcher.getCompletionSuggestions(parse, body.length());
+		CompletableFuture<JsonElement> future = new CompletableFuture<>();
+		pending.whenComplete((result, error) -> {
+			if (error != null) {
+				future.completeExceptionally(error);
+				return;
+			}
+			JsonObject out = new JsonObject();
+			out.addProperty("text", text);
+			JsonArray list = new JsonArray();
+			for (Suggestion suggestion : result.getList()) {
+				list.add(suggestion.getText());
+			}
+			out.add("suggestions", list);
+			out.addProperty("start", result.getRange().getStart());
+			out.addProperty("length", result.getRange().getEnd() - result.getRange().getStart());
+			future.complete(out);
+		});
+		return future;
 	}
 
 	/**

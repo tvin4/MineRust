@@ -1300,6 +1300,25 @@ mod tests {
     }
 
     #[test]
+    fn the_time_argument_node_matches_the_vanilla_tree_bytes() {
+        // SOURCE: 2026-11-18_s21-l2-vanilla-step25-r2, `command_tree --dump`,
+        // path `time/set/time`: `06 00 04 "time" 2b 00000000` — flags 0x06
+        // (argument + executable), no children, parser 43 (`minecraft:time`)
+        // with the i32 minimum 0, and NO suggestions provider (flag 0x10
+        // absent). The client still asks the server for `/time set `: in
+        // brigadier an absent provider is the default ask-server behaviour,
+        // which is why the S24 trace carries that request. Step 32a.2 checks
+        // ours against this exact node, so no flag is added.
+        let bytes = tree(2).encode_payload().expect("encodable");
+        let needle = hex("06000474696d652b00000000");
+        let hits = bytes
+            .windows(needle.len())
+            .filter(|window| *window == needle.as_slice())
+            .count();
+        assert_eq!(hits, 1, "the time/set/time node must be the vanilla bytes");
+    }
+
+    #[test]
     fn a_non_operator_tree_never_suggests_a_hidden_command() {
         // The non-operator tree has no `time` literal, so the walk stops and
         // the answer is empty.

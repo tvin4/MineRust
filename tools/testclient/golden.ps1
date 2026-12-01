@@ -38,7 +38,7 @@ $script:GoldenPropertyKeys = @(
 $script:GoldenGameruleProfile = 'doImmediateRespawn=true;doMobSpawning=false;randomTickSpeed=0'
 
 # Scenarios that write a per-case sample artifact the golden store understands.
-$script:GoldenScenarios = @('s17', 's22', 's26b')
+$script:GoldenScenarios = @('s17', 's22', 's26b', 's24-tab')
 
 function Test-GoldenCapable {
 	param([string]$ScenarioId)
@@ -52,6 +52,7 @@ function Get-GoldenArtifactPath {
 		's17' { return (Join-Path $TraceDir 's17-samples.json') }
 		's26b' { return (Join-Path $TraceDir 's26b-samples.json') }
 		's22' { return (Join-Path $RunDir 's22-client-chunks.json') }
+		's24-tab' { return (Join-Path $TraceDir 's24-tab-samples.json') }
 		default { return $null }
 	}
 }
@@ -285,6 +286,43 @@ function Compare-GoldenCases {
 				}
 				if ($gold[$phase] -ne $ours[$phase]) {
 					$diffs.Add("${phase} loadedChunks: got=$($ours[$phase]) want=$($gold[$phase])") | Out-Null
+				}
+			}
+		}
+		's24-tab' {
+			# Step 32a: one row per typed request. `start`/`length` come from
+			# the server's command_suggestions answer and are compared for
+			# every request. `matches` is compared only where our server
+			# matches vanilla exactly (`/time set `, `/gamemode `). `/tp `
+			# uses our own entity list (vanilla adds the selector strings
+			# `@a`, `~`...), and `/g` is a literal prefix over the whole tree
+			# (our tree is a deliberate subset), so both are recorded in the
+			# artifact but not exact-compared. The client-side result and
+			# whether the client asked the server are recorded too, but not
+			# compared: they describe the client, not our server.
+			$exactMatches = @('/time set ', '/gamemode ')
+			$gold = @{}
+			foreach ($req in @($GoldenSamples.requests)) { $gold[[string]$req.text] = $req }
+			foreach ($req in @($OursSamples.requests)) {
+				$name = [string]$req.text
+				if (-not (& $selected $name)) { continue }
+				if (-not $gold.ContainsKey($name)) {
+					$diffs.Add("${name}: missing in golden") | Out-Null
+					continue
+				}
+				$g = $gold[$name]
+				foreach ($field in @('start', 'length')) {
+					if (-not (Test-GoldenField $g $field)) { continue }
+					$want = ConvertTo-GoldenStable $g.$field
+					$got = ConvertTo-GoldenStable $req.$field
+					if ($want -ne $got) { $diffs.Add("${name} ${field}: got=$got want=$want") | Out-Null }
+				}
+				if ($exactMatches -contains $name) {
+					$wantMatches = @($g.matches | Sort-Object)
+					$gotMatches = @($req.matches | Sort-Object)
+					if (($wantMatches -join '|') -ne ($gotMatches -join '|')) {
+						$diffs.Add("${name} matches: got=[$($gotMatches -join ',')] want=[$($wantMatches -join ',')]") | Out-Null
+					}
 				}
 			}
 		}

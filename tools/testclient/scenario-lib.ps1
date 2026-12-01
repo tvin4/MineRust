@@ -452,6 +452,36 @@ function New-CommandCmd {
 	return '{"id":"' + $Id + '","cmd":"command","args":{"text":"' + $escaped + '"}}'
 }
 
+# Шаг 32a: the client's own completion path. The mod runs the same
+# `getCommands().parse` + `getCompletionSuggestions` calls the chat screen
+# makes, so an ask-server argument sends the real request and the result is
+# the merged list the client would show.
+function New-CompletionCmd {
+	param([string]$Id, [string]$Text)
+	$escaped = $Text.Replace('\', '\\').Replace('"', '\"')
+	return '{"id":"' + $Id + '","cmd":"completion","args":{"text":"' + $escaped + '"}}'
+}
+
+# Шаг 32a: a forced tab request with an explicit id (the same
+# ServerboundCommandSuggestionPacket the client sends for an ask-server node).
+function New-SuggestCmd {
+	param([string]$Id, [string]$Text, [int]$RequestId)
+	$escaped = $Text.Replace('\', '\\').Replace('"', '\"')
+	return '{"id":"' + $Id + '","cmd":"suggest","args":{"text":"' + $escaped + '","id":' + $RequestId + '}}'
+}
+
+# Шаг 32a: where the completed token starts and how long it is, using the
+# server's rule (the text after the last space, offset from the leading `/`).
+# `/time set ` -> start 10, length 0; `/g` -> start 1, length 1.
+function Get-SuggestionOffsets {
+	param([string]$Text)
+	$body = if ($Text.StartsWith('/')) { $Text.Substring(1) } else { $Text }
+	$lastSpace = $body.LastIndexOf(' ')
+	$partial = if ($lastSpace -ge 0) { $body.Substring($lastSpace + 1) } else { $body }
+	$length = $partial.Length
+	return [PSCustomObject]@{ start = $Text.Length - $length; length = $length }
+}
+
 # Decoded payload as UTF-8: commands, chat bodies, NBT component strings and
 # translation keys are plain ASCII, so a substring check needs no field parser
 # (the exact field layout comes from the byte tables in the trace).
