@@ -1,0 +1,195 @@
+# run-all.ps1 - one entry point for the MineRust test layers (Шаг 36e).
+#
+#   -Quick : no GUI. L0 (cargo fmt/clippy/test), scenario schema warnings,
+#            offline schema:2 parity, golden hit/miss for the recorded
+#            baselines, and a bot replay when a trace is available.
+#   -Full  : the live suite. Runs every scenario through run-scenario.ps1 in
+#            its own child process, continues after a failed step, and always
+#            tears the project processes down.
+#
+# Writes <RunDir>\summary-all.json, summary-all.md and summary-all.junit.xml.
+# SOURCE: docs/TESTING-PLAN.md F8, docs/TESTING.md §6.
+
+[CmdletBinding()]
+param(
+	[switch]$Quick,
+	[switch]$Full,
+	[string]$RunDir = '',
+	[string[]]$Scenarios = @(),
+	[int]$TimeoutSec = 3600,
+	[switch]$SkipCargo
+)
+$ErrorActionPreference = 'Stop'
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$repo = 'E:\projects\MineRust'
+. (Join-Path $here 'scenario-lib.ps1')
+. (Join-Path $here 'golden.ps1')
+. (Join-Path $here 'unified.ps1')
+$script:repoRoot = $repo
+
+if (-not $Quick -and -not $Full) { $Quick = $true }
+if (-not $RunDir) { $RunDir = Join-Path 'E:\MineRust-data\autotests\run-all' (Get-Date -Format 'yyyy-MM-dd_HHmmss') }
+New-Item -ItemType Directory -Path $RunDir -Force | Out-Null
+$script:runStartedAt = Get-Date
+
+$script:steps = [System.Collections.ArrayList]@()
+
+# Records one step result: status is PASS/FAIL/SKIP/FLAKY/INFO.
+function Add-StepResult {
+	param([string]$Name, [string]$Status, [string]$Reason, [int]$DurationMs)
+	$script:steps.Add([PSCustomObject]@{
+			name = $Name; status = $Status; reason = $Reason; durationMs = $DurationMs
+		}) | Out-Null
+	Write-Host ("[{0}] {1} ({2} ms) {3}" -f $Status, $Name, $DurationMs, $Reason)
+}
+
+# Runs a fixed command and turns its exit code into a step result.
+function Invoke-Step {
+	param([string]$Name, [string]$Exe, [string[]]$Arguments, [string]$WorkDir = $repo, [switch]$Required)
+	$sw = [System.Diagnostics.Stopwatch]::StartNew()
+	$log = Join-Path $RunDir ("step-" + ($Name -replace '[^A-Za-z0-9_.-]', '_') + '.log')
+	$proc = Start-Process -FilePath $Exe -ArgumentList $Arguments -WorkingDirectory $WorkDir -NoNewWindow -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
+	$sw.Stop()
+	$status = if ($proc.ExitCode -eq 0) { 'PASS' } else { 'FAIL' }
+	Add-StepResult $Name $status ("exit=$($proc.ExitCode); log=$log") ([int]$sw.ElapsedMilliseconds)
+	return $status
+}
+
+# Kills only project-owned processes (server, proxy, our java clients).
+function Stop-ProjectProcesses {
+	foreach ($name in @('server.exe', 'mcproxy.exe', 'trace-dump.exe', 'replay-bot.exe')) {
+		Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($name)) -ErrorAction SilentlyContinue |
+			Stop-Process -Force -ErrorAction SilentlyContinue
+	}
+	Get-CimInstance Win32_Process -Filter "Name='java.exe'" -ErrorAction SilentlyContinue |
+		Where-Object { $_.CommandLine -match 'MineRust|minerust|testclient|world-template|mcproxy|\\clients\\' } |
+		ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+}
+
+# Golden hit/miss for the recorded baselines (no client needed).
+function Get-GoldenStatus {
+	$goldenDir = 'E:\MineRust-data\golden'
+	$out = [System.Collections.ArrayList]@()
+	foreach ($entry in Get-ScenarioObjects -ScenarioDir (Join-Path $here 'scenarios')) {
+		if ($entry.Error) { continue }
+		$id = [string]$entry.Cfg.id
+		if (-not (Test-GoldenCapable $id)) { continue }
+		$key = Get-GoldenKey -ScenarioPath $entry.File -ServerJar 'E:\MineRust-data\server.jar' `
+			-WorldDir 'E:\MineRust-data\world-template-v3' -ServerProperties 'E:\MineRust-data\vanilla\server.properties'
+		$path = Get-GoldenPath -GoldenDir $goldenDir -ScenarioId $id -Key $key.key
+		$hit = Test-Path (Join-Path $path 'meta.json')
+		$out.Add([PSCustomObject]@{ id = $id; key = $key.key; hit = $hit; path = $path }) | Out-Null
+	}
+	return @($out)
+}
+
+# Writes summary-all.json/md and a JUnit XML from the step list.
+function Write-Summaries {
+	$passed = @($script:steps | Where-Object { $_.status -eq 'PASS' }).Count
+	$failed = @($script:steps | Where-Object { $_.status -eq 'FAIL' }).Count
+	$skipped = @($script:steps | Where-Object { $_.status -eq 'SKIP' }).Count
+	$info = @($script:steps | Where-Object { $_.status -eq 'INFO' }).Count
+	$flaky = @($script:steps | Where-Object { $_.status -eq 'FLAKY' }).Count
+	$summary = [PSCustomObject]@{
+		runDir = $RunDir; mode = if ($Full) { 'full' } else { 'quick' }
+		generated = (Get-Date).ToString('s')
+		durationSec = [Math]::Round(((Get-Date) - $script:runStartedAt).TotalSeconds, 1)
+		counts = [PSCustomObject]@{ passed = $passed; failed = $failed; skipped = $skipped; info = $info; flaky = $flaky }
+		steps = $script:steps
+	}
+	$summary | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $RunDir 'summary-all.json') -Encoding utf8
+
+	$md = [System.Collections.ArrayList]@()
+	$md.Add("# run-all ($($summary.mode))") | Out-Null
+	$md.Add('') | Out-Null
+	$md.Add("PASS=$passed FAIL=$failed SKIP=$skipped INFO=$info FLAKY=$flaky; $($summary.durationSec)s") | Out-Null
+	$md.Add('') | Out-Null
+	$md.Add('| status | step | ms | reason |') | Out-Null
+	$md.Add('|---|---|---|---|') | Out-Null
+	foreach ($s in $script:steps) {
+		$md.Add("| $($s.status) | $($s.name) | $($s.durationMs) | $($s.reason -replace '\|', '/') |") | Out-Null
+	}
+	$md -join "`n" | Set-Content (Join-Path $RunDir 'summary-all.md') -Encoding utf8
+
+	# JUnit XML from the same JSON step list (one testsuite, one case per step).
+	$xml = [System.Collections.ArrayList]@()
+	$xml.Add('<?xml version="1.0" encoding="UTF-8"?>') | Out-Null
+	$xml.Add("<testsuites tests=""$($script:steps.Count)"" failures=""$failed"" skipped=""$skipped"">") | Out-Null
+	$xml.Add("  <testsuite name=""minerust-run-all-$($summary.mode)"" tests=""$($script:steps.Count)"" failures=""$failed"" skipped=""$skipped"" time=""$($summary.durationSec)"">") | Out-Null
+	foreach ($s in $script:steps) {
+		$name = [System.Security.SecurityElement]::Escape($s.name)
+		$time = [Math]::Round($s.durationMs / 1000.0, 3)
+		$xml.Add("    <testcase name=""$name"" time=""$time"">") | Out-Null
+		if ($s.status -eq 'FAIL') {
+			$xml.Add("      <failure message=""$([System.Security.SecurityElement]::Escape($s.reason))""/>") | Out-Null
+		} elseif ($s.status -eq 'SKIP') {
+			$xml.Add("      <skipped message=""$([System.Security.SecurityElement]::Escape($s.reason))""/>") | Out-Null
+		}
+		$xml.Add('    </testcase>') | Out-Null
+	}
+	$xml.Add('  </testsuite>') | Out-Null
+	$xml.Add('</testsuites>') | Out-Null
+	$xml -join "`n" | Set-Content (Join-Path $RunDir 'summary-all.junit.xml') -Encoding utf8
+	Write-Host "summary: $(Join-Path $RunDir 'summary-all.md')"
+	return $failed
+}
+
+$exit = 0
+try {
+	if ($Quick) {
+		if (-not $SkipCargo) {
+			Invoke-Step 'L0 cargo fmt' 'cargo' @('fmt', '--all', '--check') | Out-Null
+			Invoke-Step 'L0 cargo clippy' 'cargo' @('clippy', '--workspace', '--all-targets', '--', '-D', 'warnings') | Out-Null
+			Invoke-Step 'L0 cargo test' 'cargo' @('test', '--workspace') | Out-Null
+		}
+		$warnings = Invoke-ScenarioWarnings -ScenarioDir (Join-Path $here 'scenarios')
+		Add-StepResult 'scenario schema warnings' 'INFO' ("$(@($warnings).Count) warning(s)") 0
+		$parityFailures = 0
+		foreach ($id in @('s27b', 's26b')) {
+			$file = Get-ChildItem (Join-Path $here 'scenarios') -Filter '*.json' |
+				Where-Object { ((Get-Content $_.FullName -Raw | ConvertFrom-Json).id) -eq $id } | Select-Object -First 1
+			$v2Path = Join-Path (Join-Path $here 'scenarios\v2') $file.Name
+			if (-not (Test-Path $v2Path)) {
+				Add-StepResult "schema:2 parity $id" 'SKIP' 'no v2 file' 0; continue
+			}
+			$legacy = Get-Content $file.FullName -Raw | ConvertFrom-Json
+			$v2 = Get-Content $v2Path -Raw | ConvertFrom-Json
+			$mism = Test-UnifiedParity -Legacy $legacy -V2 $v2
+			if (@($mism).Count -eq 0) {
+				Add-StepResult "schema:2 parity $id" 'PASS' 'timeline/assert match legacy names' 0
+			} else {
+				$parityFailures++; Add-StepResult "schema:2 parity $id" 'FAIL' ($mism -join '; ') 0
+			}
+		}
+		foreach ($g in Get-GoldenStatus) {
+			$status = if ($g.hit) { 'PASS' } else { 'SKIP' }
+			$reason = if ($g.hit) { "golden hit $($g.key.Substring(0,12))" } else { "golden miss (needs a live run); key $($g.key.Substring(0,12))" }
+			Add-StepResult "golden $($g.id)" $status $reason 0
+		}
+	}
+	if ($Full) {
+		$ids = if ($Scenarios.Count -gt 0) { $Scenarios } else {
+			@('s13', 's16a', 's16b', 's17', 's18', 's21', 's22', 's24-tab', 's26b', 's27a', 's27b')
+		}
+		$runner = Join-Path $here 'run-scenario.ps1'
+		$childRun = Join-Path $RunDir 'scenarios'
+		New-Item -ItemType Directory -Path $childRun -Force | Out-Null
+		foreach ($id in $ids) {
+			$sw = [System.Diagnostics.Stopwatch]::StartNew()
+			$childDir = Join-Path $childRun $id
+			$args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner,
+				'-Target', 'ours', '-Scenarios', $id, '-Release',
+				'-RunDir', $childDir, '-OursSaveDir', (Join-Path $childDir 'save'),
+				'-OursGameMode', '1')
+			& powershell.exe @args *> (Join-Path $RunDir "scenario-$id.log")
+			$code = $LASTEXITCODE
+			$sw.Stop()
+			$status = if ($code -eq 0) { 'PASS' } else { 'FAIL' }
+			Add-StepResult "scenario $id" $status "exit=$code; log=$RunDir\scenario-$id.log" ([int]$sw.ElapsedMilliseconds)
+		}
+	}
+} finally {
+	Stop-ProjectProcesses
+	$exit = Write-Summaries
+}
+exit $exit
