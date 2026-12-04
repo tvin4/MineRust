@@ -1,16 +1,29 @@
 # HANDOFF (state for the next session)
 
-**Текущий этап: Шаг 36 (4.12.2026) — опыты на ванили, честная отчётность,
-формат `schema:2`, `run-all`; принят план 35.** Сделано: 36.0 (живые опыты —
-gamerule-имена, `tick freeze/step/rate`, детерминизм двух копий, GameTest,
-Debug World; `docs/TESTING.md` §3.7); 36a (`Add-Info`/`status`, 10 факт-проверок
-= INFO, `summary.json.counts`, валидатор предупреждений, защита путей); 36c
-(частично: `unified.ps1`, `scenario.schema.json`, v2-формы s27b/s26b в
-`scenarios/v2/`, структурный паритет 0; живой драйвер — позже); 36e (частично:
-`run-all.ps1 -Quick` выполнен). **Не сделано: 36b (часы мира/погода), 36d
-(golden), живой паритет 36c, `-Full`.** Gate 36: fmt/clippy/test — 0.
-Записи — `docs/PROGRESS.md` «Шаг 36», `docs/DECISIONS.md` «Шаг 36»,
-`docs/TESTING.md` §3.7/§9, `docs/TESTING-PLAN.md` §7.
+**Текущий этап: Шаг 37 (4.12.2026) — правила 26.3 везде, часы мира
+(данные/формат), golden-профиль, resume.** Сделано: 37a (замена имён gamerule
+новыми везде; `Set-VanillaGamerule` читает значение обратно и падает при
+непринятии; ключ golden включает SHA-256 фактического `game_rules.dat`;
+`problems.md` про лёд исправлен + урок); 37c (`level-type=minecraft:
+debug_all_block_states` принимается, формула не снята); 37f (`run-all.ps1
+-Resume`/`-DryRun`). **Не сделано: 37b (реализация часов/погоды — данные и
+формат есть), 37d (пересоздание golden), 37e (живой паритет schema:2), 37a.4
+(живые перепрогоны).** Gate 37: fmt/clippy/test — 0, `.ps1` парсятся. Записи —
+`docs/PROGRESS.md` «Шаг 37», `docs/DECISIONS.md` «Шаг 37», `docs/TESTING.md`
+§3.8/§10.
+
+**Одна команда для владельца (полный живой прогон):**
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/testclient/run-all.ps1 -Full -Resume
+```
+
+`-Resume` продолжит после сбоя с места остановки (состояние —
+`<RunDir>\run-all-state.json`). Перед запуском: закрыть свои Minecraft-клиенты
+(раннер убивает только процессы проекта); `-DryRun` показывает план и
+предусловия. Итог — `<RunDir>\summary-all.md` + `.json` + `.junit.xml`. Оценка
+времени `[гипотеза]`: ~40–90 минут (каждый сценарий поднимает стенд, а
+s17/s22/s26b/s24-tab ещё и ванильный golden-producer).
 
 **Проектное правило (решение Шага 36): механика не считается сделанной без
 автоматического сценария, включённого в `run-all`**

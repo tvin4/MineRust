@@ -3,7 +3,7 @@
 Полный план: `ARCHITECTURE.md` (раздел 8 — этапы M0–M10).
 Правила для агента: `AGENTS.md`.
 
-**Текущий этап: Шаг 36 (4.12.2026) — живые опыты на ванили (36.0), честная отчётность (36a), формат `schema:2` (36c, частично), `run-all` (36e, частично). План 35 принят.** 36.0: старые имена gamerule (`randomTickSpeed`, `doMobSpawning`, `doImmediateRespawn`, `doDaylightCycle`, `doWeatherCycle`) **отвергаются** 26.3 (рабочие — `random_tick_speed`, `spawn_mobs`, `immediate_respawn`, `advance_time`, `advance_weather`); `tick freeze/step/rate` работают; вода/песок/редстоун детерминированы на двух копиях; GameTest без встроенных тестов; `level-type=minecraft:debug` отвергнут. 36a: `Add-Info`/`status`, 10 факт-проверок → INFO, `summary.counts`, валидатор предупреждений (9 шт.), защита путей. 36c: `unified.ps1` + `scenario.schema.json` + v2-формы s27b/s26b (структурный паритет 0). 36e: `run-all.ps1 -Quick` выполнен (L0 PASS, golden s24-tab hit). **Не сделано: 36b (часы/погода), 36d (golden), живой паритет, `-Full`.** Подробности: раздел «Шаг 36» ниже, `docs/TESTING.md` §3.7/§9, `docs/TESTING-PLAN.md` §7, `docs/DECISIONS.md` «Шаг 36».
+**Текущий этап: Шаг 37 (4.12.2026) — правила 26.3 везде, часы мира (данные/формат), golden, resume.** 37a: имена gamerule заменены новыми везде (17 вызовов + профиль), `Set-VanillaGamerule` читает значение обратно и падает при непринятии; ключ golden включает SHA-256 фактического `game_rules.dat`; `problems.md` (лёд 26b) исправлен + урок «команда без проверки ответа молча не работает». 37c: `level-type=minecraft:debug_all_block_states` **принимается** (имя пресета мира), формула раскладки не снята. 37f: `run-all.ps1 -Resume`/`-DryRun`; одна команда для владельца — `docs/HANDOFF.md`. **Не выполнено: 37b (реализация часов/погоды — формат принят, данные сняты), 37d (golden), 37e (живой паритет schema:2), 37a.4 (живые перепрогоны).** Подробности: раздел «Шаг 37» ниже, `docs/TESTING.md` §3.8/§10, `docs/DECISIONS.md` «Шаг 37».
 
 **Закрытые ранее:** Шаг 25 — чат и команды (18–19.11.2026): 25.0 (ванильные
 трейсы S19/S20/S21), 25a (чат и вход/выход), 25b (дерево команд, права,
@@ -4781,3 +4781,75 @@ PASS; golden s24-tab — hit, s17/s22/s26b — miss (устарели/нет). J
   clear нет; формат хранения предложен в `DECISIONS.md`), 36d (пересоздание
   golden), живой паритет 36c, `run-all -Full`. Причина — нет запущенного
   GUI-клиента под управлением агента; 36.0 и `-Quick` выполнены headless.
+
+## Шаг 37: правила 26.3, часы мира (данные), golden-профиль, resume (4.12.2026)
+
+### 37a — имена gamerule и честная проверка (сделано)
+
+- Заменены все старые имена новыми: 17 вызовов в `run-scenario.ps1`
+  (`doImmediateRespawn`→`immediate_respawn`, `doMobSpawning`→`spawn_mobs`,
+  `randomTickSpeed`→`random_tick_speed`), профиль `golden.ps1:38`
+  (`immediate_respawn=true;spawn_mobs=false;random_tick_speed=0`),
+  `golden.Tests.ps1`.
+- `Set-VanillaGamerule` (`run-scenario.ps1`, рядом с `Invoke-VanillaConsole`):
+  пишет `gamerule <имя> <знач>`, ждёт в `vanilla-stdout.log` «Game rule …
+  is now set to», затем `gamerule <имя>` и сверяет «currently set to <знач>»;
+  бросает при отсутствии ответа или отличии. Хелпер `Wait-LogMatch` читает
+  новые байты лога. Все `Invoke-S*` используют его через общий сетап.
+- Ключ golden: `Get-GoldenProfileHash`/`Get-GoldenKey` принимают
+  `-GameRulesPath` и добавляют SHA-256 фактического `game_rules.dat` шаблона;
+  `golden.Tests.ps1` проверяет, что изменение файла меняет ключ. Следствие:
+  все эталоны стали **miss** (ключ изменился) — пересоздание в 37d.
+- `problems.md`: запись про лёд (26b) исправлена (правило не срабатывало) +
+  урок «команда, ответ которой не проверяется, молча не работает».
+- **37a.4 (живые перепрогоны S26b/S27a/b/S10/S11/S12/S14/S17/S18/S24/S3) не
+  выполнены** — нужен GUI-стенд.
+
+Ожидаемое влияние (не перепроверено живым прогоном; `[гипотеза]`):
+
+| сценарий | правило, которое раньше не срабатывало | эталон мог измениться? |
+|---|---|---|
+| S26b | `random_tick_speed 0` | да: раньше лёд/растения при тиках 3 — случайность; теперь тики 0 |
+| S27a | `random_tick_speed 0` | вероятно нет (свет не зависит от тиков) |
+| S27b | `random_tick_speed 0` | возможно (лёд `d_ice`) |
+| S10, S11, S12, S14 | `spawn_mobs false`, `immediate_respawn true` | маловероятно на коротких фикстурах |
+| S17, S18, S24 | `spawn_mobs false` | маловероятно (камень/креатив) |
+| S3 | нет | нет |
+
+### 37b — часы мира и погода — НЕ выполнено (данные/формат есть)
+
+- Данные (`join-vanilla.json`): join `set_time` 31 Б, `game_time`, два часа
+  `[(0,…),(1,…)]`; далее каждые 20 тиков `set_time` 9 Б с 0 часов; в
+  join-трейсе только `game_event 13` (погодного при clear нет). `/time set
+  day` — 21 Б, один час 25000 (`crates/protocol/src/packets/play.rs`).
+- Формат хранения принят: `clock{game_time:i64, day_time:i32}` в `world.json`
+  (`docs/DECISIONS.md` «Шаг 36/37»). Реализация часов, `/time set|add|query`,
+  периодической рассылки и сценария S29 — отдельным шагом (меняет join-пакеты,
+  ср. `entity_stream_parity`).
+
+### 37c — Debug World (проверка)
+
+`level-type=minecraft:debug_all_block_states` **принимается** (имя пресета, не
+генератора); `minecraft:debug` отвергается. Формула раскладки не снята (нужен
+дампер block states из `.mca`). Гипотеза ~190×190 не подтверждена.
+
+### 37d/37e — golden и живой паритет — НЕ выполнены
+
+`run-all -Quick`/`-DryRun` показывают: **s17, s22, s26b, s24-tab — miss**
+(ключ golden изменился после 37a.2, а также старые baseline устарели). Живой
+паритет v2 s27b/s26b (`Invoke-UnifiedScenario`) не реализован.
+
+### 37f — run-all `-Resume`/`-DryRun` (сделано)
+
+`tools/testclient/run-all.ps1`: `-Resume` читает `run-all-state.json`
+(`step → PASS`) и пропускает пройденные шаги; `-DryRun` печатает план,
+проверяет отсутствие чужих процессов, наличие релизных бинарей и golden
+hit/miss; `-Full` включает L0, golden audit, bot replay (при
+`MINERUST_REPLAY_S26B`) и все сценарии (S13, S15, S16a/b, S17, S18, S21, S22,
+S24-Tab, S26b, S27a, S27b, S29). Команда для владельца — `docs/HANDOFF.md`.
+
+### Gate (Шаг 37)
+
+`cargo fmt --all --check` — 0; `cargo clippy --workspace --all-targets --
+-D warnings` — 0; `cargo test --workspace` — 0; все затронутые `.ps1`
+проходят парсер PowerShell. Тест (в) не менялся.

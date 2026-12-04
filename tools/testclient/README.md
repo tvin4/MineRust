@@ -610,3 +610,31 @@ $run = 'E:\MineRust-data\autotests\2026-11-18_s18-ours'
   возможностей нашего сервера, см. выше), таблица и выводы в разделе выше.
   Попутно найден и починен баг entry-point нашего сервера (двойная инициализация
   tracing паниковала до разбора аргументов; guard-тест `crates/server/tests/entrypoint.rs`).
+
+## run-all и единая точка входа
+
+`tools/testclient/run-all.ps1` — сводный раннер (Шаг 36e/37f):
+
+```powershell
+# быстрая проверка без GUI: L0 (fmt/clippy/test), предупреждения схемы,
+# паритет schema:2, аудит golden
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/testclient/run-all.ps1 -Quick
+
+# план и предусловия без запуска (проверено)
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/testclient/run-all.ps1 -Full -DryRun
+
+# полный живой прогон; после сбоя — тот же путь с -Resume (продолжит с места)
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/testclient/run-all.ps1 -Full -Resume
+```
+
+Итоги: `<RunDir>\summary-all.{json,md,junit.xml}`. `-Resume` читает
+`run-all-state.json` и пропускает шаги со статусом PASS.
+
+## Gamerule: только имена 26.3
+
+Старые имена (`randomTickSpeed`, `doMobSpawning`, `doImmediateRespawn`,
+`doDaylightCycle`, `doWeatherCycle`) сервер 26.3 отвергает («Incorrect
+argument»). Рабочие: `random_tick_speed`, `spawn_mobs`, `immediate_respawn`,
+`advance_time`, `advance_weather`. Раннер ставит их через
+`Set-VanillaGamerule`, который **читает значение обратно** и падает, если
+правило не принято.

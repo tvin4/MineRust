@@ -1844,3 +1844,38 @@ assert/oracle/repeat/required/tags`; включается только при `s
 сохранения. `advance_time` (конфиг, по умолчанию как ваниль `true`) решает,
 растёт ли `game_time`; `day_time` = `game_time mod 24000`. Погодный `game_event`
 при clear на входе **не** шлётся (в join-трейсе только `game_event 13`).
+
+## Шаг 37: правила 26.3 везде, часы мира, resume
+
+**Решения владельца.** (1) `-Full` запускает владелец; агент готовит одну
+команду, проверенный `-DryRun` и `-Resume`. (2) Debug World: проверить
+`level-type=minecraft:debug_all_block_states`; не примется — отложить до M6.
+(3) Огонь/растения не нужны. (4) Формат часов `clock{game_time:i64,
+day_time:i32}` в `world.json`, `advance_time` в конфиге. (5) Имена gamerule —
+новые везде; раннер читает значение обратно и падает при непринятии.
+
+**Gamerule (37a).** Все старые имена заменены новыми
+(`random_tick_speed`, `spawn_mobs`, `immediate_respawn`, `advance_time`,
+`advance_weather`). `Set-VanillaGamerule` выполняет `gamerule <имя> <знач>`,
+ждёт в `vanilla-stdout.log` «Game rule … is now set to», затем
+`gamerule <имя>` и сверяет «currently set to <знач>»; при отсутствии ответа
+(«Incorrect argument») или отличии — `throw`. **Урок:** команда, ответ которой
+не проверяется, молча не работает.
+
+**Ключ golden.** Профиль включает SHA-256 фактического
+`world-template-v3/data/minecraft/game_rules.dat`, а не только константу;
+`golden.Tests.ps1` проверяет, что изменение файла меняет ключ. Следствие:
+старые baseline не находятся (все miss) — пересоздание в 37d.
+
+**Debug World.** `level-type=minecraft:debug_all_block_states` принимается
+(имя пресета мира, не генератора). `minecraft:debug` отвергается.
+
+**Часы мира (37b, формат принят, реализация отложена).** `clock` в
+`world.json`; join `set_time` = 31 Б, два часа `[(0,total),(1,total)]`; каждые
+20 тиков `set_time` с 0 часов; `game_event` при clear на входе не шлётся.
+Реализация — отдельный шаг (меняет join и число пакетов входа).
+
+**run-all (37f).** `-Resume` хранит состояние в `run-all-state.json`
+(`step → PASS`) и пропускает пройденные шаги; `-DryRun` печатает план,
+проверяет отсутствие чужих процессов и наличие релизных бинарей и golden
+hit/miss.
