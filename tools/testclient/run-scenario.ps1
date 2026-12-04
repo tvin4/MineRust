@@ -166,7 +166,8 @@ function Get-GoldenKeyForScenario {
 	$file = Get-ScenarioFile $ScenarioId
 	if (-not $file) { throw "no scenario file for '$ScenarioId'" }
 	return Get-GoldenKey -ScenarioPath $file.FullName -ServerJar $serverJar `
-		-WorldDir $templateWorldDir -ServerProperties (Join-Path $vanillaDir 'server.properties')
+		-WorldDir $templateWorldDir -ServerProperties (Join-Path $vanillaDir 'server.properties') `
+		-GameRulesPath (Join-Path $templateWorldDir 'data\minecraft\game_rules.dat')
 }
 
 # Step 27b: refuses stale binaries instead of silently testing an old build,
@@ -729,6 +730,57 @@ function Invoke-VanillaConsole {
 		return $true
 	}
 	throw 'vanilla stdin is not available; no fallback was used without explicit per-run confirmation'
+}
+
+# Waits for a regex to appear in a log file after the byte offset `From`.
+# Returns the Match or $null (Шаг 37a).
+function Wait-LogMatch {
+	param([string]$Path, [long]$From, [string]$Pattern, [int]$TimeoutSec = 5)
+	$deadline = (Get-Date).AddSeconds($TimeoutSec)
+	while ((Get-Date) -lt $deadline) {
+		if (Test-Path -LiteralPath $Path) {
+			try {
+				$stream = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+				try {
+					$stream.Seek($From, 'Begin') | Out-Null
+					$reader = New-Object System.IO.StreamReader($stream)
+					$text = $reader.ReadToEnd()
+					$reader.Dispose()
+				} finally { $stream.Dispose() }
+				$match = [regex]::Match($text, $Pattern)
+				if ($match.Success) { return $match }
+			} catch {
+				# The file is being rewritten; retry until the deadline.
+			}
+		}
+		Start-Sleep -Milliseconds 150
+	}
+	return $null
+}
+
+# Sets one vanilla gamerule and verifies it (Шаг 37a). 26.3 rejects the old
+# names (doMobSpawning, randomTickSpeed, ...); a command whose reply is not read
+# silently does nothing, so this reads both the set reply and the value back and
+# throws on any mismatch.
+function Set-VanillaGamerule {
+	param([string]$Name, [string]$Value)
+	if (-not $script:consoleReady) { throw 'Set-VanillaGamerule: the vanilla console is not ready' }
+	$log = if ($vanillaLog) { $vanillaLog } else { Join-Path $RunDir 'vanilla-stdout.log' }
+	$from = if (Test-Path -LiteralPath $log) { (Get-Item -LiteralPath $log).Length } else { 0 }
+	Invoke-VanillaConsole ("gamerule {0} {1}" -f $Name, $Value) | Out-Null
+	$set = Wait-LogMatch $log $from ("Game rule {0} is now set to" -f [regex]::Escape($Name)) 6
+	if (-not $set) {
+		throw "gamerule $Name $Value was not accepted (no 'now set to' reply); 26.3 rejects unknown rules"
+	}
+	$mark = (Get-Item -LiteralPath $log).Length
+	Invoke-VanillaConsole ("gamerule {0}" -f $Name) | Out-Null
+	$read = Wait-LogMatch $log $mark ("Game rule {0} is currently set to (\S+)" -f [regex]::Escape($Name)) 6
+	if (-not $read) { throw "gamerule $Name did not read back" }
+	$actual = $read.Groups[1].Value
+	if ($actual -ne $Value) {
+		throw "gamerule $Name read back '$actual', expected '$Value'"
+	}
+	return $actual
 }
 
 # RCON is retained for existing non-S7 scenarios only; S7 prefers stdin.
@@ -2574,13 +2626,13 @@ function Invoke-S10 {
 		# keeps a straggler death from stalling the loop. Neither changes the
 		# pose/flag behaviour under test.
 		Invoke-VanillaConsole ("effect give {0} minecraft:water_breathing infinite 0 true" -f $nickA) | Out-Null
-		Invoke-VanillaConsole 'gamerule doImmediateRespawn true' | Out-Null
+		Set-VanillaGamerule 'immediate_respawn' 'true'
 		# The observer must survive: on a fresh world at night a zombie killed Bob
 		# mid-run (r4, 2026-11-16) and his death screen stopped every later
 		# observation. Peaceful removes hostile mobs; it does not touch the
 		# pose/flag behaviour under test.
 		Invoke-VanillaConsole 'difficulty peaceful' | Out-Null
-		Invoke-VanillaConsole 'gamerule doMobSpawning false' | Out-Null
+		Set-VanillaGamerule 'spawn_mobs' 'false'
 		Start-Sleep -Milliseconds 500
 	}
 
@@ -2780,7 +2832,7 @@ function Invoke-S11 {
 		Start-Sleep -Seconds 2
 		# Same survival measures as S10: a fresh night world must not kill B.
 		Invoke-VanillaConsole 'difficulty peaceful' | Out-Null
-		Invoke-VanillaConsole 'gamerule doMobSpawning false' | Out-Null
+		Set-VanillaGamerule 'spawn_mobs' 'false'
 		Start-Sleep -Milliseconds 500
 	}
 
@@ -3137,9 +3189,9 @@ function Invoke-S14 {
 		}
 		foreach ($cmd in $commands) { Invoke-VanillaConsole $cmd | Out-Null }
 		Start-Sleep -Seconds 2
-		Invoke-VanillaConsole 'gamerule doImmediateRespawn true' | Out-Null
+		Set-VanillaGamerule 'immediate_respawn' 'true'
 		Invoke-VanillaConsole 'difficulty peaceful' | Out-Null
-		Invoke-VanillaConsole 'gamerule doMobSpawning false' | Out-Null
+		Set-VanillaGamerule 'spawn_mobs' 'false'
 		Start-Sleep -Milliseconds 500
 	}
 
@@ -3370,9 +3422,9 @@ function Invoke-S12 {
 		}
 		foreach ($cmd in $commands) { Invoke-VanillaConsole $cmd | Out-Null }
 		Start-Sleep -Seconds 2
-		Invoke-VanillaConsole 'gamerule doImmediateRespawn true' | Out-Null
+		Set-VanillaGamerule 'immediate_respawn' 'true'
 		Invoke-VanillaConsole 'difficulty peaceful' | Out-Null
-		Invoke-VanillaConsole 'gamerule doMobSpawning false' | Out-Null
+		Set-VanillaGamerule 'spawn_mobs' 'false'
 		Start-Sleep -Milliseconds 500
 	}
 
@@ -4223,7 +4275,7 @@ function Invoke-S17 {
 	} else {
 		Invoke-VanillaConsole ("gamemode creative {0}" -f $nickA) | Out-Null
 		Invoke-VanillaConsole ("gamemode creative {0}" -f $nickB) | Out-Null
-		Invoke-VanillaConsole 'gamerule doMobSpawning false' | Out-Null
+		Set-VanillaGamerule 'spawn_mobs' 'false'
 		$fl = @($Cfg.forceload)
 		if ($fl.Count -eq 4) {
 			Invoke-VanillaConsole ("forceload add {0} {1} {2} {3}" -f $fl[0], $fl[1], $fl[2], $fl[3]) | Out-Null
@@ -4613,7 +4665,7 @@ function Invoke-S24a {
 	$null = Wait-ObserverChunksStable $portB 30
 	Invoke-VanillaConsole ("gamemode creative {0}" -f $nickA) | Out-Null
 	Invoke-VanillaConsole ("gamemode creative {0}" -f $nickB) | Out-Null
-	Invoke-VanillaConsole 'gamerule doMobSpawning false' | Out-Null
+	Set-VanillaGamerule 'spawn_mobs' 'false'
 	Start-Sleep -Seconds 2
 
 	# Every menu add targets a distinct hotbar slot (inventory menu 36..44) and
@@ -4735,7 +4787,7 @@ function Invoke-S24b {
 	$null = Wait-ObserverChunksStable $portB 30
 	Invoke-VanillaConsole ("gamemode creative {0}" -f $nickA) | Out-Null
 	Invoke-VanillaConsole ("gamemode creative {0}" -f $nickB) | Out-Null
-	Invoke-VanillaConsole 'gamerule doMobSpawning false' | Out-Null
+	Set-VanillaGamerule 'spawn_mobs' 'false'
 	Invoke-VanillaConsole 'forceload add 60 -60 260 10' | Out-Null
 	Start-Sleep -Seconds 2
 
@@ -4959,11 +5011,11 @@ function Invoke-S26b {
 	} else {
 		Invoke-VanillaConsole ("gamemode creative {0}" -f $nickA) | Out-Null
 		Invoke-VanillaConsole ("gamemode creative {0}" -f $nickB) | Out-Null
-		Invoke-VanillaConsole 'gamerule doMobSpawning false' | Out-Null
+		Set-VanillaGamerule 'spawn_mobs' 'false'
 		# The `t-water` fixture cell is water; the template biome is cold enough
 		# that random ticks turn it to ice between runs (vanilla r4: `minecraft:ice`
 		# instead of `minecraft:water[level=0]`). No random ticks, no freezing.
-		Invoke-VanillaConsole 'gamerule randomTickSpeed 0' | Out-Null
+		Set-VanillaGamerule 'random_tick_speed' '0'
 		$fl = @($Cfg.forceload)
 		if ($fl.Count -eq 4) {
 			Invoke-VanillaConsole ("forceload add {0} {1} {2} {3}" -f $fl[0], $fl[1], $fl[2], $fl[3]) | Out-Null
@@ -6199,8 +6251,8 @@ function Invoke-S27a {
 	} else {
 		Invoke-VanillaConsole ("gamemode creative {0}" -f $nickA) | Out-Null
 		Invoke-VanillaConsole ("gamemode creative {0}" -f $nickB) | Out-Null
-		Invoke-VanillaConsole 'gamerule randomTickSpeed 0' | Out-Null
-		Invoke-VanillaConsole 'gamerule doMobSpawning false' | Out-Null
+		Set-VanillaGamerule 'random_tick_speed' '0'
+		Set-VanillaGamerule 'spawn_mobs' 'false'
 		$fl = @($Cfg.forceload)
 		if ($fl.Count -eq 4) {
 			Invoke-VanillaConsole ("forceload add {0} {1} {2} {3}" -f $fl[0], $fl[1], $fl[2], $fl[3]) | Out-Null
@@ -6487,8 +6539,8 @@ function Invoke-S27b {
 	} else {
 		Invoke-VanillaConsole ("gamemode creative {0}" -f $nickA) | Out-Null
 		Invoke-VanillaConsole ("gamemode creative {0}" -f $nickB) | Out-Null
-		Invoke-VanillaConsole 'gamerule randomTickSpeed 0' | Out-Null
-		Invoke-VanillaConsole 'gamerule doMobSpawning false' | Out-Null
+		Set-VanillaGamerule 'random_tick_speed' '0'
+		Set-VanillaGamerule 'spawn_mobs' 'false'
 		$fl = @($Cfg.forceload)
 		if ($fl.Count -eq 4) {
 			Invoke-VanillaConsole ("forceload add {0} {1} {2} {3}" -f $fl[0], $fl[1], $fl[2], $fl[3]) | Out-Null
@@ -6755,9 +6807,13 @@ try {
 		# Step 30a.1: the live run's vanilla settings. The console is ready as
 		# soon as Start-Stand returns; the gamerules are logged as facts so the
 		# summary can show they were applied.
-		foreach ($rule in @('randomTickSpeed 0', 'doMobSpawning false', 'doImmediateRespawn true')) {
-			Invoke-VanillaConsole ("gamerule {0}" -f $rule) | Out-Null
-			$script:s7Facts.Add(("vanilla gamerule: {0}" -f $rule)) | Out-Null
+		# Шаг 37a: correct 26.3 names, each set command verified by reading back.
+		foreach ($rule in @(
+				@{ Name = 'random_tick_speed'; Value = '0' },
+				@{ Name = 'spawn_mobs'; Value = 'false' },
+				@{ Name = 'immediate_respawn'; Value = 'true' })) {
+			Set-VanillaGamerule $rule.Name $rule.Value
+			$script:s7Facts.Add(("vanilla gamerule: {0}={1}" -f $rule.Name, $rule.Value)) | Out-Null
 		}
 	}
 	foreach ($id in $Scenarios) {

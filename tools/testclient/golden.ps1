@@ -35,7 +35,7 @@ $script:GoldenPropertyKeys = @(
 # The gamerules the golden-relevant scenarios (s17, s22, s26b) apply on the
 # vanilla stand. Kept as a constant string so the profile hash does not depend
 # on which scenario happens to run first.
-$script:GoldenGameruleProfile = 'doImmediateRespawn=true;doMobSpawning=false;randomTickSpeed=0'
+$script:GoldenGameruleProfile = 'immediate_respawn=true;spawn_mobs=false;random_tick_speed=0'
 
 # Scenarios that write a per-case sample artifact the golden store understands.
 $script:GoldenScenarios = @('s17', 's22', 's26b', 's24-tab')
@@ -95,10 +95,11 @@ function Get-GoldenServerProperties {
 	return $map
 }
 
-# Stable hash of the settings profile: the selected server.properties keys plus
-# the canonical gamerule string.
+# Stable hash of the settings profile: the selected server.properties keys, the
+# canonical gamerule string and, when given, the actual `game_rules.dat` of the
+# template (Шаг 37a). The file hash replaces trusting a constant.
 function Get-GoldenProfileHash {
-	param([string]$ServerPropertiesPath, [string]$Profile = '')
+	param([string]$ServerPropertiesPath, [string]$Profile = '', [string]$GameRulesPath = '')
 	if (-not $Profile) { $Profile = $script:GoldenGameruleProfile }
 	$map = Get-GoldenServerProperties $ServerPropertiesPath
 	$lines = New-Object System.Collections.ArrayList
@@ -107,18 +108,23 @@ function Get-GoldenProfileHash {
 		$lines.Add("$key=$value") | Out-Null
 	}
 	$lines.Add("gamerules=$Profile") | Out-Null
+	if ($GameRulesPath -and (Test-Path -LiteralPath $GameRulesPath)) {
+		$lines.Add("game_rules_file=$(Get-GoldenSha256File $GameRulesPath)") | Out-Null
+	}
 	return Get-GoldenSha256Text ($lines -join "`n")
 }
 
 # Computes the golden key and its components. `WorldDir` is the template world
 # (its level.dat is the stable input, not the run copy the server rewrites).
+# `GameRulesPath` is the template's `data/minecraft/game_rules.dat` (Шаг 37a).
 function Get-GoldenKey {
 	param(
 		[string]$ScenarioPath,
 		[string]$ServerJar,
 		[string]$WorldDir,
 		[string]$ServerProperties,
-		[string]$Profile = ''
+		[string]$Profile = '',
+		[string]$GameRulesPath = ''
 	)
 	if (-not (Test-Path -LiteralPath $ScenarioPath)) { throw "golden: no scenario file at $ScenarioPath" }
 	if (-not (Test-Path -LiteralPath $ServerJar)) { throw "golden: no server.jar at $ServerJar" }
@@ -128,7 +134,7 @@ function Get-GoldenKey {
 	$scenario = Get-GoldenSha256File $ScenarioPath
 	$jar = Get-GoldenSha256File $ServerJar
 	$level = Get-GoldenSha256File $levelDat
-	$profileHash = Get-GoldenProfileHash $ServerProperties $Profile
+	$profileHash = Get-GoldenProfileHash $ServerProperties $Profile $GameRulesPath
 	$key = Get-GoldenSha256Text ("{0}`n{1}`n{2}`n{3}" -f $scenario, $jar, $level, $profileHash)
 	return [PSCustomObject]@{
 		key = $key

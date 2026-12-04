@@ -105,8 +105,17 @@ try {
 	if ($a.key -eq $d.key) { throw 'difficulty change did not change the key' }
 
 	# Gamerule profile change must change the key.
-	$e = Get-GoldenKey -ScenarioPath $scenario -ServerJar $jar -WorldDir $temp -ServerProperties $props -Profile 'randomTickSpeed=3'
+	$e = Get-GoldenKey -ScenarioPath $scenario -ServerJar $jar -WorldDir $temp -ServerProperties $props -Profile 'random_tick_speed=3'
 	if ($d.key -eq $e.key) { throw 'gamerule profile change did not change the key' }
+
+	# The actual game_rules.dat must be part of the key (Шаг 37a): a constant
+	# is no longer trusted, so editing the file changes the key.
+	$rules = Join-Path $temp 'game_rules.dat'
+	Set-Content -LiteralPath $rules -Encoding utf8 -Value 'rules-v1'
+	$f = Get-GoldenKey -ScenarioPath $scenario -ServerJar $jar -WorldDir $temp -ServerProperties $props -GameRulesPath $rules
+	Set-Content -LiteralPath $rules -Encoding utf8 -Value 'rules-v2'
+	$g = Get-GoldenKey -ScenarioPath $scenario -ServerJar $jar -WorldDir $temp -ServerProperties $props -GameRulesPath $rules
+	if ($f.key -eq $g.key) { throw 'game_rules.dat change did not change the key' }
 
 	# --- store round trip ---------------------------------------------------
 	$goldenDir = Join-Path $temp 'golden'
