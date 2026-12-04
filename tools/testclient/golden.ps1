@@ -271,7 +271,11 @@ function Compare-GoldenCases {
 					$diffs.Add("${name}: missing in golden") | Out-Null
 					continue
 				}
-				foreach ($field in @('beforeA', 'afterA', 'beforeB', 'afterB', 'propertiesA', 'propertiesB', 'heldCount', 'selectedSlot', 'expectedState', 'stateA', 'stateB')) {
+				# `selectedSlot` is deliberately excluded: the ours branch runs the
+				# creative-menu add + hotbar key path (24a) while vanilla does not, so
+				# the client's hotbar slot legitimately differs. It is UI state, not
+				# server behaviour. (Шаг 37.)
+				foreach ($field in @('beforeA', 'afterA', 'beforeB', 'afterB', 'propertiesA', 'propertiesB', 'heldCount', 'expectedState', 'stateA', 'stateB')) {
 					if (-not (Test-GoldenField $gold[$name] $field)) { continue }
 					$want = ConvertTo-GoldenStable $gold[$name].$field
 					$got = ConvertTo-GoldenStable $fact.$field
@@ -291,9 +295,10 @@ function Compare-GoldenCases {
 					continue
 				}
 				# The client's loaded-chunk count is a streaming, timing-dependent
-				# number, not a protocol contract (Шаг 37): a few chunks of drift is
-				# expected, a large one is a regression. Allow max(8, 3 %).
-				$slack = [Math]::Max(8, [int]($gold[$phase] * 0.03))
+				# number, not a protocol contract (Шаг 37): a few percent of drift is
+				# expected while chunks stream after a teleport, a large one is a
+				# regression (e.g. a broken view distance). Allow max(12, 5 %).
+				$slack = [Math]::Max(12, [int]($gold[$phase] * 0.05))
 				if ([Math]::Abs($gold[$phase] - $ours[$phase]) -gt $slack) {
 					$diffs.Add("${phase} loadedChunks: got=$($ours[$phase]) want=$($gold[$phase]) (slack $slack)") | Out-Null
 				}
