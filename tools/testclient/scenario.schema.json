@@ -1,0 +1,94 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://minerust.local/scenario.schema.json",
+  "title": "MineRust scenario (schema:2)",
+  "description": "Extension of the legacy scenario JSON (docs/TESTING.md §4). Legacy files (no schema) stay schema 1 and are validated with warnings only. See tools/testclient/unified.ps1.",
+  "type": "object",
+  "required": ["id", "schema"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "title": { "type": "string" },
+    "schema": { "const": 2 },
+    "tags": { "type": "array", "items": { "type": "string" } },
+    "required": { "type": "boolean" },
+    "repeat": {
+      "type": "object",
+      "properties": {
+        "times": { "type": "integer", "minimum": 1 },
+        "onFailure": { "enum": ["retry", "fail"] }
+      },
+      "additionalProperties": false
+    },
+    "world": {
+      "type": "object",
+      "properties": {
+        "template": { "type": "string" },
+        "clean": { "type": "boolean" },
+        "saveDir": { "type": "boolean" },
+        "seed": { "type": "integer" }
+      },
+      "additionalProperties": false
+    },
+    "setup": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "geometry": { "type": "string" },
+          "fill": { "type": "array" },
+          "setblock": { "type": "array" },
+          "gamerule": { "type": "string" },
+          "tick": { "type": "object" }
+        }
+      }
+    },
+    "timeline": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["action"],
+        "properties": {
+          "at": { "type": "integer", "minimum": 0 },
+          "name": { "type": "string" },
+          "actor": { "type": "string" },
+          "action": { "enum": ["place", "break", "use", "wait", "join", "leave", "command", "chat"] },
+          "ticks": { "type": "integer", "minimum": 0 },
+          "item": { "type": "string" },
+          "target": { "type": "array" },
+          "stand": { "type": "array" },
+          "aimBase": { "type": "array" },
+          "taps": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "assert": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "kind"],
+        "properties": {
+          "name": { "type": "string" },
+          "kind": { "enum": ["block", "block_light", "block_sky", "inventory", "entity", "packet", "light"] },
+          "at": { "type": "array" },
+          "after": { "type": "string" },
+          "expect": {},
+          "expectMid": {},
+          "initial": {},
+          "required": { "type": "boolean" }
+        }
+      }
+    },
+    "oracle": {
+      "type": "object",
+      "properties": {
+        "kind": { "enum": ["golden", "inline", "vanilla"] },
+        "tolerance": { "type": "number", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "playerA": { "type": "string" },
+    "playerB": { "type": "string" },
+    "controlPortA": { "type": "integer" },
+    "controlPortB": { "type": "integer" }
+  }
+}

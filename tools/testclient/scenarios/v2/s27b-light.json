@@ -1,0 +1,559 @@
+﻿{
+    "id":  "s27b",
+    "title":  "sky light: roof, shaft, side opening, transparent blocks, slope, chunk borders (step 34a)",
+    "schema":  2,
+    "playerA":  "SkyA",
+    "playerB":  "SkyB",
+    "controlPortA":  25578,
+    "controlPortB":  25579,
+    "world":  {
+                  "clean":  true,
+                  "saveDir":  true
+              },
+    "tags":  [
+                 "light",
+                 "sky"
+             ],
+    "setup":  [
+                  {
+                      "geometry":  "s27b"
+                  }
+              ],
+    "timeline":  [
+                     {
+                         "at":  0,
+                         "name":  "place persist stone",
+                         "actor":  "A",
+                         "action":  "place",
+                         "target":  [
+                                        167,
+                                        202,
+                                        -46
+                                    ],
+                         "stand":  [
+                                       167.5,
+                                       201,
+                                       -43.5,
+                                       180,
+                                       17.2
+                                   ],
+                         "item":  "minecraft:stone",
+                         "aimBase":  [
+                                         167,
+                                         201,
+                                         -46
+                                     ]
+                     },
+                     {
+                         "at":  20,
+                         "name":  "break roof A",
+                         "actor":  "A",
+                         "action":  "break",
+                         "target":  [
+                                        133,
+                                        202,
+                                        -41
+                                    ],
+                         "stand":  [
+                                       133.5,
+                                       203,
+                                       -38.5,
+                                       180,
+                                       45
+                                   ],
+                         "item":  null,
+                         "aimBase":  null
+                     },
+                     {
+                         "at":  40,
+                         "name":  "break side roof C",
+                         "actor":  "A",
+                         "action":  "break",
+                         "target":  [
+                                        149,
+                                        202,
+                                        -42
+                                    ],
+                         "stand":  [
+                                       149.5,
+                                       203,
+                                       -39.5,
+                                       180,
+                                       45
+                                   ],
+                         "item":  null,
+                         "aimBase":  null
+                     },
+                     {
+                         "at":  60,
+                         "name":  "break slope E",
+                         "actor":  "A",
+                         "action":  "break",
+                         "target":  [
+                                        156,
+                                        202,
+                                        -33
+                                    ],
+                         "stand":  [
+                                       153.5,
+                                       201,
+                                       -33,
+                                       270,
+                                       3
+                                   ],
+                         "item":  null,
+                         "aimBase":  null
+                     },
+                     {
+                         "at":  80,
+                         "name":  "break x border F",
+                         "actor":  "A",
+                         "action":  "break",
+                         "target":  [
+                                        160,
+                                        202,
+                                        -42
+                                    ],
+                         "stand":  [
+                                       160.5,
+                                       203,
+                                       -39.5,
+                                       180,
+                                       45
+                                   ],
+                         "item":  null,
+                         "aimBase":  null
+                     },
+                     {
+                         "at":  100,
+                         "name":  "break z border G",
+                         "actor":  "A",
+                         "action":  "break",
+                         "target":  [
+                                        172,
+                                        202,
+                                        -32
+                                    ],
+                         "stand":  [
+                                       172.5,
+                                       203,
+                                       -29.5,
+                                       180,
+                                       45
+                                   ],
+                         "item":  null,
+                         "aimBase":  null
+                     }
+                 ],
+    "assert":  [
+                   {
+                       "name":  "a_center",
+                       "kind":  "light",
+                       "at":  [
+                                  133,
+                                  201,
+                                  -41
+                              ]
+                   },
+                   {
+                       "name":  "a_x1",
+                       "kind":  "light",
+                       "at":  [
+                                  134,
+                                  201,
+                                  -41
+                              ]
+                   },
+                   {
+                       "name":  "a_x2",
+                       "kind":  "light",
+                       "at":  [
+                                  135,
+                                  201,
+                                  -41
+                              ]
+                   },
+                   {
+                       "name":  "a_z1",
+                       "kind":  "light",
+                       "at":  [
+                                  133,
+                                  201,
+                                  -40
+                              ]
+                   },
+                   {
+                       "name":  "a_z2",
+                       "kind":  "light",
+                       "at":  [
+                                  133,
+                                  201,
+                                  -39
+                              ]
+                   },
+                   {
+                       "name":  "a_above",
+                       "kind":  "light",
+                       "at":  [
+                                  133,
+                                  203,
+                                  -41
+                              ]
+                   },
+                   {
+                       "name":  "b_bottom",
+                       "kind":  "light",
+                       "at":  [
+                                  140,
+                                  201,
+                                  -42
+                              ]
+                   },
+                   {
+                       "name":  "b_low",
+                       "kind":  "light",
+                       "at":  [
+                                  140,
+                                  202,
+                                  -42
+                              ]
+                   },
+                   {
+                       "name":  "b_mid",
+                       "kind":  "light",
+                       "at":  [
+                                  140,
+                                  203,
+                                  -42
+                              ]
+                   },
+                   {
+                       "name":  "b_top",
+                       "kind":  "light",
+                       "at":  [
+                                  140,
+                                  205,
+                                  -42
+                              ]
+                   },
+                   {
+                       "name":  "b_above",
+                       "kind":  "light",
+                       "at":  [
+                                  140,
+                                  206,
+                                  -42
+                              ]
+                   },
+                   {
+                       "name":  "c_open",
+                       "kind":  "light",
+                       "at":  [
+                                  154,
+                                  201,
+                                  -42
+                              ]
+                   },
+                   {
+                       "name":  "c_1",
+                       "kind":  "light",
+                       "at":  [
+                                  153,
+                                  201,
+                                  -42
+                              ]
+                   },
+                   {
+                       "name":  "c_2",
+                       "kind":  "light",
+                       "at":  [
+                                  152,
+                                  201,
+                                  -42
+                              ]
+                   },
+                   {
+                       "name":  "c_4",
+                       "kind":  "light",
+                       "at":  [
+                                  150,
+                                  201,
+                                  -42
+                              ]
+                   },
+                   {
+                       "name":  "c_6",
+                       "kind":  "light",
+                       "at":  [
+                                  148,
+                                  201,
+                                  -42
+                              ]
+                   },
+                   {
+                       "name":  "c_8",
+                       "kind":  "light",
+                       "at":  [
+                                  146,
+                                  201,
+                                  -42
+                              ]
+                   },
+                   {
+                       "name":  "d_water",
+                       "kind":  "light",
+                       "at":  [
+                                  132,
+                                  201,
+                                  -36
+                              ]
+                   },
+                   {
+                       "name":  "d_water_mid",
+                       "kind":  "light",
+                       "at":  [
+                                  132,
+                                  203,
+                                  -36
+                              ]
+                   },
+                   {
+                       "name":  "d_water_top",
+                       "kind":  "light",
+                       "at":  [
+                                  132,
+                                  205,
+                                  -36
+                              ]
+                   },
+                   {
+                       "name":  "d_glass",
+                       "kind":  "light",
+                       "at":  [
+                                  136,
+                                  201,
+                                  -36
+                              ]
+                   },
+                   {
+                       "name":  "d_glass_top",
+                       "kind":  "light",
+                       "at":  [
+                                  136,
+                                  202,
+                                  -36
+                              ]
+                   },
+                   {
+                       "name":  "d_leaves",
+                       "kind":  "light",
+                       "at":  [
+                                  140,
+                                  201,
+                                  -36
+                              ]
+                   },
+                   {
+                       "name":  "d_leaves_top",
+                       "kind":  "light",
+                       "at":  [
+                                  140,
+                                  202,
+                                  -36
+                              ]
+                   },
+                   {
+                       "name":  "d_ice",
+                       "kind":  "light",
+                       "at":  [
+                                  144,
+                                  201,
+                                  -36
+                              ]
+                   },
+                   {
+                       "name":  "d_ice_top",
+                       "kind":  "light",
+                       "at":  [
+                                  144,
+                                  202,
+                                  -36
+                              ]
+                   },
+                   {
+                       "name":  "e_pocket",
+                       "kind":  "light",
+                       "at":  [
+                                  156,
+                                  201,
+                                  -33
+                              ]
+                   },
+                   {
+                       "name":  "e_step",
+                       "kind":  "light",
+                       "at":  [
+                                  156,
+                                  202,
+                                  -33
+                              ]
+                   },
+                   {
+                       "name":  "f_x0",
+                       "kind":  "light",
+                       "at":  [
+                                  157,
+                                  201,
+                                  -42
+                              ]
+                   },
+                   {
+                       "name":  "f_x1",
+                       "kind":  "light",
+                       "at":  [
+                                  158,
+                                  201,
+                                  -42
+                              ]
+                   },
+                   {
+                       "name":  "f_x2",
+                       "kind":  "light",
+                       "at":  [
+                                  159,
+                                  201,
+                                  -42
+                              ]
+                   },
+                   {
+                       "name":  "f_x3",
+                       "kind":  "light",
+                       "at":  [
+                                  160,
+                                  201,
+                                  -42
+                              ]
+                   },
+                   {
+                       "name":  "f_x4",
+                       "kind":  "light",
+                       "at":  [
+                                  161,
+                                  201,
+                                  -42
+                              ]
+                   },
+                   {
+                       "name":  "f_x5",
+                       "kind":  "light",
+                       "at":  [
+                                  162,
+                                  201,
+                                  -42
+                              ]
+                   },
+                   {
+                       "name":  "f_x6",
+                       "kind":  "light",
+                       "at":  [
+                                  163,
+                                  201,
+                                  -42
+                              ]
+                   },
+                   {
+                       "name":  "f_out",
+                       "kind":  "light",
+                       "at":  [
+                                  160,
+                                  203,
+                                  -42
+                              ]
+                   },
+                   {
+                       "name":  "g_z0",
+                       "kind":  "light",
+                       "at":  [
+                                  172,
+                                  201,
+                                  -35
+                              ]
+                   },
+                   {
+                       "name":  "g_z1",
+                       "kind":  "light",
+                       "at":  [
+                                  172,
+                                  201,
+                                  -34
+                              ]
+                   },
+                   {
+                       "name":  "g_z2",
+                       "kind":  "light",
+                       "at":  [
+                                  172,
+                                  201,
+                                  -33
+                              ]
+                   },
+                   {
+                       "name":  "g_z3",
+                       "kind":  "light",
+                       "at":  [
+                                  172,
+                                  201,
+                                  -32
+                              ]
+                   },
+                   {
+                       "name":  "g_z4",
+                       "kind":  "light",
+                       "at":  [
+                                  172,
+                                  201,
+                                  -31
+                              ]
+                   },
+                   {
+                       "name":  "g_z5",
+                       "kind":  "light",
+                       "at":  [
+                                  172,
+                                  201,
+                                  -30
+                              ]
+                   },
+                   {
+                       "name":  "g_z6",
+                       "kind":  "light",
+                       "at":  [
+                                  172,
+                                  201,
+                                  -29
+                              ]
+                   },
+                   {
+                       "name":  "g_out",
+                       "kind":  "light",
+                       "at":  [
+                                  172,
+                                  203,
+                                  -32
+                              ]
+                   },
+                   {
+                       "name":  "h_probe",
+                       "kind":  "light",
+                       "at":  [
+                                  167,
+                                  202,
+                                  -46
+                              ]
+                   }
+               ],
+    "oracle":  {
+                   "kind":  "golden",
+                   "tolerance":  0
+               }
+}
