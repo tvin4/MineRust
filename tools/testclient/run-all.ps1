@@ -88,8 +88,8 @@ function Add-StepResult {
 
 # Runs a fixed command and turns its exit code into a step result.
 function Invoke-Step {
-	param([string]$Name, [string]$Exe, [string[]]$Arguments, [string]$WorkDir = $repo, [switch]$Required)
-	if (Test-StepDone $Name) { Write-Host "[SKIP] $Name (resume)"; return 'PASS' }
+	param([string]$Name, [string]$Exe, [string[]]$Arguments, [string]$WorkDir = $repo, [switch]$Required, [switch]$Always)
+	if (-not $Always -and (Test-StepDone $Name)) { Write-Host "[SKIP] $Name (resume)"; return 'PASS' }
 	$sw = [System.Diagnostics.Stopwatch]::StartNew()
 	$log = Join-Path $RunDir ("step-" + ($Name -replace '[^A-Za-z0-9_.-]', '_') + '.log')
 	$proc = Start-Process -FilePath $Exe -ArgumentList $Arguments -WorkingDirectory $WorkDir -NoNewWindow -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
@@ -246,9 +246,11 @@ try {
 			Invoke-Step 'L0 cargo clippy' 'cargo' @('clippy', '--workspace', '--all-targets', '--', '-D', 'warnings') | Out-Null
 			Invoke-Step 'L0 cargo test' 'cargo' @('test', '--workspace') | Out-Null
 			# The live scenarios refuse stale binaries (Assert-RunnerBinaries), so
-			# build the release server and proxy once before any scenario.
-			Invoke-Step 'build release server' 'cargo' @('build', '--release', '-p', 'server') | Out-Null
-			Invoke-Step 'build release parity' 'cargo' @('build', '--release', '-p', 'parity', '--bin', 'mcproxy', '--bin', 'trace-dump') | Out-Null
+			# build the release server and proxy once before any scenario. These
+			# steps always run: a resume must not skip a rebuild after a source
+			# change.
+			Invoke-Step 'build release server' 'cargo' @('build', '--release', '-p', 'server') -Always | Out-Null
+			Invoke-Step 'build release parity' 'cargo' @('build', '--release', '-p', 'parity', '--bin', 'mcproxy', '--bin', 'trace-dump') -Always | Out-Null
 		}
 		foreach ($g in Get-GoldenStatus) {
 			$status = if ($g.hit) { 'PASS' } else { 'SKIP' }
