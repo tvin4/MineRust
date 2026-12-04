@@ -43,6 +43,24 @@ pub struct WorldMeta {
     pub data_version: i32,
     /// Writer that produced the file.
     pub generator: String,
+    /// The world clock (Шаг 37b); absent in older saves, which reads as zero.
+    #[serde(default)]
+    pub clock: ClockRecord,
+}
+
+/// The stored world clock (Шаг 37b).
+///
+/// `game_time` is the world age (grows every tick); `day_time` is the day
+/// clock's total ticks (frozen while `advance_time` is off). The accepted
+/// format is `clock { game_time: i64, day_time: i32 }`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ClockRecord {
+    /// World age in ticks.
+    #[serde(default)]
+    pub game_time: i64,
+    /// Day-clock total ticks.
+    #[serde(default)]
+    pub day_time: i32,
 }
 
 /// Why the identity file cannot be used.
@@ -111,6 +129,7 @@ pub fn ensure(
                 level_dat_sha256: identity.level_dat_sha256.clone(),
                 data_version: identity.data_version,
                 generator: GENERATOR.to_owned(),
+                clock: ClockRecord::default(),
             };
             write_atomically(&path, &meta)?;
             info!(
@@ -182,6 +201,14 @@ pub fn ensure(
         meta,
         mismatch: true,
     })
+}
+
+/// Rewrites only the clock field of `world.json`, atomically (Шаг 37b).
+pub fn write_clock(root: &Path, meta: &WorldMeta, clock: ClockRecord) -> Result<(), MetaError> {
+    let path = root.join(WORLD_FILE);
+    let mut updated = meta.clone();
+    updated.clock = clock;
+    write_atomically(&path, &updated)
 }
 
 /// Writes the identity through a synced temporary sibling and a rename.
@@ -321,6 +348,32 @@ mod tests {
         fs::write(dir.join(WORLD_FILE), b"{").expect("seed");
         let error = ensure(&dir, &identity("abc", 5023), false).expect_err("refused");
         assert!(matches!(error, MetaError::Json { .. }));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The clock round-trips and `write_clock` keeps the rest of the identity.
+    #[test]
+    fn the_clock_round_trips_and_write_clock_updates_it() {
+        let dir = temp_dir("clock");
+        let identity = identity("abc", 5023);
+        let opened = ensure(&dir, &identity, false).expect("open");
+        assert_eq!(opened.meta.clock, ClockRecord::default());
+        write_clock(
+            &dir,
+            &opened.meta,
+            ClockRecord {
+                game_time: 1417,
+                day_time: 1371,
+            },
+        )
+        .expect("write clock");
+        let reopened = ensure(&dir, &identity, false).expect("reopen");
+        assert_eq!(reopened.meta.clock.game_time, 1417);
+        assert_eq!(reopened.meta.clock.day_time, 1371);
+        assert_eq!(
+            reopened.meta.template, identity.template,
+            "a clock rewrite keeps the identity"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

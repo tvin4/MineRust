@@ -154,6 +154,11 @@ impl Store {
         &self.meta
     }
 
+    /// Rewrites `world.json` with the current world clock (Шаг 37b).
+    pub fn write_clock(&self, clock: meta::ClockRecord) -> Result<(), StoreError> {
+        meta::write_clock(&self.root, &self.meta, clock).map_err(StoreError::Meta)
+    }
+
     /// Whether the save belongs to another template and the override is on.
     pub fn mismatch(&self) -> bool {
         self.mismatch

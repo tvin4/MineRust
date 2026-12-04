@@ -21,6 +21,6 @@ mod store;
 mod writer;
 
 pub use format::{ChunkDiff, FormatError, CELLS_PER_CHUNK, MAGIC, VERSION};
-pub use meta::{MetaError, WorldIdentity, WorldMeta, GENERATOR, WORLD_FILE};
+pub use meta::{ClockRecord, MetaError, WorldIdentity, WorldMeta, GENERATOR, WORLD_FILE};
 pub use store::{Store, StoreError, CHUNKS_DIR, CHUNK_EXTENSION};
 pub use writer::{spawn, Runtime, Writer, DEFAULT_CAPACITY};

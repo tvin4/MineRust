@@ -187,6 +187,11 @@ client_jar = "path/to/client.jar"
 # (default 4096; only used when `light_recalc` is on).
 # light_budget_cells = 4096
 
+# World clock (Шаг 37b): the vanilla `advance_time` rule, on by default. When
+# false the time of day freezes (the world age still grows and `set_time` is
+# still resent). The clock is stored in world.json and restored on start.
+# advance_time = true
+
 # Placeholders — replace with the real values from your game installation.
 protocol_version = 0
 version_name = "unknown"

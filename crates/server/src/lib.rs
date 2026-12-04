@@ -549,6 +549,18 @@ pub async fn run(config: ServerConfig, game_data: Arc<GameData>) -> Result<(), R
         ),
         None => (None, None, None),
     };
+    // Шаг 37b: restore the world clock from world.json (an older save has no
+    // clock = zero) and share one Arc with the game config and the join path.
+    let saved_clock = saved_store
+        .as_ref()
+        .map(|store| store.meta().clock)
+        .unwrap_or_default();
+    let clock_store = saved_store.clone();
+    let clock = Arc::new(net::game::WorldClock::restored(
+        saved_clock.game_time,
+        i64::from(saved_clock.day_time),
+        config.advance_time,
+    ));
     let shutdown_playerdata = playerdata.clone();
     let (loader, mut world) = build_world_with_save(&config, Arc::clone(&game_data), saved_store)?;
     let store = match &loader {
@@ -615,6 +627,7 @@ pub async fn run(config: ServerConfig, game_data: Arc<GameData>) -> Result<(), R
         world_autosave_ticks: config.world_autosave_ticks,
         registries: load_registries(&config)?,
         ops: load_ops(&config)?,
+        clock: Arc::clone(&clock),
         ..net::game::GameConfig::default()
     };
     let serve_exit = net::serve_with_shutdown_status(
@@ -634,6 +647,23 @@ pub async fn run(config: ServerConfig, game_data: Arc<GameData>) -> Result<(), R
         return Err(RunError::GameShutdown);
     }
     let serve_result = serve_exit.result;
+    // Шаг 37b: persist the clock before the writers drain. The game thread is
+    // stopped, so the snapshot is final.
+    if let Some(store) = &clock_store {
+        let snapshot = clock.snapshot();
+        let record = worldsave::ClockRecord {
+            game_time: snapshot.game_time,
+            day_time: i32::try_from(snapshot.day_ticks).unwrap_or(i32::MAX),
+        };
+        match store.write_clock(record) {
+            Ok(()) => tracing::info!(
+                game_time = record.game_time,
+                day_time = record.day_time,
+                "world clock saved"
+            ),
+            Err(error) => tracing::warn!(%error, "could not save the world clock"),
+        }
+    }
     let mut shutdown_error = None;
     let mut world_flush_ok = true;
     // The game thread has stopped changing chunks. Queue one complete final
@@ -779,6 +809,7 @@ mod tests {
             light_report: None,
             light_recalc: false,
             light_budget_cells: config::DEFAULT_LIGHT_BUDGET_CELLS,
+            advance_time: true,
             dig_tolerance_ticks: None,
             world_dir: None,
             vanilla_server_jar: None,

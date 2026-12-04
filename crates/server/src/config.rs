@@ -51,6 +51,11 @@ fn default_light_recalc() -> bool {
     true
 }
 
+/// Serde default of `advance_time` (Шаг 37b): on, like vanilla.
+fn default_advance_time() -> bool {
+    true
+}
+
 /// Serde default of `world_autosave_ticks` (Шаг 22b): the same five minutes
 /// at 20 TPS as the player save, but an independent setting.
 fn default_world_autosave_ticks() -> u64 {
@@ -191,6 +196,10 @@ pub struct ServerConfig {
     /// tunes it; a value of 0 is refused.
     #[serde(default = "default_light_budget")]
     pub light_budget_cells: usize,
+    /// Whether the day clock advances (Шаг 37b), the vanilla `advance_time`.
+    /// `false` freezes the time of day; the world age still grows.
+    #[serde(default = "default_advance_time")]
+    pub advance_time: bool,
     /// Optional finish-time tolerance of the mining timer, in ticks (Шаг 16a.3).
     ///
     /// Absent (the default) trusts the client about when a block is finished:
@@ -865,6 +874,15 @@ simulation_distance = 4
         config
             .validate()
             .expect("valid: a missing report only warns at startup");
+    }
+
+    #[test]
+    fn advance_time_is_on_by_default_and_parses_false() {
+        let config: ServerConfig = toml::from_str(&example_toml()).expect("valid toml");
+        assert!(config.advance_time, "vanilla default (Шаг 37b)");
+        let frozen: ServerConfig =
+            toml::from_str(&(example_toml() + "advance_time = false\n")).expect("valid toml");
+        assert!(!frozen.advance_time);
     }
 
     #[test]
