@@ -1440,6 +1440,10 @@ block light на `block_update`). Тесты: `light_recalc_is_on_by_default_and
   BFS через рабочий набор чанков 33b, пересчёт при правке и старте, Шаг 34).
   `light_recalc` по умолчанию `true` (34d); без `light_report` — один warn.
   `light_update` (49) по-прежнему не шлётся (решение владельца).
+- **Имена gamerule 26.3:** `immediate_respawn`, `random_tick_speed`,
+  `spawn_mobs`, `advance_time`, `advance_weather`. Старые имена
+  (`doImmediateRespawn`, `randomTickSpeed`, `doMobSpawning`, `doDaylightCycle`,
+  `doWeatherCycle`) отвергаются сервером (опыт 36.0.1; `docs/TESTING.md` §3.7).
 - **`blocks.json` не содержит твёрдости:** полей `hardness`/`resistance` в отчёте
   нет (1286 состояний, только `id`/`property`/`states`). Источник твёрдости —
   отдельный `reports/hardness.json` от команды `hardness` тест-клиента (16a.1),

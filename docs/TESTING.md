@@ -268,6 +268,70 @@ game_rules.dat | профиль | seed)`. Обновление — `-RefreshGold
 дополнительный сигнал совместимости. Ванильные тестовые структуры в репо не
 кладём; храним текстом «что/где/ожидание».
 
+### 3.7. Опыты 36.0 (живые, ванильный 26.3)
+
+Живые опыты проводились на отдельном стенде (копия шаблона, свой
+`server.properties`, порт 25599) вне репозитория; скрипт стенда — во временном
+каталоге, в git не попал.
+
+**36.0.1 Gamerules.** Каждая команда `gamerule` из стенда/профиля/сценариев
+выполнена на ванили, значение прочитано обратно (`gamerule <имя>`):
+
+| имя в стенде | принимается? | читается обратно? | новое имя 26.3 |
+|---|---|---|---|
+| `randomTickSpeed` | **нет** («Incorrect argument for command») | — | `random_tick_speed` |
+| `doMobSpawning` | **нет** | — | `spawn_mobs` |
+| `doImmediateRespawn` | **нет** | — | `immediate_respawn` |
+| `doDaylightCycle` | **нет** | — | `advance_time` |
+| `doWeatherCycle` | **нет** | — | `advance_weather` |
+
+Новые имена: `random_tick_speed` (шаблон `3`), `spawn_mobs` (`true`),
+`advance_time` (`true`), `advance_weather` (`true`), `immediate_respawn`
+(`false`) — команды установки/чтения работают.
+
+**Вывод:** старые имена — **не псевдонимы**, команды молча не срабатывали
+(раннер их не проверял). Значит, все прогоны, где ожидалось
+`randomTickSpeed 0` (S26b, S27a, S27b), фактически шли при
+`random_tick_speed = 3`; `doMobSpawning false` (S10/S11/S12/S14/S17/S18/S24/S26b/
+S27) не применялся; `doImmediateRespawn true` (S10/S11/S12/S14, `-VanillaGamerules`)
+не применялся. Кандидаты на изменение результата: S26b и S27b (лёд/растения при
+случайных тиках), S17 (спавн мобов на платформе маловероятен). Профиль golden
+(`golden.ps1:38`) хеширует старые имена, то есть устарел. Исправление — 36d.
+
+**36.0.2 `tick`.** `tick freeze` → «The game is frozen»; `tick step 1` /
+`tick step 20` → «Stepping N tick(s)»; `tick unfreeze` → «The game is running
+normally»; `tick query` → состояние + целевой тикрейт + перцентили;
+`tick rate 20` → «Set the target tick rate to 20.0 per second» (без аргумента
+`tick rate` — неизвестная команда; запрос через `tick query`). Заморозка
+останавливает мир (не только мобов).
+
+**36.0.3 Детерминизм при freeze+step.** Один и тот же сценарий выполнен на
+**двух свежих копиях** одного шаблона; последовательность проверок
+`execute if block` совпала полностью (13 из 13), после `tick step 5`:
+
+| класс | результат | точность |
+|---|---|---|
+| вода (источник на плоскости) | 1 блок за 5 тиков, одинаково в двух прогонах | точный при `freeze+step` |
+| падающий песок | падает на опору, одинаково | точный |
+| редстоун (лампочка от редстоун-блока) | загорается, одинаково | точный |
+| огонь, растения (случайные тики) | не проверялись | [гипотеза] статистические |
+
+**36.0.4 GameTest.** `test create exp 3 3 3` → «Created test setup for test
+minecraft:exp»; `test run exp` → «No matches for selector 'minecraft:exp' of
+type 'minecraft:test_instance'» (созданная структура не появляется в
+загруженном реестре `test_instance`); `test locate` — неизвестная команда.
+**Вывод:** встроенных `test_instance` на дефолтном мире нет; GameTest как
+готовый оракул **непригоден из коробки**, требует своих test-структур
+(datapack), которые мы не коммитим. Оставляем наш собственный слой снимков.
+
+**36.0.5 Debug World.** `level-type=minecraft:debug` в `server.properties`
+**отвергнут**: `[Worker-Main/WARN]: Failed to parse level-type minecraft:debug,
+defaulting to minecraft:normal`. Запасной путь (подмена генератора в
+`level.dat` копии) в этом шаге **не выполнялся**. Формула раскладки не снята
+(нужен `level.dat`-писатель или чтение чанков сгенерированного debug-мира);
+`blocks.json` = 1 286 типов / 35 723 состояния. Гипотеза владельца (сетка
+~190×190, шаг 2) **не проверена**.
+
 ---
 
 ## 4. Единый формат тестов (пункт 2)
@@ -450,3 +514,29 @@ L0/L1 должны запускаться в CI; L2/L3/L4 — по требов�
 5. Нужен ли JUnit-выход для CI или достаточно JSON.
 6. Владелец больше не проверяет шаги вручную (решение 5): все «ручные
    проверки» заменяются автотестами; подтвердить список замен.
+
+## 9. Статус реализации (Шаг 36)
+
+- **36.0 опыты** — §3.7: gamerule-имена (старые отвергнуты), `tick`
+  freeze/step/rate, детерминизм воды/песка/редстоуна на двух копиях,
+  GameTest-пригодность, Debug World (`level-type` отвергнут).
+- **36a честная отчётность** — сделано: `Add-Info`/`status` в
+  `scenario-lib.ps1`; 10 факт-проверок переведены в INFO;
+  `summary.json` получил `counts {asserts,passed,failed,info}` и
+  `schemaWarnings`; валидатор предупреждений (`unified.ps1`,
+  `Invoke-ScenarioWarnings`: дубликаты id, мёртвые и неизвестные поля, 9
+  предупреждений на текущих сценариях); защита путей
+  (`Assert-WriteOutsideRepo` для RunDir/GoldenDir/saveDir, предупреждение для
+  report-путей).
+- **36c формат** — частично: `tools/testclient/unified.ps1` (валидатор,
+  `ConvertTo-ScenarioV2`, `Get-UnifiedPlan`, `Test-UnifiedParity`),
+  `scenario.schema.json` (см. §4), v2-формы `scenarios/v2/s27b-light.json` и
+  `scenarios/v2/s26b-stairs-trapdoors.json`; **структурный** паритет — 0
+  расхождений. Живой драйвер `Invoke-UnifiedScenario` и живой паритет — не
+  сделаны (нужен GUI-прогон).
+- **36e run-all** — частично: `tools/testclient/run-all.ps1` (`-Quick`/`-Full`,
+  JUnit, `Stop-ProjectProcesses`); `-Quick` выполнен (L0 fmt/clippy/test PASS,
+  9 warnings, паритет s27b/s26b PASS, golden s24-tab hit, s17/s22/s26b miss).
+  `-Full` не выполнялся (нужен живой стенд/GUI).
+- **Не сделано в этом шаге:** 36b (часы мира/погода), 36d (пересоздание
+  golden), живой паритет 36c, `-Full`.

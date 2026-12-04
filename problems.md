@@ -15,6 +15,25 @@
 
 ## Записи
 
+### 2026-12-04 · шаг 36 · старые имена gamerule молча не срабатывали
+
+- **Контекст:** `tools/testclient/run-scenario.ps1`
+  (`gamerule doImmediateRespawn/doMobSpawning/randomTickSpeed`), `golden.ps1:38`,
+  опыт на ванили 26.3 (36.0.1).
+- **Боль:** стенд и профиль golden использовали имена `randomTickSpeed`,
+  `doMobSpawning`, `doImmediateRespawn`, но 26.3 их **не принимает**
+  («Incorrect argument for command»); рабочие имена — `random_tick_speed`,
+  `spawn_mobs`, `immediate_respawn`, `advance_time`, `advance_weather`. Команды
+  геймрулов не проверялись по ответу, поэтому годами (в смысле шагов) молча не
+  применялись: `randomTickSpeed 0` не ставился (S26b/S27a/S27b шли при 3),
+  `doMobSpawning false` и `doImmediateRespawn true` тоже.
+- **Как нашёл:** поднял отдельный ванильный стенд (копия шаблона, свой
+  `server.properties`, порт 25599) и на каждое имя выполнил `gamerule <имя> <v>`
+  → `gamerule <имя>`, читая ответ. Старые имена вернули «Incorrect argument».
+- **Идея:** любую серверную команду установки в тестах проверять по ответу
+  (успех/ошибка), иначе тест «проходит» на дефолтах. Профиль golden должен
+  читать фактический `game_rules.dat`, а не константу со старыми именами.
+
 ### 2026-12-04 · шаг 35 · golden-профиль и имена gamerule устарели
 
 - **Контекст:** `tools/testclient/golden.ps1:28-38`,

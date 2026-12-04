@@ -3,7 +3,7 @@
 Полный план: `ARCHITECTURE.md` (раздел 8 — этапы M0–M10).
 Правила для агента: `AGENTS.md`.
 
-**Текущий этап: Шаг 35 (4.12.2026) — архитектурный план системы тестирования (пункты 1–6: только исследование) + RLE для `.mrchunk` (пункт 7: код). M5 закрыт Шагом 34.** Новые документы: `docs/TESTING.md` (аудит, принципы GameTest, единый формат `schema:2`, ваниль-оракул, слои L0–L4, Debug World) и `docs/TESTING-PLAN.md` (таблица функций, этапы, порядок, что не нужно). Пункт 7: флаг секции света `3 = RLE` (PackBits) в `.mrchunk` v2 (v2.1 без смены раскладки): S27b 88 374 → 18 452 Б, медиана 22.6 → 4.9 КБ, старые v2 читаются и перекодируются. **Реализация тестовой инфраструктуры (формат, L1, Debug World, скриншоты, run-all) ждёт «план 35 принят».** Подробности: раздел «Шаг 35» ниже, `docs/TESTING.md`, `docs/TESTING-PLAN.md`, `docs/DECISIONS.md` «Шаг 35», `docs/WORLD-SAVE.md` §3/§13.
+**Текущий этап: Шаг 36 (4.12.2026) — живые опыты на ванили (36.0), честная отчётность (36a), формат `schema:2` (36c, частично), `run-all` (36e, частично). План 35 принят.** 36.0: старые имена gamerule (`randomTickSpeed`, `doMobSpawning`, `doImmediateRespawn`, `doDaylightCycle`, `doWeatherCycle`) **отвергаются** 26.3 (рабочие — `random_tick_speed`, `spawn_mobs`, `immediate_respawn`, `advance_time`, `advance_weather`); `tick freeze/step/rate` работают; вода/песок/редстоун детерминированы на двух копиях; GameTest без встроенных тестов; `level-type=minecraft:debug` отвергнут. 36a: `Add-Info`/`status`, 10 факт-проверок → INFO, `summary.counts`, валидатор предупреждений (9 шт.), защита путей. 36c: `unified.ps1` + `scenario.schema.json` + v2-формы s27b/s26b (структурный паритет 0). 36e: `run-all.ps1 -Quick` выполнен (L0 PASS, golden s24-tab hit). **Не сделано: 36b (часы/погода), 36d (golden), живой паритет, `-Full`.** Подробности: раздел «Шаг 36» ниже, `docs/TESTING.md` §3.7/§9, `docs/TESTING-PLAN.md` §7, `docs/DECISIONS.md` «Шаг 36».
 
 **Закрытые ранее:** Шаг 25 — чат и команды (18–19.11.2026): 25.0 (ванильные
 трейсы S19/S20/S21), 25a (чат и вход/выход), 25b (дерево команд, права,
@@ -4708,3 +4708,76 @@ HANDOFF/PROGRESS/problems). Реализация инфраструктуры �
    генерации»; финально зафиксировать до кода M6 (`docs/M6-PLAN.md`).
 5. **Golden baseline s22/s26b устарел** (до `spawn-protection=0`), `s17` пуст —
    пересоздать при следующем живом прогоне.
+
+## Шаг 36: опыты, отчётность, schema:2, run-all (4.12.2026)
+
+План 35 принят с поправками (см. `docs/DECISIONS.md` «Шаг 36»). Порядок
+36.0 → 36a → 36b → 36c → 36d → 36e; 36b/36d и живой паритет 36c не сделаны
+(нужен живой стенд/GUI) — честно ниже.
+
+### 36.0 — живые опыты на ванили (`docs/TESTING.md` §3.7)
+
+Стенд вне репозитория (копия шаблона, свой `server.properties`, порт 25599).
+- **Gamerule:** `randomTickSpeed`, `doMobSpawning`, `doImmediateRespawn`,
+  `doDaylightCycle`, `doWeatherCycle` **не принимаются** («Incorrect argument»);
+  рабочие — `random_tick_speed`, `spawn_mobs`, `immediate_respawn`,
+  `advance_time`, `advance_weather`. Значит, `randomTickSpeed 0` (S26b, S27a,
+  S27b), `doMobSpawning false` и `doImmediateRespawn true` молча не
+  применялись; профиль golden (`golden.ps1:38`) устарел. Кандидаты на
+  изменение — S26b/S27b (лёд, случайные тики).
+- **`tick`:** `freeze`/`step N`/`unfreeze`/`rate 20` работают; `tick query`
+  показывает состояние и перцентили. Мир при freeze стоит.
+- **Детерминизм:** два свежих копии одного шаблона, 13 проверок
+  `execute if block` после `tick step 5` — совпали; вода (1 блок/5 тиков),
+  падающий песок и редстоун-лампа детерминированы.
+- **GameTest:** `test create` создаёт setup, но `test run` не находит
+  `test_instance` (встроенных нет) — как готовый оракул не годится.
+- **Debug World:** `level-type=minecraft:debug` **отвергнут** («Failed to
+  parse level-type minecraft:debug, defaulting to minecraft:normal»); формула
+  раскладки не снята.
+
+### 36a — честная отчётность (сделано)
+
+- `scenario-lib.ps1`: `Add-Check` пишет `status` (PASS/FAIL) и `info=false`;
+  новый `Add-Info` пишет `status=INFO`, `info=true` и не валит сценарий.
+  **10** факт-проверок в `run-scenario.ps1` (`Add-Check … $true`) переведены в
+  `Add-Info` (S6, S7, S9, S17, S24a, S24b, S26b, S27a).
+- `summary.json`: `counts {asserts,passed,failed,info,scenarios}` и
+  `schemaWarnings`. Проверено локально: 1 PASS + 1 FAIL + 1 INFO → asserts=2,
+  pass=1, fail=1, info=1.
+- Валидатор предупреждений (`tools/testclient/unified.ps1`,
+  `Invoke-ScenarioWarnings`): дубликатов id нет; 9 предупреждений (мёртвые
+  поля: s1 `joinTimeoutSec`, s13-stop `rotationTolerance`, s13-gamemode
+  `poseTolerance`/`rotationTolerance`, s16a/s16b/s22 `settleMs`, s20 `steps`,
+  s26b `observerStand`). Отказ запуска не вводится (позже).
+- Защита путей (`Assert-WriteOutsideRepo`): `RunDir`, `GoldenDir`, `OursSaveDir`
+  не внутри репозитория; report-пути внутри репо → warning.
+
+### 36c — формат schema:2 (частично)
+
+- `tools/testclient/unified.ps1`, `tools/testclient/scenario.schema.json`.
+- `ConvertTo-ScenarioV2` + `ConvertTo-ScenarioV2File` (офлайн), v2-формы
+  `scenarios/v2/s27b-light.json`, `scenarios/v2/s26b-stairs-trapdoors.json`.
+- `Test-UnifiedParity` (структурный): s27b 6→6 timeline / 45→45 assert,
+  s26b 37→37/37→37, имена совпадают, 0 расхождений; строгая валидация v2 — 0
+  ошибок.
+- **Не сделано:** живой драйвер `Invoke-UnifiedScenario` и живой паритет (тот
+  же вердикт/значения на тех же эталонах) — нужен GUI-прогон.
+
+### 36e — run-all (частично)
+
+`tools/testclient/run-all.ps1` (`-Quick`/`-Full`, JUnit, `Stop-ProjectProcesses`,
+`summary-all.{json,md,junit.xml}`). Первый `-Quick` (`2026-12-04_164511`):
+L0 fmt/clippy/test — PASS; 9 warnings (INFO); schema:2 паритет s27b/s26b —
+PASS; golden s24-tab — hit, s17/s22/s26b — miss (устарели/нет). JUnit: 10
+тестов, 0 FAIL, 3 skipped. `-Full` не выполнялся.
+
+### Gate и не выполнялось (Шаг 36)
+
+- `cargo fmt --all --check` — 0; `cargo clippy --workspace --all-targets --
+  -D warnings` — 0; `cargo test --workspace` — 0. Тест (в) не менялся.
+- **Не выполнено:** 36b (часы мира/погода — данные сняты: join `set_time`
+  31 Б, затем каждые 20 тиков `set_time` с 0 часов; погодного `game_event` при
+  clear нет; формат хранения предложен в `DECISIONS.md`), 36d (пересоздание
+  golden), живой паритет 36c, `run-all -Full`. Причина — нет запущенного
+  GUI-клиента под управлением агента; 36.0 и `-Quick` выполнены headless.
