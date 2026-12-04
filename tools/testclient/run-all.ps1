@@ -30,7 +30,17 @@ $repo = 'E:\projects\MineRust'
 $script:repoRoot = $repo
 
 if (-not $Quick -and -not $Full) { $Quick = $true }
-if (-not $RunDir) { $RunDir = Join-Path 'E:\MineRust-data\autotests\run-all' (Get-Date -Format 'yyyy-MM-dd_HHmmss') }
+if (-not $RunDir) {
+	# -Resume without an explicit -RunDir continues the newest run that has a
+	# state file; otherwise start a fresh timestamped directory (Шаг 37f).
+	if ($Resume) {
+		$latest = Get-ChildItem 'E:\MineRust-data\autotests\run-all' -Directory -ErrorAction SilentlyContinue |
+			Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'run-all-state.json') } |
+			Sort-Object LastWriteTime -Descending | Select-Object -First 1
+		if ($latest) { $RunDir = $latest.FullName }
+	}
+	if (-not $RunDir) { $RunDir = Join-Path 'E:\MineRust-data\autotests\run-all' (Get-Date -Format 'yyyy-MM-dd_HHmmss') }
+}
 New-Item -ItemType Directory -Path $RunDir -Force | Out-Null
 $script:runStartedAt = Get-Date
 $script:statePath = Join-Path $RunDir 'run-all-state.json'
@@ -42,7 +52,7 @@ $script:done = @{}
 if ($Resume -and (Test-Path -LiteralPath $script:statePath)) {
 	$state = Get-Content -LiteralPath $script:statePath -Raw | ConvertFrom-Json
 	foreach ($entry in $state.PSObject.Properties) { $script:done[$entry.Name] = [string]$entry.Value }
-	Write-Host ("resume: {0} passed step(s) from {1}" -f @($script:done.Keys).Count, $script:statePath)
+	Write-Host ("resume: {0} recorded step(s) from {1}" -f @($script:done.Keys).Count, $script:statePath)
 }
 
 # Loads a previous summary-all.json so a resumed run reports every step, not
@@ -65,6 +75,9 @@ function Test-StepDone {
 # Records one step result: status is PASS/FAIL/SKIP/FLAKY/INFO.
 function Add-StepResult {
 	param([string]$Name, [string]$Status, [string]$Reason, [int]$DurationMs)
+	# A resumed run preloads the previous summary; replace a step by name so it
+	# is not reported twice (Шаг 37f).
+	foreach ($old in @($script:steps | Where-Object { $_.name -eq $Name })) { $script:steps.Remove($old) | Out-Null }
 	$script:steps.Add([PSCustomObject]@{
 			name = $Name; status = $Status; reason = $Reason; durationMs = $DurationMs
 		}) | Out-Null
@@ -171,9 +184,9 @@ if ($DryRun) {
 	# Шаг 37f: print the plan and the preconditions without running anything.
 	$planned = if ($Full) {
 		$ids = if ($Scenarios.Count -gt 0) { $Scenarios } else {
-			@('s13', 's15', 's16a', 's16b', 's17', 's18', 's21', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29')
+			@('s13', 's15', 's16a', 's16b', 's17', 's18', 's21-l2', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29')
 		}
-		@('L0 cargo fmt/clippy/test', 'golden hit audit', 'bot replay') + ($ids | ForEach-Object { "scenario $_" })
+		@('L0 cargo fmt/clippy/test', 'build release server/parity', 'golden hit audit', 'bot replay') + ($ids | ForEach-Object { "scenario $_" })
 	} else {
 		@('L0 cargo fmt/clippy/test', 'scenario schema warnings', 'schema:2 parity s27b/s26b', 'golden hit audit')
 	}
@@ -232,6 +245,10 @@ try {
 			Invoke-Step 'L0 cargo fmt' 'cargo' @('fmt', '--all', '--check') | Out-Null
 			Invoke-Step 'L0 cargo clippy' 'cargo' @('clippy', '--workspace', '--all-targets', '--', '-D', 'warnings') | Out-Null
 			Invoke-Step 'L0 cargo test' 'cargo' @('test', '--workspace') | Out-Null
+			# The live scenarios refuse stale binaries (Assert-RunnerBinaries), so
+			# build the release server and proxy once before any scenario.
+			Invoke-Step 'build release server' 'cargo' @('build', '--release', '-p', 'server') | Out-Null
+			Invoke-Step 'build release parity' 'cargo' @('build', '--release', '-p', 'parity', '--bin', 'mcproxy', '--bin', 'trace-dump') | Out-Null
 		}
 		foreach ($g in Get-GoldenStatus) {
 			$status = if ($g.hit) { 'PASS' } else { 'SKIP' }
@@ -244,25 +261,47 @@ try {
 			Add-StepResult 'bot replay' 'SKIP' 'set MINERUST_REPLAY_S26B to a recorded trace to run it' 0
 		}
 		$ids = if ($Scenarios.Count -gt 0) { $Scenarios } else {
-			@('s13', 's15', 's16a', 's16b', 's17', 's18', 's21', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29')
+			@('s13', 's15', 's16a', 's16b', 's17', 's18', 's21-l2', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29')
 		}
+		$known = @(Get-ScenarioObjects -ScenarioDir (Join-Path $here 'scenarios') |
+			Where-Object { $_.Cfg } | ForEach-Object { [string]$_.Cfg.id })
 		$runner = Join-Path $here 'run-scenario.ps1'
 		$childRun = Join-Path $RunDir 'scenarios'
 		New-Item -ItemType Directory -Path $childRun -Force | Out-Null
 		foreach ($id in $ids) {
 			$stepName = "scenario $id"
 			if (Test-StepDone $stepName) { Write-Host "[SKIP] $stepName (resume)"; continue }
+			if ($known -notcontains $id) {
+				Add-StepResult $stepName 'SKIP' 'no scenario file (not implemented yet)' 0
+				continue
+			}
 			$sw = [System.Diagnostics.Stopwatch]::StartNew()
 			$childDir = Join-Path $childRun $id
-			$args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner,
+			$log = Join-Path $RunDir "scenario-$id.log"
+			$base = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner,
 				'-Target', 'ours', '-Scenarios', $id, '-Release',
 				'-RunDir', $childDir, '-OursSaveDir', (Join-Path $childDir 'save'),
-				'-OursGameMode', '1')
-			& powershell.exe @args *> (Join-Path $RunDir "scenario-$id.log")
-			$code = $LASTEXITCODE
+				'-OursGameMode', '1', '-OursLightRecalc',
+				'-OursLightReport', 'E:\MineRust-data\reports\lightprops.json')
+			# Ops-dependent scenarios need their op account to be the player they
+			# play as (the runner checks opLevel against it).
+			$extra = switch ($id) {
+				's21-l2' { @('-OursOps', 'CmdA', '-VanillaOpsLevel', '2', '-VanillaOpsPlayer', 'CmdA') }
+				's22' { @('-OursOps', 'TpA', '-VanillaOpsLevel', '2', '-VanillaOpsPlayer', 'TpA') }
+				's24-tab' { @('-OursOps', 'TabA', '-VanillaOpsLevel', '2', '-VanillaOpsPlayer', 'TabA') }
+				default { @() }
+			}
+			$args = $base + $extra
+			# Start-Process with redirects: a native stderr line must not abort the
+			# step (the previous raw `& powershell.exe 2>` raised NativeCommandError
+			# under $ErrorActionPreference='Stop').
+			$proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $args `
+				-WorkingDirectory $repo -NoNewWindow -Wait -PassThru `
+				-RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
+			$code = $proc.ExitCode
 			$sw.Stop()
 			$status = if ($code -eq 0) { 'PASS' } else { 'FAIL' }
-			Add-StepResult $stepName $status "exit=$code; log=$RunDir\scenario-$id.log" ([int]$sw.ElapsedMilliseconds)
+			Add-StepResult $stepName $status "exit=$code; log=$log" ([int]$sw.ElapsedMilliseconds)
 		}
 	}
 } finally {

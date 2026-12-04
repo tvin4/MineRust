@@ -4847,6 +4847,13 @@ PASS; golden s24-tab — hit, s17/s22/s26b — miss (устарели/нет). J
 hit/miss; `-Full` включает L0, golden audit, bot replay (при
 `MINERUST_REPLAY_S26B`) и все сценарии (S13, S15, S16a/b, S17, S18, S21, S22,
 S24-Tab, S26b, S27a, S27b, S29). Команда для владельца — `docs/HANDOFF.md`.
+- **Исправление после первого запуска владельцем:** `-Full` теперь собирает
+  релизные `server.exe`/`mcproxy.exe`/`trace-dump.exe` (иначе
+  `Assert-RunnerBinaries` отказывал из-за устаревшего после RLE `mcproxy.exe`);
+  дочерний сценарий запускается через `Start-Process` с редиректами (нативный
+  stderr больше не бросает `NativeCommandError`); `-Resume` без `-RunDir`
+  продолжает самый свежий прогон; отсутствующий сценарий (S29 до 37b) — SKIP;
+  ops-сценариям передаются `-OursOps`/`-VanillaOpsLevel`.
 
 ### Gate (Шаг 37)
 
