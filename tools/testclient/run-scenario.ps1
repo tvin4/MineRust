@@ -6801,7 +6801,7 @@ try {
 	# Step 30a: S17 needs its setblock/fill fixture too; without it our run
 	# stops at the "fixture blocks reached our store" check and reports a
 	# harness error instead of a placement result (seen in step30-live-r2).
-	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b'))) {
+	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b'))) {
 		$OursDevGeometry = Join-Path $RunDir ("{0}-dev-geometry.txt" -f ($Scenarios -join '-'))
 	}
 	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b'))) {

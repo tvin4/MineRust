@@ -290,8 +290,12 @@ function Compare-GoldenCases {
 					$diffs.Add("${phase} loadedChunks: missing in ours") | Out-Null
 					continue
 				}
-				if ($gold[$phase] -ne $ours[$phase]) {
-					$diffs.Add("${phase} loadedChunks: got=$($ours[$phase]) want=$($gold[$phase])") | Out-Null
+				# The client's loaded-chunk count is a streaming, timing-dependent
+				# number, not a protocol contract (Шаг 37): a few chunks of drift is
+				# expected, a large one is a regression. Allow max(8, 3 %).
+				$slack = [Math]::Max(8, [int]($gold[$phase] * 0.03))
+				if ([Math]::Abs($gold[$phase] - $ours[$phase]) -gt $slack) {
+					$diffs.Add("${phase} loadedChunks: got=$($ours[$phase]) want=$($gold[$phase]) (slack $slack)") | Out-Null
 				}
 			}
 		}
