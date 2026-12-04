@@ -1429,7 +1429,9 @@ block light на `block_update`). Тесты: `light_recalc_is_on_by_default_and
   `net::store::ChunkStore` (снимок провода + `BlockStates`), шаг 13b —
   `set_block` из `player_action`: изменённый чанк пересобирается, остальные
   чанки остаются теми же `Arc`. Шаг 22b добавил диффы на чанк в
-  `<save_dir>/chunks/*.mrchunk` и автосейв (`docs/WORLD-SAVE.md` §11).
+  `<save_dir>/chunks/*.mrchunk` и автосейв; Шаг 34c.4 — рассчитанный свет в
+  `.mrchunk` v2, Шаг 35 — RLE секций света (v2.1, флаг `3`, медиана S27b
+  22.6 → 4.9 КБ; `docs/WORLD-SAVE.md` §11/§13).
 - **Кеш чанков — `Arc<ChunkStore>` с инвалидацией по чанку.** Снимок
   `ReadyChunks` публикуется через один `RwLock<Arc<..>>`; вход (и каждая
   под-порция) берёт `snapshot()`, поэтому вошедший позже видит изменённый блок

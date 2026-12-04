@@ -13,12 +13,20 @@
 //!            VarInt   state id
 //! light      u8       0 = no calculated light, 1 = two stored layers
 //! light == 1:
-//!   block_flags 24 × u8   0 = all 0x00, 1 = all 0xFF, 2 = 2048 raw bytes
+//!   block_flags 24 × u8   0 = all 0x00, 1 = all 0xFF, 2 = 2048 raw bytes,
+//!                         3 = VarInt length + RLE (Шаг 35)
 //!   sky_flags   24 × u8   same
-//!   raw block   — one 2048-byte section per flag 2, ascending y
-//!   raw sky     — same
+//!   payload     — one section per flag 2 (2048 raw bytes) or flag 3
+//!                 (VarInt length then RLE bytes), block first then sky,
+//!                 each ascending y
 //! crc        u32      CRC-32 (IEEE) of every byte before it
 //! ```
+//!
+//! The RLE codec is PackBits (Шаг 35): a control byte `c` with the high bit
+//! clear is followed by `(c & 0x7F) + 1` literal bytes; with the high bit set
+//! the next byte repeats `(c & 0x7F) + 2` times. A section is stored as raw
+//! (flag 2) unless the RLE stream plus its length prefix is shorter than 2048
+//! bytes.
 //!
 //! The cell index is section-major, not a world coordinate, so the file does
 //! not repeat the chunk origin; `u32` rather than the plan's `u16` because
@@ -39,6 +47,25 @@ pub const VERSION: u8 = 2;
 
 /// The first version: cells only, no light.
 pub const VERSION_CELLS_ONLY: u8 = 1;
+
+/// A section flag: the bytes are all zero.
+const FLAG_ZERO: u8 = 0;
+
+/// A section flag: the bytes are all `0xFF`.
+const FLAG_FULL: u8 = 1;
+
+/// A section flag: 2048 raw bytes follow.
+const FLAG_RAW: u8 = 2;
+
+/// A section flag: a `VarInt` byte count and a PackBits stream follow
+/// (Шаг 35).
+const FLAG_RLE: u8 = 3;
+
+/// Bytes of one section's nibble array.
+const SECTION_BYTES: usize = 2048;
+
+/// Longest repeat or literal run an RLE control byte can carry.
+const RLE_MAX_RUN: usize = 129;
 
 /// Block cells one chunk payload holds: 24 sections of 4096.
 pub const CELLS_PER_CHUNK: u32 = 24 * 4096;
@@ -121,8 +148,8 @@ pub enum FormatError {
     /// The `light` marker is neither 0 nor 1.
     #[error("the light marker {0} is not 0 or 1")]
     LightMarker(u8),
-    /// A section's light flag is outside 0, 1, 2.
-    #[error("light flag {flag} of section {slot} is not 0, 1 or 2")]
+    /// A section's light flag is outside 0, 1, 2, 3.
+    #[error("light flag {flag} of section {slot} is not 0, 1, 2 or 3")]
     LightFlag {
         /// Section slot.
         slot: usize,
@@ -132,6 +159,9 @@ pub enum FormatError {
     /// The document ends inside the light block.
     #[error("the document ends inside its {0} light block")]
     LightTruncated(&'static str),
+    /// A section's RLE stream is malformed.
+    #[error("an RLE light section is malformed: {0}")]
+    LightRle(&'static str),
     /// The document names another chunk than its file name.
     #[error(
         "the document names chunk ({found_x}, {found_z}) but the file names ({expected_x}, {expected_z})"
@@ -168,23 +198,30 @@ pub fn encode(diff: &ChunkDiff) -> Vec<u8> {
         None => out.push(0),
         Some(light) => {
             out.push(1);
-            let block_flags: Vec<u8> = (0..LIGHT_SECTIONS)
-                .map(|slot| section_flag(light.block_slot(slot)))
-                .collect();
-            let sky_flags: Vec<u8> = (0..LIGHT_SECTIONS)
-                .map(|slot| section_flag(light.sky_slot(slot)))
-                .collect();
-            out.extend_from_slice(&block_flags);
-            out.extend_from_slice(&sky_flags);
-            for (slot, &flag) in block_flags.iter().enumerate() {
-                if flag == 2 {
-                    out.extend_from_slice(light.block_slot(slot));
+            let mut block_flags = Vec::with_capacity(LIGHT_SECTIONS);
+            let mut sky_flags = Vec::with_capacity(LIGHT_SECTIONS);
+            let mut payloads: Vec<(u8, Vec<u8>)> = Vec::new();
+            for slot in 0..LIGHT_SECTIONS {
+                let (flag, payload) = encode_section(light.block_slot(slot));
+                block_flags.push(flag);
+                if let Some(bytes) = payload {
+                    payloads.push((flag, bytes));
                 }
             }
-            for (slot, &flag) in sky_flags.iter().enumerate() {
-                if flag == 2 {
-                    out.extend_from_slice(light.sky_slot(slot));
+            for slot in 0..LIGHT_SECTIONS {
+                let (flag, payload) = encode_section(light.sky_slot(slot));
+                sky_flags.push(flag);
+                if let Some(bytes) = payload {
+                    payloads.push((flag, bytes));
                 }
+            }
+            out.extend_from_slice(&block_flags);
+            out.extend_from_slice(&sky_flags);
+            for (flag, bytes) in payloads {
+                if flag == FLAG_RLE {
+                    write_varint(&mut out, bytes.len() as u32);
+                }
+                out.extend_from_slice(&bytes);
             }
         }
     }
@@ -193,15 +230,107 @@ pub fn encode(diff: &ChunkDiff) -> Vec<u8> {
     out
 }
 
-/// Encodes one section as a flag byte: all-zero, all-`0xFF`, or raw.
-fn section_flag(bytes: &[u8]) -> u8 {
+/// Chooses a section's flag and, for flags 2 and 3, the payload to store.
+///
+/// All-zero and all-`0xFF` sections take one flag byte. Otherwise RLE is used
+/// when its length prefix plus bytes is smaller than the raw section, so the
+/// worst case never grows (Шаг 35).
+fn encode_section(bytes: &[u8]) -> (u8, Option<Vec<u8>>) {
     if bytes.iter().all(|byte| *byte == 0) {
-        0
-    } else if bytes.iter().all(|byte| *byte == 0xFF) {
-        1
-    } else {
-        2
+        return (FLAG_ZERO, None);
     }
+    if bytes.iter().all(|byte| *byte == 0xFF) {
+        return (FLAG_FULL, None);
+    }
+    let rle = rle_encode(bytes);
+    if varint_len(rle.len() as u32) + rle.len() < SECTION_BYTES {
+        (FLAG_RLE, Some(rle))
+    } else {
+        (FLAG_RAW, Some(bytes.to_vec()))
+    }
+}
+
+/// PackBits-encodes one section (Шаг 35).
+///
+/// A control byte with the high bit clear is followed by `(c & 0x7F) + 1`
+/// literal bytes; with the high bit set the next byte repeats
+/// `(c & 0x7F) + 2` times. Runs shorter than three are folded into the literal
+/// run, so the output is never more than one byte per 128 input bytes larger
+/// than the input.
+fn rle_encode(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < data.len() {
+        let mut run = 1;
+        while run < RLE_MAX_RUN && at + run < data.len() && data[at + run] == data[at] {
+            run += 1;
+        }
+        if run >= 3 {
+            out.push(0x80 | (run as u8 - 2));
+            out.push(data[at]);
+            at += run;
+            continue;
+        }
+        let start = at;
+        while at < data.len() && at - start < 128 {
+            // Stop before a run of three or more so it gets its own op.
+            if at + 2 < data.len() && data[at] == data[at + 1] && data[at + 1] == data[at + 2] {
+                break;
+            }
+            at += 1;
+        }
+        out.push((at - start - 1) as u8);
+        out.extend_from_slice(&data[start..at]);
+    }
+    out
+}
+
+/// Decodes a PackBits stream into exactly `expected` bytes.
+fn rle_decode(data: &[u8], expected: usize) -> Result<Vec<u8>, FormatError> {
+    let mut out = Vec::with_capacity(expected);
+    let mut at = 0;
+    while out.len() < expected {
+        let Some(&control) = data.get(at) else {
+            return Err(FormatError::LightRle("the stream ends early"));
+        };
+        at += 1;
+        if control & 0x80 == 0 {
+            let count = usize::from(control & 0x7F) + 1;
+            let Some(literal) = data.get(at..at + count) else {
+                return Err(FormatError::LightRle("a literal run is cut short"));
+            };
+            if out.len() + count > expected {
+                return Err(FormatError::LightRle("a literal run overruns the section"));
+            }
+            out.extend_from_slice(literal);
+            at += count;
+        } else {
+            let count = usize::from(control & 0x7F) + 2;
+            let Some(&value) = data.get(at) else {
+                return Err(FormatError::LightRle("a repeat run is cut short"));
+            };
+            at += 1;
+            if out.len() + count > expected {
+                return Err(FormatError::LightRle("a repeat run overruns the section"));
+            }
+            out.resize(out.len() + count, value);
+        }
+    }
+    if at != data.len() {
+        return Err(FormatError::LightRle("the stream carries trailing bytes"));
+    }
+    Ok(out)
+}
+
+/// Bytes the same value takes as an unsigned LEB128 `VarInt`.
+fn varint_len(value: u32) -> usize {
+    let mut value = value;
+    let mut len = 1;
+    while value >= 0x80 {
+        value >>= 7;
+        len += 1;
+    }
+    len
 }
 
 /// Decodes one chunk diff, verifying the checksum, every index and the light
@@ -292,20 +421,32 @@ fn read_light(body: &[u8], at: &mut usize) -> Result<Option<ChunkLight>, FormatE
     }
 }
 
-/// Reads one layer's flags and raw sections.
+/// Reads one layer's flags and section payloads.
 fn read_layer(body: &[u8], at: &mut usize, flags: &[u8]) -> Result<Vec<u8>, FormatError> {
-    let mut out = vec![0_u8; LIGHT_SECTIONS * 2048];
+    let mut out = vec![0_u8; LIGHT_SECTIONS * SECTION_BYTES];
     for (slot, &flag) in flags.iter().enumerate() {
-        let target = &mut out[slot * 2048..][..2048];
+        let target = &mut out[slot * SECTION_BYTES..][..SECTION_BYTES];
         match flag {
-            0 => {}
-            1 => target.fill(0xFF),
-            2 => {
-                let Some(raw) = body.get(*at..*at + 2048) else {
+            FLAG_ZERO => {}
+            FLAG_FULL => target.fill(0xFF),
+            FLAG_RAW => {
+                let Some(raw) = body.get(*at..*at + SECTION_BYTES) else {
                     return Err(FormatError::LightTruncated("arrays"));
                 };
                 target.copy_from_slice(raw);
-                *at += 2048;
+                *at += SECTION_BYTES;
+            }
+            FLAG_RLE => {
+                let (len, next) = read_varint(body, *at)
+                    .ok_or(FormatError::LightRle("the length is cut short"))?;
+                *at = next;
+                let len = len as usize;
+                let Some(stream) = body.get(*at..*at + len) else {
+                    return Err(FormatError::LightRle("the stream is cut short"));
+                };
+                *at += len;
+                let decoded = rle_decode(stream, SECTION_BYTES)?;
+                target.copy_from_slice(&decoded);
             }
             other => return Err(FormatError::LightFlag { slot, flag: other }),
         }
@@ -534,13 +675,13 @@ mod tests {
         assert_eq!(decode(&bad), Err(FormatError::LightMarker(7)));
 
         let mut bad = bytes.clone();
-        bad[marker + 1] = 3;
+        bad[marker + 1] = 4;
         let crc = crc32(&bad[..bad.len() - CHECKSUM]);
         let len = bad.len();
         bad[len - CHECKSUM..].copy_from_slice(&crc.to_le_bytes());
         assert_eq!(
             decode(&bad),
-            Err(FormatError::LightFlag { slot: 0, flag: 3 })
+            Err(FormatError::LightFlag { slot: 0, flag: 4 })
         );
 
         let mut short = bytes;
@@ -552,5 +693,156 @@ mod tests {
             decode(&short),
             Err(FormatError::LightTruncated(_))
         ));
+    }
+
+    /// The RLE codec round-trips every pattern shape and never grows a section
+    /// beyond one control byte per 128 input bytes.
+    #[test]
+    fn the_rle_codec_roundtrips_every_pattern() {
+        let patterns: Vec<Vec<u8>> = vec![
+            vec![0x00; SECTION_BYTES],
+            vec![0xFF; SECTION_BYTES],
+            (0..SECTION_BYTES).map(|i| (i % 7) as u8).collect(),
+            (0..SECTION_BYTES)
+                .map(|i| if i < 1000 { 0x0F } else { 0x00 })
+                .collect(),
+            (0..SECTION_BYTES)
+                .map(|i| ((i * 31 + i / 5) % 256) as u8)
+                .collect(),
+            (0..SECTION_BYTES)
+                .map(|i| if i % 2 == 0 { 0xAA } else { 0x55 })
+                .collect(),
+        ];
+        for pattern in patterns {
+            let encoded = rle_encode(&pattern);
+            assert!(
+                encoded.len() <= pattern.len() + pattern.len() / 128 + 1,
+                "the codec grew a {}-byte section to {}",
+                pattern.len(),
+                encoded.len()
+            );
+            assert_eq!(
+                rle_decode(&encoded, pattern.len()).expect("decodable"),
+                pattern
+            );
+        }
+    }
+
+    /// A malformed RLE stream is named, not guessed: a short run, a run that
+    /// overruns the section and trailing bytes.
+    #[test]
+    fn a_malformed_rle_stream_is_refused() {
+        assert_eq!(
+            rle_decode(&[0x00], 4),
+            Err(FormatError::LightRle("a literal run is cut short"))
+        );
+        assert_eq!(
+            rle_decode(&[0xFF, 0x00], 1),
+            Err(FormatError::LightRle("a repeat run overruns the section"))
+        );
+        assert_eq!(
+            rle_decode(&[0x00, 0xAA, 0x00], 1),
+            Err(FormatError::LightRle("the stream carries trailing bytes"))
+        );
+    }
+
+    /// A compressible section is stored as RLE and makes the document smaller
+    /// than the raw variant would be.
+    #[test]
+    fn a_compressible_section_uses_rle() {
+        let mut block = vec![0_u8; LIGHT_SECTIONS * SECTION_BYTES];
+        for (i, byte) in block[..SECTION_BYTES].iter_mut().enumerate() {
+            *byte = if i < 1000 { 0x0F } else { 0x00 };
+        }
+        let light = ChunkLight::from_flat(block, vec![0_u8; LIGHT_SECTIONS * SECTION_BYTES])
+            .expect("two full layers");
+        let diff = ChunkDiff {
+            chunk_x: 0,
+            chunk_z: 0,
+            changes: Vec::new(),
+            light: Some(light),
+        };
+        let bytes = encode(&diff);
+        // With no changes, the marker sits at HEADER and the block flags drop
+        // right after it.
+        assert_eq!(bytes[HEADER], 1, "the light marker");
+        assert_eq!(bytes[HEADER + 1], FLAG_RLE, "section 0 is RLE");
+        assert!(
+            bytes.len() < HEADER + 1 + 2 * LIGHT_SECTIONS + SECTION_BYTES + CHECKSUM,
+            "RLE must beat one raw section"
+        );
+        assert_eq!(decode(&bytes).expect("decodable"), diff);
+    }
+
+    /// An old version-2 document that stored a compressible section raw is
+    /// read without loss and re-encodes as RLE on the next write (the
+    /// migration rule of Шаг 34b/35).
+    #[test]
+    fn a_raw_section_from_an_old_document_is_rewritten_as_rle() {
+        let section: Vec<u8> = vec![0x0F; SECTION_BYTES];
+        let old = raw_v2_document(&section);
+        let diff = decode(&old).expect("the old document still decodes");
+        assert_eq!(
+            diff.light.as_ref().expect("light").block_slot(0),
+            &section[..]
+        );
+        let new = encode(&diff);
+        assert!(new.len() < old.len(), "RLE shrinks the re-encoded document");
+        assert_eq!(new[HEADER + 1], FLAG_RLE);
+        assert_eq!(decode(&new).expect("decodable"), diff);
+    }
+
+    /// A version-2 document with a flag-3 section whose stream is short is
+    /// refused at the document level too.
+    #[test]
+    fn a_document_with_a_broken_rle_section_is_refused() {
+        let bytes = rle_v2_document(&[0x00]);
+        assert_eq!(
+            decode(&bytes),
+            Err(FormatError::LightRle("a literal run is cut short"))
+        );
+    }
+
+    /// Builds a version-2 document whose block layer stores `section` raw
+    /// (flag 2), the way the pre-RLE writer did.
+    fn raw_v2_document(section: &[u8]) -> Vec<u8> {
+        let mut block_flags = [FLAG_ZERO; LIGHT_SECTIONS];
+        block_flags[0] = FLAG_RAW;
+        let mut bytes = v2_frame(&block_flags);
+        bytes.extend_from_slice(section);
+        finish(bytes)
+    }
+
+    /// Builds a version-2 document whose block layer stores `stream` as RLE
+    /// (flag 3).
+    fn rle_v2_document(stream: &[u8]) -> Vec<u8> {
+        let mut block_flags = [FLAG_ZERO; LIGHT_SECTIONS];
+        block_flags[0] = FLAG_RLE;
+        let mut bytes = v2_frame(&block_flags);
+        write_varint(&mut bytes, stream.len() as u32);
+        bytes.extend_from_slice(stream);
+        finish(bytes)
+    }
+
+    /// Header, marker and both flag arrays for a light document with no
+    /// changes.
+    fn v2_frame(block_flags: &[u8; LIGHT_SECTIONS]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&MAGIC);
+        bytes.push(VERSION);
+        bytes.extend_from_slice(&0_i32.to_le_bytes());
+        bytes.extend_from_slice(&0_i32.to_le_bytes());
+        bytes.extend_from_slice(&0_u32.to_le_bytes());
+        bytes.push(1);
+        bytes.extend_from_slice(block_flags);
+        bytes.extend_from_slice(&[FLAG_ZERO; LIGHT_SECTIONS]);
+        bytes
+    }
+
+    /// Appends the checksum.
+    fn finish(mut bytes: Vec<u8>) -> Vec<u8> {
+        let crc = crc32(&bytes);
+        bytes.extend_from_slice(&crc.to_le_bytes());
+        bytes
     }
 }
