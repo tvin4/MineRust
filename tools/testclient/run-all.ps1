@@ -279,6 +279,12 @@ try {
 			}
 			$sw = [System.Diagnostics.Stopwatch]::StartNew()
 			$childDir = Join-Path $childRun $id
+			# A resumed run reuses this directory; a stale save_dir / world copy
+			# from the previous attempt would change the starting blocks (S16
+			# needs a clean save root). Start every (re)run from scratch.
+			if (Test-Path -LiteralPath $childDir) {
+				Remove-Item -LiteralPath $childDir -Recurse -Force -ErrorAction SilentlyContinue
+			}
 			$log = Join-Path $RunDir "scenario-$id.log"
 			$base = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner,
 				'-Target', 'ours', '-Scenarios', $id, '-Release',
@@ -293,28 +299,18 @@ try {
 				's24-tab' { @('-OursOps', 'TabA', '-VanillaOpsLevel', '2', '-VanillaOpsPlayer', 'TabA') }
 				default { @() }
 			}
-			$args = $base + $extra
-			# Start-Process with redirects: a native stderr line must not abort the
-			# step (the previous raw `& powershell.exe 2>` raised NativeCommandError
-			# under $ErrorActionPreference='Stop').
-			# Never leave a client from a crashed previous scenario behind: it
-			# could hold an inherited redirect handle and hang the next wait.
+			$childArgs = $base + $extra
+			# Run the child with the call operator so $LASTEXITCODE is reliable.
+			# Start-Process -PassThru returns an *empty* ExitCode under Windows
+			# PowerShell 5.1 when the output is redirected, which falsely marked
+			# every passing scenario as FAIL. 'Continue' keeps a native stderr
+			# line from aborting the step; *> captures every stream to the log.
 			Stop-ProjectProcesses
-			$proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $args `
-				-WorkingDirectory $repo -NoNewWindow -PassThru `
-				-RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
-			# WaitForExit(timeout) waits for the process only; the parameterless
-			# WaitForExit (what Start-Process -Wait uses) also drains the
-			# redirected stream and hangs when a grandchild keeps the inherited
-			# handle open. This call also populates ExitCode reliably.
-			$timeoutMs = [int]([Math]::Min($TimeoutSec, 2000000) * 1000)
-			if (-not $proc.WaitForExit($timeoutMs)) {
-				Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-				$null = $proc.WaitForExit(10000)
-				$code = 124
-			} else {
-				$code = $proc.ExitCode
-			}
+			$prevEap = $ErrorActionPreference
+			$ErrorActionPreference = 'Continue'
+			& powershell.exe @childArgs *> $log
+			$code = $LASTEXITCODE
+			$ErrorActionPreference = $prevEap
 			Stop-ProjectProcesses
 			$sw.Stop()
 			$status = if ($code -eq 0) { 'PASS' } else { 'FAIL' }
