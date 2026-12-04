@@ -630,7 +630,7 @@ fn teleport(
 }
 
 /// `/time set <value>`.
-fn time(scheduler: &mut Scheduler, id: PlayerId, text: &str, args: &[&str], tick: u64) {
+fn time(scheduler: &mut Scheduler, id: PlayerId, text: &str, args: &[&str], _tick: u64) {
     let Some(marker) = args.get(1) else {
         // SOURCE: wiki, unverified.
         reply(scheduler, id, tagged("commands.time.set.usage", None));
@@ -652,16 +652,21 @@ fn time(scheduler: &mut Scheduler, id: PlayerId, text: &str, args: &[&str], tick
         reply(scheduler, id, context(text));
         return;
     };
-    // A world clock is not simulated yet (join sends no `set_time`): the
-    // packet carries the server tick as game time and one overworld clock,
-    // with the traced day length for `day`. Debt: `docs/PROGRESS.md`.
+    // Шаг 37b: move the shared day clock and send its new value. The world
+    // age (`game_time`) comes from the clock, not the raw tick counter.
+    let (game_time, rate) = {
+        let clock = scheduler.clock();
+        clock.set_day_ticks(i64::from(ticks));
+        let rate = if clock.advance_time() { 1.0 } else { 0.0 };
+        (clock.game_time(), rate)
+    };
     let packet = SetTime {
-        game_time: i64::try_from(tick).unwrap_or(i64::MAX),
+        game_time,
         clocks: vec![protocol::ClockUpdate {
             id: 0,
             total_ticks: ticks,
             partial_tick: 0.0,
-            rate: 1.0,
+            rate,
         }],
     };
     let recipients: Vec<PlayerId> = scheduler.players().map(|player| player.id()).collect();

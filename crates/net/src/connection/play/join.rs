@@ -26,8 +26,9 @@
 
 use data::{GameData, PacketIds};
 use protocol::{
-    GameEvent, LoginPlay, PlayerInfoEntry, PlayerInfoUpdate, ProtocolState, SetCenterChunk,
-    SetDefaultSpawnPosition, SetHealth, StatusInfo, SynchronizePlayerPosition, COMMANDS_TREE,
+    ClockUpdate, GameEvent, LoginPlay, PlayerInfoEntry, PlayerInfoUpdate, ProtocolState,
+    SetCenterChunk, SetDefaultSpawnPosition, SetHealth, SetTime, StatusInfo,
+    SynchronizePlayerPosition, COMMANDS_TREE,
 };
 use tokio::io::AsyncWrite;
 use tracing::{info, warn};
@@ -59,6 +60,7 @@ pub(super) async fn send_join<W>(
     entry: Entry,
     ids: &PacketIds,
     info: &WorldInfo,
+    clock: &crate::game::clock::WorldClock,
 ) -> Result<(), ConnectionError>
 where
     W: AsyncWrite + Unpin,
@@ -200,6 +202,38 @@ where
         ProtocolState::Play,
         ids.id(GameEvent::KEY),
         &event.encode_payload(),
+    )
+    .await?;
+
+    // Шаг 37b: the world clock, exactly as vanilla sends it on join — the
+    // world age plus two clock updates (ids 0 and 1), rate 1.0 while
+    // `advance_time` is on and 0.0 when it is frozen. SOURCE: the live probe
+    // `target/parity/step37-time-*.json` (docs/TESTING.md §3.9).
+    let snapshot = clock.snapshot();
+    let total = i32::try_from(snapshot.day_ticks).unwrap_or(i32::MAX);
+    let rate = if snapshot.advance_time { 1.0 } else { 0.0 };
+    let set_time = SetTime {
+        game_time: snapshot.game_time,
+        clocks: vec![
+            ClockUpdate {
+                id: 0,
+                total_ticks: total,
+                partial_tick: 0.0,
+                rate,
+            },
+            ClockUpdate {
+                id: 1,
+                total_ticks: total,
+                partial_tick: 0.0,
+                rate,
+            },
+        ],
+    };
+    write_tracked(
+        writer,
+        ProtocolState::Play,
+        ids.id(SetTime::KEY),
+        &set_time.encode_payload(),
     )
     .await?;
 

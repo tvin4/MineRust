@@ -193,6 +193,9 @@ async fn serve_core(
     // One game thread owns the players of this server (ARCH-M4 §0). It runs
     // until this function returns; on shutdown it is asked to stop and
     // joined with a timeout, so a stuck tick cannot block the exit.
+    // Шаг 37b: the clock lives in the game config; clone it before the config
+    // moves into the game thread, so a joining connection can read it.
+    let clock = Arc::clone(&game_config.clock);
     let (game_thread, game) = match game::GameHandle::spawn_with_metrics(game_config, metrics) {
         Ok(handles) => handles,
         Err(error) => {
@@ -212,6 +215,7 @@ async fn serve_core(
                 packet_ids: Arc::clone(&packet_ids),
                 loader: loader.clone(),
                 world,
+                clock: Arc::clone(&clock),
                 game: game.clone(),
                 configuration_claims: Arc::clone(&configuration_claims),
             };
@@ -254,6 +258,8 @@ struct ConnectionInputs {
     packet_ids: Arc<PacketIds>,
     loader: Option<Loader>,
     world: WorldInfo,
+    /// The shared world clock (Шаг 37b) the join sends.
+    clock: Arc<game::clock::WorldClock>,
     game: GameHandle,
     configuration_claims: Arc<login::ConfigurationClaims>,
 }
@@ -411,6 +417,7 @@ async fn handle_connection(
                     world: play::World {
                         loader: inputs.loader,
                         info: inputs.world,
+                        clock: inputs.clock,
                     },
                 },
                 inputs.game,

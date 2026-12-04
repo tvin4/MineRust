@@ -13,7 +13,7 @@ use std::sync::Arc;
 use protocol::{
     ClientInformation, ConfirmTeleportation, FinishAck, FinishConfiguration, GameEvent, Handshake,
     LoginAcknowledged, LoginPlay, LoginStart, LoginSuccess, NextState, PacketReader,
-    PlayerInfoUpdate, RegistryData, SetCenterChunk, SetDefaultSpawnPosition, SetHealth,
+    PlayerInfoUpdate, RegistryData, SetCenterChunk, SetDefaultSpawnPosition, SetHealth, SetTime,
     SynchronizePlayerPosition, UpdateAttributes, UpdateTags, COMMANDS_TREE,
 };
 use tokio::io::AsyncWriteExt;
@@ -253,6 +253,10 @@ async fn full_join_handshake_reaches_play_with_registry_data() {
     let event = GameEvent::decode_payload(&mut reader).expect("decodable");
     reader.ensure_empty().expect("no trailing bytes");
     assert_eq!(event.event, 13, "must start waiting for chunks");
+
+    // Шаг 37b: the world clock follows the start-waiting event.
+    let (id, _) = recv(&mut stream).await;
+    assert_eq!(id, SetTime::ID, "expected set time");
 
     let (id, payload) = recv(&mut stream).await;
     assert_eq!(id, SynchronizePlayerPosition::ID, "expected teleport");

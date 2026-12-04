@@ -11,7 +11,7 @@ use std::sync::Arc;
 use protocol::{
     ClientInformation, ConfirmTeleportation, FinishAck, FinishConfiguration, GameEvent, Handshake,
     LoginAcknowledged, LoginPlay, LoginStart, LoginSuccess, NextState, PingRequest,
-    PlayerInfoUpdate, PongResponse, SetCenterChunk, SetDefaultSpawnPosition, SetHealth,
+    PlayerInfoUpdate, PongResponse, SetCenterChunk, SetDefaultSpawnPosition, SetHealth, SetTime,
     StatusRequest, StatusResponse, SynchronizePlayerPosition, UpdateAttributes, UpdateTags,
 };
 use tokio::io::AsyncWriteExt;
@@ -261,6 +261,10 @@ async fn offline_login_joins_the_play_state() {
     let event = GameEvent::decode_payload(&mut reader).expect("decodable");
     reader.ensure_empty().expect("no trailing bytes");
     assert_eq!(event.event, 13, "must start waiting for chunks");
+
+    // Шаг 37b: the world clock follows the start-waiting event.
+    let (id, _) = recv(&mut stream).await;
+    assert_eq!(id, SetTime::ID, "expected set time");
 
     let (id, payload) = recv(&mut stream).await;
     assert_eq!(id, SynchronizePlayerPosition::ID, "expected teleport");

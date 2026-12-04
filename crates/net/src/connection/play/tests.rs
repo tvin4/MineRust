@@ -8,7 +8,7 @@ use std::time::Duration;
 use protocol::{
     ChunkBatchFinished, ChunkBatchStart, ForgetLevelChunk, GameEvent, LevelChunkWithLight,
     LoginPlay, PacketKey, PlayerInfoUpdate, SetCenterChunk, SetDefaultSpawnPosition, SetHealth,
-    SynchronizePlayerPosition,
+    SetTime, SynchronizePlayerPosition,
 };
 use tokio::io::{AsyncWriteExt, BufReader};
 
@@ -213,12 +213,21 @@ async fn read_flush<R>(reader: &mut R, ids: &PacketIds) -> i32
 where
     R: AsyncRead + Unpin,
 {
-    let (id, _) = next_packet(reader).await;
-    assert_eq!(
-        id,
-        ids.id(ChunkBatchStart::KEY),
-        "a flush opens with its start marker"
-    );
+    // Шаг 37b: the periodic world clock may interleave with the batches; a
+    // real client ignores it, so the harness skips it while waiting for the
+    // flush to open.
+    loop {
+        let (id, _) = next_packet(reader).await;
+        if id == ids.id(SetTime::KEY) {
+            continue;
+        }
+        assert_eq!(
+            id,
+            ids.id(ChunkBatchStart::KEY),
+            "a flush opens with its start marker"
+        );
+        break;
+    }
     let mut count = 0_i32;
     loop {
         let (id, payload) = next_packet(reader).await;
@@ -254,7 +263,7 @@ fn test_status() -> StatusInfo {
 }
 
 /// The join sequence every play connection sends first.
-fn join_keys() -> [PacketKey; 9] {
+fn join_keys() -> [PacketKey; 10] {
     [
         LoginPlay::KEY,
         SetDefaultSpawnPosition::KEY,
@@ -262,6 +271,7 @@ fn join_keys() -> [PacketKey; 9] {
         SetCenterChunk::KEY,
         protocol::COMMANDS_TREE,
         GameEvent::KEY,
+        SetTime::KEY,
         SynchronizePlayerPosition::KEY,
         SetHealth::KEY,
         protocol::UpdateAttributes::KEY,
@@ -509,6 +519,7 @@ async fn the_join_teleports_to_the_entry_pose_then_sets_health() {
         entry,
         &ids,
         &info,
+        &crate::game::clock::WorldClock::new(true),
     )
     .await
     .expect("join sequence");
@@ -520,9 +531,12 @@ async fn the_join_teleports_to_the_entry_pose_then_sets_health() {
         let (id, _) = next_packet(&mut client).await;
         assert_eq!(id, ids.id(*key), "join sequence packet");
     }
-    // The start-waiting event, then the teleport.
+    // The start-waiting event, then the world clock, then the teleport.
     let (id, _) = next_packet(&mut client).await;
     assert_eq!(id, ids.id(GameEvent::KEY), "game event 13");
+    // Шаг 37b: the join now carries the world clock right after event 13.
+    let (id, _) = next_packet(&mut client).await;
+    assert_eq!(id, ids.id(SetTime::KEY), "set time after event 13");
 
     // Set Health is the last join packet; the teleport before it carries the
     // entry pose.
@@ -606,6 +620,7 @@ async fn reading_the_world_never_defers_the_keep_alive() {
                 world: World {
                     loader: Some(loader),
                     info: WorldInfo::default(),
+                    clock: std::sync::Arc::new(crate::game::clock::WorldClock::new(true)),
                 },
             },
             test_game(),
@@ -886,6 +901,7 @@ async fn the_pace_answer_keeps_the_connection_open() {
                 world: World {
                     loader: None,
                     info: WorldInfo::default(),
+                    clock: std::sync::Arc::new(crate::game::clock::WorldClock::new(true)),
                 },
             },
             test_game(),
@@ -911,12 +927,20 @@ async fn the_pace_answer_keeps_the_connection_open() {
 
     // A connection that cannot read the packet closes here; a healthy one
     // stays silent — the loop never answers a pace.
-    let answered =
-        tokio::time::timeout(Duration::from_millis(300), try_next_packet(&mut client)).await;
-    match answered {
-        Ok(Ok((id, _))) => panic!("unexpected server packet 0x{id:X} after the pace"),
-        Ok(Err(err)) => panic!("the pace answer broke the connection: {err}"),
-        Err(_) => {} // open and silent, exactly as it should be
+    // Шаг 37b: the periodic world clock is expected here and ignored; any
+    // other server packet would mean the pace answer was answered.
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        match tokio::time::timeout(left, try_next_packet(&mut client)).await {
+            Ok(Ok((id, _))) if id == ids.id(SetTime::KEY) => continue,
+            Ok(Ok((id, _))) => panic!("unexpected server packet 0x{id:X} after the pace"),
+            Ok(Err(err)) => panic!("the pace answer broke the connection: {err}"),
+            Err(_) => break, // open and silent, exactly as it should be
+        }
     }
 
     drop(client);
@@ -983,6 +1007,7 @@ async fn the_first_flush_is_nine_then_the_vanilla_paced_tail() {
                 world: World {
                     loader: Some(loader),
                     info: WorldInfo::default(),
+                    clock: std::sync::Arc::new(crate::game::clock::WorldClock::new(true)),
                 },
             },
             test_game(),

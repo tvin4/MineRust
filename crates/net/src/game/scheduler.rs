@@ -68,6 +68,9 @@ pub struct Scheduler {
     /// ticks one region inline (the transfer costs more than it saves).
     #[cfg(test)]
     force_dispatch: bool,
+    /// The shared world clock (Шаг 37b): `/time` reads and moves it, the game
+    /// loop advances it. Set from `GameConfig` after construction.
+    clock: std::sync::Arc<super::clock::WorldClock>,
 }
 
 impl Scheduler {
@@ -120,7 +123,19 @@ impl Scheduler {
             teleport_seq: 0,
             #[cfg(test)]
             force_dispatch: false,
+            clock: std::sync::Arc::new(super::clock::WorldClock::new(true)),
         }
+    }
+
+    /// Installs the shared world clock (Шаг 37b); the game loop calls this
+    /// once after construction.
+    pub(crate) fn set_clock(&mut self, clock: std::sync::Arc<super::clock::WorldClock>) {
+        self.clock = clock;
+    }
+
+    /// The shared world clock.
+    pub(crate) fn clock(&self) -> &super::clock::WorldClock {
+        &self.clock
     }
 
     /// Number of the last completed tick (see [`Self::tick`]).

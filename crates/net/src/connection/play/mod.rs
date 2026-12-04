@@ -209,6 +209,8 @@ pub(super) struct World {
     pub(super) loader: Option<Loader>,
     /// Join values of the save; the default is the empty M2 world.
     pub(super) info: WorldInfo,
+    /// The shared world clock (Шаг 37b): the join sends its current time.
+    pub(super) clock: std::sync::Arc<crate::game::clock::WorldClock>,
 }
 
 /// The immutable inputs of one play session, grouped so [`play_state`]
@@ -325,6 +327,7 @@ where
         entry,
         ids,
         &world.info,
+        &world.clock,
     )
     .await?;
     // The connection's outbound queue, the kick flag and the movement slot
