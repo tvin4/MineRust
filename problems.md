@@ -15,6 +15,25 @@
 
 ## Записи
 
+### 2026-12-04 · шаг 35 · golden-профиль и имена gamerule устарели
+
+- **Контекст:** `tools/testclient/golden.ps1:28-38`,
+  `E:\MineRust-data\vanilla\server.properties`, дерево команд 26.3
+  (`parity/examples/command_tree.rs --dump`).
+- **Боль:** профиль golden — константная строка
+  `gamerules=doImmediateRespawn=true;doMobSpawning=false;randomTickSpeed=0`,
+  но живое дерево 26.3 не содержит таких литералов (есть `immediate_respawn`,
+  `spawn_mobs`, `random_tick_speed`), а `game_rules.dat` шаблона в ключ не
+  входит. Хуже того, baseline s22/s26b записаны с профилем
+  `spawn-protection=16` (до шага 31b), текущий ключ — `spawn-protection=0`,
+  поэтому они не находятся; s17 на диске пуст.
+- **Как решил (в этом шаге):** зафиксировал как недостатки в
+  `docs/TESTING.md` §1.2/§2.1 и как задачу F4 (ключ + `game_rules.dat`) и F3
+  в `docs/TESTING-PLAN.md`; живой прогон не делал (шаг — исследование).
+- **Идея:** ключ эталона должен читать реальный `game_rules.dat` и актуальные
+  имена правил из данных, а не константу; при `-RefreshGolden` — печатать,
+  какие baseline устарели и почему (профиль/сценарий).
+
 ### 2026-12-01 · шаг 34c.5 · материализация missing sky-секции
 
 - **Контекст:** `crates/net/src/light.rs`, живой S27b

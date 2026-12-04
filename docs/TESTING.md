@@ -1,0 +1,452 @@
+# Система тестирования MineRust: аудит, принципы, формат, оракул
+
+Шаг 35 (3–4.12.2026). Это **исследование и план**: код в пунктах 1–6 не писался.
+Единственный код шага — RLE для `.mrchunk` (пункт 7, см. `docs/DECISIONS.md`
+«Шаг 35» и `docs/TESTING-PLAN.md`). Plan-таблица — `docs/TESTING-PLAN.md`.
+
+MineRust — **сервер**: рендеринга у проекта нет, изображение рисует настоящий
+клиент Minecraft. Тестовые структуры, скриншоты, трейсы, `E:\MineRust-data`,
+`reports`, `save_dir`, `server.toml` в репозиторий не коммитятся.
+
+Помечено: **[данные]** — проверено по записанным артефактам/файлам;
+**[гипотеза]** — предположение, требует опыта; **[вопрос]** — открытый вопрос.
+
+---
+
+## 1. Аудит существующей системы
+
+### 1.1. Раннер сценариев и мод
+
+**`tools/testclient/run-scenario.ps1`** (6 870 строк) — единственный живой
+раннер. Ключевое [данные]:
+
+- Параметры: `-Scenarios`, `-RunDir`, `-Target {vanilla|ours}`, `-OursGameMode`,
+  `-OursSpawnOverride`, `-OursDevGeometry`, `-CollisionReport`, `-HardnessReport`,
+  `-OursLightReport`, `-OursLightRecalc`, `-OursLightBudget`, `-Release`,
+  `-OursSaveDir`, `-OursAutosaveTicks`, `-OursWorldAutosaveTicks`,
+  `-OursSaveIgnoreWorldMismatch`, `-OursForceGamemode`, `-VanillaOpsLevel`,
+  `-VanillaOpsPlayer`, `-OursOps`, `-KeepStand`, `-GoldenDir`, `-RefreshGolden`,
+  `-OursOnly`, `-Cases`, `-Build`, `-LightPoints`, `-LightPropsPath`,
+  `-VanillaGamerules`.
+- Сценарий ищется по полю `id` (`Get-ScenarioFile`); файл конфигурации
+  читается `ConvertFrom-Json`; далее `switch ($cfg.id)` → один из ~40
+  `Invoke-S*`.
+- Проверки — `Add-Check $Scenario $Name $Pass $Fact` (`scenario-lib.ps1:537`):
+  пишет `{name,pass,fact}`, ставит `failed` и печатает `[PASS]/[FAIL]`.
+- Итог: `summary.json` (`runDir,target,generated,runStartedAt,durationSec,
+  worldAudit,golden,scenarios`), `summary.txt`; `exit 1` при любом `failed`.
+- Артефакты по сценариям имеют **разные схемы**: `s17-samples.json`
+  `{cases:...}`, `s26b-samples.json` `{facts,wire}`, `s24a` `{menu,slotOps,wire}`,
+  `s22-client-chunks.json` (массив), `s24-tab-samples.json` `{requests}`.
+
+**`tools/testclient/golden.ps1`** [данные]: ключ
+`SHA-256(scenario | server.jar | level.dat | profileHash)`; профиль — 16
+отсортированных ключей `server.properties` + **константная** строка
+`gamerules=doImmediateRespawn=true;doMobSpawning=false;randomTickSpeed=0`
+(`golden.ps1:28-38`). Хранение — `E:\MineRust-data\golden\<scenario>\<key>\
+{meta.json,samples.json}`. Статусы `hit|miss|wrote|refresh|skip`. Golden
+сравнивает только выбранные поля: s17 (block states/items), s22 (loadedChunks),
+s26b (состояния), s24-tab (start/length/matches). Время, sequence и wire
+исключены намеренно.
+
+**Мод** (`tools/testclient/mod`, Fabric) отдаёт по TCP JSON control-команды.
+Полный список [данные]: `ping`, `look`, `key`, `scroll`, `observe`, `block`,
+`connect`, `disconnect`, `wait` (тики), `chat`, `command`, `completion`,
+`suggest`, `screenshot`, `creative`, `tp`, `shapes`, `hardness`, `light`,
+`lightprops`, `digpacket`. `wait`/`TickQueue` — единственная тик-ориентированная
+единица времени; остальное — миллисекунды и `Start-Sleep` в раннере.
+
+**Схема сценария сегодня** [данные]: верхний уровень — `id`, `title`,
+`playerA/B`, `controlPortA/B`, `instanceA/B`; далее сценарно-специфичные
+блоки (`geometry`, `cases`, `placements`, `probes`, `steps`, `targets`,
+`menu`, `commands`, `requests`, `messages`, `modes`, `poses`, `turns`, …).
+Ожидания внутри кейсов: `expect`, `expectMid`, `taps` (только `s26b`),
+`initial`, `reads`. `facts`/`wire` — это **выходные** артефакты, а не поля
+сценария. Мёртвые поля: `s20.steps`, `s26b.observerStand`, `s16*.settleMs`,
+`s22.settleMs`, `step30-light.{settleMs,viewDistance}`, `s13-gamemode-check.*`.
+
+**`scenario-fill-expect.ps1`** [данные]: текстово заменяет **только**
+`"expect": null`/`"expectMid": null` по фактам ванильного прогона; не умеет
+`initial`, `reads`, `taps`; ломается на первом вхождении `"name"`.
+
+**`record-s24-tab.ps1`** — ручной одноразовый рекордер с человеком за Tab;
+**`run-live-step30.ps1`** — «одна команда»: предусловия (Java 25, порты,
+GUI, точки света, replay-трейсы), golden s22/s26b/s17, свет, `lightprops`,
+replay медленный/быстрый, `summary-step30.{json,md}`.
+
+### 1.2. Крейт `parity`
+
+[данные] `crates/parity/src`: `client.rs` (скриптовый клиент, `Step`),
+`trace.rs` (hex/base64 трейсы), `diff.rs` (`diff_traces`, `normalize`,
+`render_report`), `dump.rs` (декодер `trace-dump`), `proxy.rs` (записывающий
+прокси), `replay.rs` (`schedule_from_rows`, `replay_diff*`, `run_replay_pair`),
+`walk.rs` (скриптовый walk-бот), `steps.rs`, `env.rs`, `vanilla.rs`,
+`preload.rs`. Бины: `mcproxy`, `trace-dump`, `replay-bot`.
+
+Интеграционные тесты [данные]: ~50 файлов, большинство `#[ignore]` (ручные).
+Готовые к CI без данных: `light_mask_fixture`, `light_update_fixture`,
+`trace_dump` (self-skip), `live_vs_vanilla` (self-skip),
+`build_template_v3` (2 из 3). Есть сравнения: `entity_stream_parity`,
+`chunk_codec`, `section_map`, `heightmap_ids`, `registry_data_parity`,
+`update_tags_parity`, `chunk_slice`, `join_window_ours`, `preload_measure` и др.
+
+**Examples**: `chunk_weights`, `command_tree` (`--dump`), `light_compare`,
+`light_dump`, `light_masks`, `light_pin`, `light_points`, `light_fixture`,
+`light_update_fixture`.
+
+**Фикстуры в репозитории**: `tests/fixtures/light_masks.json` (5 051 Б),
+`tests/fixtures/light_updates.json` (101 702 Б). Больше крупных фикстур нет.
+
+### 1.3. Юнит-тесты и бенчмарки
+
+[данные] `cargo test --workspace`: `protocol` 170, `net` 344 (+20 tokio),
+`parity` ~126 (55 ignored), `data` 48, `server` 64, `world` 51, `worldsave` 30,
+`playerdata` 19, `bench` 4. `proptest!`/`criterion` **не используются**.
+`tools/deslop.ps1` (обёртка `deslop-please`, всегда `exit 0`, allow-list
+`tools/deslop-allow.json`). `crates/bench` — свой CLI (`capacity`, `paced`,
+`streaming`, `load`, `priority`, `phase`, `visibility*`); `tools/tickbench` —
+внешний пакет (wake-latency).
+
+### 1.4. Окружение
+
+[данные] Шаблон v3 `E:\MineRust-data\world-template-v3` (55 файлов), ванильный
+стенд `E:\MineRust-data\vanilla` (порт 25566, RCON 25575, `spawn-protection=0`,
+`random_tick_speed=3`, `difficulty=easy`, seed 12345). Живой мир копируется
+из шаблона `Prepare-RunWorld`; старые — `world.stale-*`, `Prune-StaleWorlds`
+оставляет 2. `world-audit.json` — снимок SHA-256/playerdata до запуска.
+Защита путей: `save_dir` (Rust `playerdata::store` + PowerShell) не внутри
+шаблона/стенда; шаблон менять нельзя. **нет** защиты `RunDir`/`GoldenDir`/
+`reports`; `generate-reports.ps1` по умолчанию пишет в `generated/` в репо.
+Очистка процессов: `run-live-step30.ps1` **только детектирует** чужие
+процессы до запуска и убивает свои в `finally` (`Stop-ProjectProcesses`);
+`run-scenario.ps1` — по никам клиентов и своему стенду. CI (`.github/workflows/
+ci.yml`) — только `fmt`/`clippy`/`test` на ubuntu+windows, живые тесты не
+запускаются.
+
+---
+
+## 2. Принципы GameTest: что уже есть
+
+Источник принципов — публичная документация GameTest и наблюдаемые данные
+(дерево команд, регистры). По каждому — «есть (где) / частично / нет».
+
+| # | Принцип | Состояние | Где / чего нет |
+|---|---|---|---|
+| а | Декларативное описание теста | частично | Сценарии JSON декларативны, но логика — императивные `Invoke-S*`; ожидания только в `s26b` (`expect`/`expectMid`) |
+| б | Тестовые структуры/шаблоны | частично | `geometry`/`fill`/`setblock` и шаблон v3; нет NBT-шаблонов и структурных блоков; `scenario-fill-expect.ps1` заполняет только ожидания |
+| в | Тики как единица времени | частично | Мод `wait`/`TickQueue` в тиках; раннер ждёт мс и `Start-Sleep`; `/tick freeze/step/rate` не используется |
+| г | Обязательные/необязательные тесты | нет | Все проверки обязательны; есть «факт-проверки», всегда `$true` (S24a, S27a `light_update`, S26b neighbor-rows) |
+| д | Повтор нестабильных | частично | 2 попытки в проверках aim/pose (S14, S17); общего retry/`untilFailed` нет |
+| е | Пакетный запуск и теги | частично | `-Scenarios`, `-Cases`; тегов нет, сценарии делят один мир последовательно |
+| ж | Отчёт (JUnit/JSON) | частично | `summary.json` + разные `*-samples.json`; JUnit/XML нет, схемы артефактов разные |
+| з | Проверки мира/инвентаря/сущностей | частично | Мод `block`/`observe`; инвентарь/playerdata через NBT; нет снимка/диффа диапазона блоков |
+| и | Изоляция тестов | частично | Копия мира на прогон, per-nick каталоги; сценарии последовательны, параллели нет |
+| к | Детерминизм | частично | `randomTickSpeed 0` в части сценариев; реальное время; ключ golden фиксирует сценарий+jar+level.dat+профиль, но не `game_rules.dat` |
+
+### 2.1. Реальные недостатки (с примерами)
+
+1. **Нет валидации схемы:** `Get-ScenarioFile` сверяет только `id`; дубликаты
+   `id` молча берут первый файл; отсутствующие поля → `$null` и поздний сбой
+   (аудит раннера).
+2. **Мёртвые поля сценариев:** `s20.steps` не читается (сценарий зашит),
+   `s26b.observerStand`, `s16*.settleMs`, `s22.settleMs`, `s13-gamemode-check.*`
+   (аудит).
+3. **Факт-проверки всегда проходят:** S24a «hotbar follows the wheel»,
+   S27a «light_update is recorded», S26b «neighbour rows recorded» — не гейты.
+4. **Размер и жёсткие пути:** `run-scenario.ps1` 6 870 строк; порты
+   25565/25566/25571–25581 и `E:\MineRust-data` зашиты; одна машина.
+5. **Golden покрывает 4 сценария** и исключает wire/таймингы; baseline s22/s26b
+   устарел после `spawn-protection=0` (Step 31b), `s17` на диске пуст
+   [данные: profile `d8c60d9a…` = `spawn-protection=16`], только `s24-tab`
+   попадает в ключ.
+6. **Профиль gamerules зашит и устарел:** константа использует
+   `doImmediateRespawn/doMobSpawning/randomTickSpeed`, а живое дерево 26.3
+   даёт `immediate_respawn/spawn_mobs/random_tick_speed` [данные §3]. Профиль
+   не читает `game_rules.dat` шаблона, и `-VanillaGamerules` — opt-in.
+7. **Схемы артефактов разные, JUnit нет** — сводку нельзя потребить машиной
+   единообразно.
+8. **`scenario-fill-expect.ps1` текстовый и хрупкий.**
+9. **Атрибуция трейсов эвристическая** (по наличию пакетов/позиции), не по
+   UUID/порту.
+10. **Нет проверок отказов/нарушений протокола** и нагрузочного профиля как
+    теста (см. §6).
+11. **Пути:** нет защиты `RunDir`/`GoldenDir`/`reports`;
+    `generate-reports.ps1` пишет в репо по умолчанию.
+12. **CI без живых тестов**; `bench` smoke есть, parity — нет.
+
+---
+
+## 3. Ваниль как источник эталонов (пункт 3)
+
+Всё ниже — **[данные]**, получено из записанных ванильных артефактов,
+кода проекта и отчётов, а не по памяти. Живой сервер в этом шаге не
+поднимался; семантика (что именно делает команда) помечена отдельно.
+
+### 3.1. Дерево команд 26.3 (S21)
+
+`parity/examples/command_tree.rs --dump` по ванильным трейсам S21
+`2026-11-18_s21-l2-vanilla-step25-r1` и `…-l4-vanilla-step25-r1` [данные].
+
+**Детерминированное управление временем есть в 26.3:**
+`tick/{freeze,unfreeze,step,step/stop,step/time,rate,rate/rate,sprint,
+sprint/stop,sprint/time,query}` (уровень 4; в l2-дереве `tick` отсутствует —
+дерево фильтруется по правам), а также `time/{pause,resume,rate,rate/rate}` и
+`time/of/clock/{pause,resume,rate,set,query}`. [вопрос] точная семантика
+`tick sprint` и `time/of/clock` — по опыту.
+
+**`test` (GameTest) присутствует** с подкомандами [данные]:
+`test/{run,runmultiple,runthat,runthese,runclosest,runfailed,create,clearall,
+clearthat,clearthese,locate,pos,resetclosest,resetthat,resetthese,stop,verify}`,
+включая `runfailed/onlyRequiredTests` и `…/untilFailed/rotationSteps/testsPerRow`.
+
+Новые для 26.3 корни, которых нет в старом списке проекта [данные]:
+`compute`, `stopwatch`, `swing`, `rotate`, `version`, `waypoint`,
+`fetchprofile`, `dialog`, `posteffect`, `fillbiome`, `perf`, `jfr`, `transfer`.
+
+`place/template` присутствует [данные]; `execute/if/{block,blocks,data,
+entity,items,loaded,predicate,score,slots,biome,dimension,function,stopwatch}`
+присутствует.
+
+### 3.2. Регистры в configuration
+
+Декодирование `target/parity/join-vanilla.json` [данные] показывает в
+configuration-state `minecraft:registry_data`:
+
+`minecraft:test_environment`, `minecraft:test_instance`, плюс
+`world_clock`, `timeline`, `block_transformer`, `dialog`, `sulfur_cube_archetype`
+и др. Тест `registry_data_parity` подтверждает состав: **32 регистра,
+432 записи** [данные, прогон в этом шаге].
+
+Внутренние типы GameTest [данные, `reports/registries.json`]:
+`minecraft:test_instance_type` = {`block_based`,`function`};
+`minecraft:test_environment_definition_type` = {`all_of`,`clock_time`,
+`difficulty`,`function`,`game_rules`,`timeline_attributes`,`weather`};
+`minecraft:test_function` = {`always_pass`}.
+
+Вывод: GameTest в 26.3 включён и доступен серверу из коробки; эталон
+состояний можно снимать без мода.
+
+### 3.3. Что можно эталонировать
+
+| Механика | Детерминизм | Как снимать | Статус |
+|---|---|---|---|
+| Постановка/ломание, `setblock`/`fill` | точный | снимок block states диапазона | [данные: S17/S26b golden] |
+| Свет (block/sky) | точный | `light` mod / блок света чанка | [данные: S27a/S27b] |
+| Редстоун (провода, повторители, поршни, наблюдатели) | **[гипотеза]** точный при фикс. планировании тиков | `/tick freeze` + `/tick step N` + снимок | нужен опыт |
+| Падающие блоки | **[гипотеза]** точный | `step N` + снимок | нужен опыт |
+| Жидкости (потоки, источники) | **[гипотеза]** точный при одинаковом плане тиков; проверить | `step N` + снимок | нужен опыт |
+| Растения, саженцы, водоросли, костная мука | **[гипотеза]** зависит от RNG; при `random_tick_speed=0` не растут | `random_tick_speed` + `step N` | нужен опыт |
+| Огонь, распространение | статистический | серия прогонов | [гипотеза] |
+| Спавн мобов | статистический | gamerule `spawn_mobs` | [гипотеза] |
+
+### 3.4. Как читать состояние без клиента
+
+- `save-all flush` → чтение `<world>/region/*.mca` **нашим** крейтом `world`
+  (NBT/секции) — точные block states, без GUI [данные: `world_inspect`,
+  `raw_palettes`].
+- Серверные команды `execute if block/score/…`, `data get block`, `test`
+  (GameTest) — быстрые проверки без чтения файлов [данные §3.1].
+- Мод-клиент `block`/`observe`/`light`/`shapes`/`hardness` — точка в мире и
+  факты клиента [данные §1.1].
+
+### 3.5. Формат эталона и ключ
+
+Предложение: эталон — **снимок состояний блока по диапазону** (палитра +
+упакованные данные, как секция провода) или разреженный дифф от шаблона,
+сжатие zlib; ключ = `SHA-256(сценарий | server.jar | level.dat |
+game_rules.dat | профиль | seed)`. Обновление — `-RefreshGolden` (уже есть).
+Сейчас golden хранит только выбранные поля; расширение — на снимок диапазона
+(см. `docs/TESTING-PLAN.md`).
+
+### 3.6. GameTest как оракул состояний
+
+Запуск headless: `test run <id>` (и `runthese`/`runmultiple`) работают из
+консоли/RCON, клиент не нужен [данные: `test` в дереве]. Что брать как
+эталон: **состояния мира/тика**, не пакеты: (1) наши сценарии-фикстуры
+повторяют структуру ванильного GameTest и сравнивают блоки после `step N`;
+(2) `test run` на ванили даёт ответ «pass/fail» по своим тестам — как
+дополнительный сигнал совместимости. Ванильные тестовые структуры в репо не
+кладём; храним текстом «что/где/ожидание».
+
+---
+
+## 4. Единый формат тестов (пункт 2)
+
+### 4.1. Что не хватает текущему JSON
+
+Чтобы описывать: начальное состояние, создание фикстуры, действия игроков и
+систем, ожидание N **тиков**, проверки блоков/инвентаря/сущностей/пакетов,
+ожидаемые результаты (inline/golden/ваниль), условия успеха, обязательность и
+retry, теги. Сегодня этого нет системно: ожидания — в кейсах отдельных
+сценариев, времена — в мс, оракул — только golden для 4 сценариев.
+
+### 4.2. Схема как расширение (обратно совместимо)
+
+Не новый формат: те же ключи + необязательные блоки. `Invoke-S*` читают
+легаси-поля как сейчас; новый ветка `Invoke-UnifiedScenario` включается только
+при `schema >= 2`. Предлагаемые поля:
+
+```jsonc
+{
+  "id": "s27b", "title": "...", "schema": 2,        // 1 = легаси (по умолчанию)
+  "tags": ["light", "sky"],                          // теги набора
+  "required": true,                                  // необязательный тест, если false
+  "repeat": { "times": 3, "onFailure": "retry" },    // нестабильные
+  "world": { "template": "v3", "clean": true, "saveDir": true, "seed": 12345 },
+  "oracle": { "kind": "golden|inline|vanilla", "tolerance": 0 },
+  "setup": [                                          // детерминированно, до клиентов
+    { "geometry": "s27b" },                           // из geometry-файла
+    { "fill": [126,200,-46, 178,200,-28, "minecraft:stone"] },
+    { "tick": { "freeze": true } },
+    { "gamerule": "random_tick_speed 0" }
+  ],
+  "timeline": [                                       // at = тики от старта окна
+    { "at": 0,  "name": "place persist stone", "actor": "A", "action": "place",
+      "item": "minecraft:stone", "target": [167,202,-46], "stand": [167.5,201,-43.5,180,17.2] },
+    { "at": 20, "name": "break roof A", "actor": "A", "action": "break",
+      "target": [133,202,-41], "stand": [133.5,203,-38.5,180,45] },
+    { "at": 20, "action": "wait", "ticks": 40 },
+    { "at": 60, "name": "late join", "actor": "B", "action": "join" }
+  ],
+  "assert": [
+    { "name": "a_center", "kind": "block_light", "at": [133,201,-41], "expect": 0 },
+    { "name": "after break roof", "kind": "block_light", "at": [133,201,-41], "expect": 15, "after": "break roof A" },
+    { "name": "h_probe survives", "kind": "block", "at": [167,202,-46],
+      "expect": "minecraft:stone", "after": "place persist stone" }
+  ]
+}
+```
+
+**Валидатор:** JSON Schema (`tools/testclient/scenario.schema.json`) +
+`Test-ScenarioSchema` (PowerShell) — обязательные поля, типы, `at` не убывает,
+ссылки `after` на существующие шаги, `id` уникален; ошибка до запуска.
+
+**Версионирование:** целое `schema`; раннер поддерживает 1 (легаси) и 2
+(расширение), неизвестное — ошибка. Ключ golden уже включает хеш файла
+сценария, поэтому смена схемы автоматически инвалидирует baseline.
+
+**Обёртка без переписывания `Invoke-S*`:** общий драйвер исполняет
+`setup`/`timeline`/`assert` через уже существующие примитивы (`Add-Check`,
+`New-*Cmd`, `Invoke-TestCmd`, `Read-Trace`, `Invoke-TraceDump`,
+`Invoke-GoldenCompare`). `Invoke-S*` остаются как есть для легаси-сценариев;
+миграция — по одному сценарию, через `ConvertTo-ScenarioV2` (офлайн, с
+сохранением исходных полей до проверки).
+
+### 4.3. Пример преобразования
+
+**s26b (легаси → v2), фрагмент:**
+
+```jsonc
+// легаси
+{ "id":"s26b", "geometry":[...], "cases":[
+  { "name":"stair north", "kind":"stair", "approach":"...", "stand":[...],
+    "hit":[...], "place":"minecraft:oak_stairs", "item":"...",
+    "reads":["..."], "initial":{...}, "expect":{...}, "expectMid":{...}, "taps":1 } ] }
+
+// v2
+{ "id":"s26b", "schema":2, "tags":["placing","stairs"], "oracle":{"kind":"golden"},
+  "setup":[{"geometry":"s26b"}],
+  "timeline":[
+    { "at":0, "name":"stair north", "actor":"A", "action":"use",
+      "item":"minecraft:oak_stairs", "target":[...], "stand":[...], "taps":1 } ],
+  "assert":[
+    { "name":"stair north after", "kind":"block", "at":[...], "expect":{...},
+      "expectMid":{...}, "after":"stair north" } ] }
+```
+
+**s27b (легаси → v2):** `steps[]` → `timeline[]` (поле `kind` → `action`),
+`probes[]` → `assert[]` (`kind:"light"`, `expect`), `standA/standB` →
+`setup.tick`/позы, `geometry` → `setup`, `oracle:{kind:"golden",tolerance:0}`,
+`tags:["light","sky"]`. Полный пример — блок `schema:2` выше.
+
+---
+
+## 5. Протокольное тестирование (пункт 4)
+
+Отдельное направление, не смешивать с симуляционным (§7).
+
+**Уже есть** [данные]: `mcproxy` (запись всех пакетов: state/dir/имя/id/base64),
+`trace-dump` (декодер/фильтры по имени и окну времени), `replay-bot`
+(воспроизведение расписания + diff), `parity::diff_traces`/`normalize`/
+`render_report`, golden (выбранные поля), examples `chunk_weights`/`light_*`,
+бот `parity::Client` и bench-боты, `parity::walk`.
+
+**Чего нет:** сравнение пакетов как **набора классов событий**
+(порядконезависимо, с окнами времени); ожидание конкретного ответа;
+сценарии **отказов и нарушений** (битый пакет, отсутствующий ack, превышение
+размеров, повторная регистрация); нагрузочный профиль как тест; проверка
+содержимого пакета помимо полей golden.
+
+**Граница со слоем симуляционных тестов (внутри процесса, без сети):**
+симуляционный слой работает на `net::game::Region`/`ChunkStore` и **фиктивных
+игроках** (аналог GameTest), в `cargo test`, быстро и детерминированно:
+блоки, инвентарь, свет, планирование тиков, команды. Протокольный слой —
+настоящее TCP через `mcproxy`, настоящий клиент или бот; медленно и зависит
+от сети/времени; проверяет кодирование/порядок/таймингы пакетов. Оба слоя
+делят **описание** теста (`schema:2`): симуляционный адаптер транслирует
+`timeline`/`assert` в прямые вызовы API, протокольный — в пакеты и чтение
+трейсов. Не дублировать: то, что проверяется юнит-тестом кодека, не повторять
+живым прогоном; golden — только для того, что нельзя точно вывести из
+внутреннего состояния.
+
+---
+
+## 6. Слои L0–L4
+
+| Слой | Что проверяет | Скорость | Детерминизм | Стоимость | Уже есть |
+|---|---|---|---|---|---|
+| **L0** байтовые/юнит | кодеки, кадры, свет, NBT, save | мс–сек | полный | низкая | да (cargo test) |
+| **L1** симуляционные (in-process) | регион/чанк, правки, свет, тики, команды на фиктивных игроках | сек | полный | низкая | частично (`net::game` тесты, `replay_tests`, `entity_stream_parity` поднимает in-process сервер) |
+| **L2** протокольные (бот+прокси+эталон) | пакеты, порядок/классы, окна, golden | мин | частичный (сеть) | средняя | частично (`parity`, `mcproxy`, golden, replay) |
+| **L3** клиентские (мод, факты клиента) | клиентские факты: поза, инвентарь, свет, скриншоты | десятки сек | частичный (GUI) | высокая | да (`tools/testclient/mod`) |
+| **L4** визуальная лаборатория (Debug World + скриншоты) | изображение настоящего клиента | мин | частичный (рендер) | высокая | нет |
+
+L0/L1 должны запускаться в CI; L2/L3/L4 — по требованию/по расписанию.
+`run-all` (§ TESTING-PLAN) — тонкая оболочка над L0–L3 с единым отчётом.
+
+---
+
+## 7. Визуальная лаборатория: Debug World (пункт 5)
+
+1. **Включение.** В 26.3 `minecraft:debug` — зарегистрированный
+   `worldgen/chunk_generator` [данные, `reports/registries.json`], т.е.
+   `level-type=minecraft:debug` в `server.properties` должен приниматься.
+   Запасной путь, если сервер откажет: правка `generator`/`level-type` в
+   `level.dat` копии мира (опыт не проводился в этом шаге).
+2. **Раскладка.** Debug World выкладывает **каждый block state** (`blocks.json`:
+   1 286 типов, **35 723 состояния** [данные]) на плоскую сетку под барьером.
+   Точная формула `(x,z) → состояние`, высота и спавн **не выводятся из
+   данных** — их надо снять, сгенерировав debug-мир на ванили и прочитав чанки
+   нашим крейтом `world` [гипотеза/вопрос; не выдумывать].
+3. **Наш сервер.** Реализовать генератор debug-чанков без шаблона (формула →
+   `state id` через наш кодировщик) и сравнить с ванильным
+   `level_chunk_with_light` **по компонентам** (`chunk_weights`, diff). Это же
+   — первая цель M6 (генерация чанков, `docs/M6-PLAN.md`).
+4. **Обнаружение визуальных проблем без рендера MineRust.** Первично — точное
+   сравнение **данных** чанка (покрывает свет/формы/состояния). Вторично —
+   скриншоты настоящего клиента ванили и нашего сервера при одинаковой позе
+   камеры, времени (`/time set`), погоде (`/weather clear`) и отключённых
+   HUD/частицах (API мода: `screenshot`, `tp`, `observe`, `key`); метрика —
+   доля пикселей выше порога + карта отличий; шум от анимаций/частиц/воды/
+   облаков учитывать. Известный долг: наш сервер при входе не шлёт `set_time`/
+   `game_event` погоды — сперва исправить, иначе сцены нестабильны.
+5. **Сцены.** Блок-состояния (сетка Debug World), свет (S27a/S27b),
+   игроки/поза, ступеньки/люки — 4–6 сцен; время прогона зависит от запуска
+   клиента (десятки секунд на сцену) [гипотеза].
+6. **Компактные метрики по блокам.** По клеткам сетки Debug World сравнивать
+   состояние/форму/свет поодиночке — «сколько клеток не совпало и какие
+   блоки», вместо картинки целиком.
+
+---
+
+## 8. Открытые вопросы
+
+1. Структуры M6 — отдельный шаг (решение владельца, Шаг 35): подтверждает ли
+   владелец сохранение «диффы поверх детерминированной генерации»?
+2. Debug World: снимать формулу генерации (какой файл/режим) — можно ли
+   поднять debug-мир на ванили в этом окружении?
+3. Детализация `tick sprint`, `time/of/clock` — нужна ли для сцен.
+4. Входят ли packet-level проверки отказов в объём L2.
+5. Нужен ли JUnit-выход для CI или достаточно JSON.
+6. Владелец больше не проверяет шаги вручную (решение 5): все «ручные
+   проверки» заменяются автотестами; подтвердить список замен.
