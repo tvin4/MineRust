@@ -14,6 +14,8 @@
 param(
 	[switch]$Quick,
 	[switch]$Full,
+	[switch]$Resume,
+	[switch]$DryRun,
 	[string]$RunDir = '',
 	[string[]]$Scenarios = @(),
 	[int]$TimeoutSec = 3600,
@@ -31,8 +33,34 @@ if (-not $Quick -and -not $Full) { $Quick = $true }
 if (-not $RunDir) { $RunDir = Join-Path 'E:\MineRust-data\autotests\run-all' (Get-Date -Format 'yyyy-MM-dd_HHmmss') }
 New-Item -ItemType Directory -Path $RunDir -Force | Out-Null
 $script:runStartedAt = Get-Date
-
+$script:statePath = Join-Path $RunDir 'run-all-state.json'
 $script:steps = [System.Collections.ArrayList]@()
+
+# Resume state: step name -> status, loaded from the run directory so a failed
+# -Full run can continue without repeating passed steps (Шаг 37f).
+$script:done = @{}
+if ($Resume -and (Test-Path -LiteralPath $script:statePath)) {
+	$state = Get-Content -LiteralPath $script:statePath -Raw | ConvertFrom-Json
+	foreach ($entry in $state.PSObject.Properties) { $script:done[$entry.Name] = [string]$entry.Value }
+	Write-Host ("resume: {0} passed step(s) from {1}" -f @($script:done.Keys).Count, $script:statePath)
+}
+
+# Loads a previous summary-all.json so a resumed run reports every step, not
+# only the ones it reran.
+if ($Resume -and (Test-Path -LiteralPath (Join-Path $RunDir 'summary-all.json'))) {
+	$prev = Get-Content -LiteralPath (Join-Path $RunDir 'summary-all.json') -Raw | ConvertFrom-Json
+	foreach ($s in @($prev.steps)) { $script:steps.Add($s) | Out-Null }
+}
+
+function Save-State {
+	$script:done | ConvertTo-Json | Set-Content -LiteralPath $script:statePath -Encoding utf8
+}
+
+# True when a step is already PASS and this is a resume run.
+function Test-StepDone {
+	param([string]$Name)
+	return ($Resume -and $script:done.ContainsKey($Name) -and $script:done[$Name] -eq 'PASS')
+}
 
 # Records one step result: status is PASS/FAIL/SKIP/FLAKY/INFO.
 function Add-StepResult {
@@ -40,12 +68,15 @@ function Add-StepResult {
 	$script:steps.Add([PSCustomObject]@{
 			name = $Name; status = $Status; reason = $Reason; durationMs = $DurationMs
 		}) | Out-Null
+	$script:done[$Name] = $Status
+	Save-State
 	Write-Host ("[{0}] {1} ({2} ms) {3}" -f $Status, $Name, $DurationMs, $Reason)
 }
 
 # Runs a fixed command and turns its exit code into a step result.
 function Invoke-Step {
 	param([string]$Name, [string]$Exe, [string[]]$Arguments, [string]$WorkDir = $repo, [switch]$Required)
+	if (Test-StepDone $Name) { Write-Host "[SKIP] $Name (resume)"; return 'PASS' }
 	$sw = [System.Diagnostics.Stopwatch]::StartNew()
 	$log = Join-Path $RunDir ("step-" + ($Name -replace '[^A-Za-z0-9_.-]', '_') + '.log')
 	$proc = Start-Process -FilePath $Exe -ArgumentList $Arguments -WorkingDirectory $WorkDir -NoNewWindow -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
@@ -75,7 +106,8 @@ function Get-GoldenStatus {
 		$id = [string]$entry.Cfg.id
 		if (-not (Test-GoldenCapable $id)) { continue }
 		$key = Get-GoldenKey -ScenarioPath $entry.File -ServerJar 'E:\MineRust-data\server.jar' `
-			-WorldDir 'E:\MineRust-data\world-template-v3' -ServerProperties 'E:\MineRust-data\vanilla\server.properties'
+			-WorldDir 'E:\MineRust-data\world-template-v3' -ServerProperties 'E:\MineRust-data\vanilla\server.properties' `
+			-GameRulesPath 'E:\MineRust-data\world-template-v3\data\minecraft\game_rules.dat'
 		$path = Get-GoldenPath -GoldenDir $goldenDir -ScenarioId $id -Key $key.key
 		$hit = Test-Path (Join-Path $path 'meta.json')
 		$out.Add([PSCustomObject]@{ id = $id; key = $key.key; hit = $hit; path = $path }) | Out-Null
@@ -135,6 +167,34 @@ function Write-Summaries {
 }
 
 $exit = 0
+if ($DryRun) {
+	# Шаг 37f: print the plan and the preconditions without running anything.
+	$planned = if ($Full) {
+		$ids = if ($Scenarios.Count -gt 0) { $Scenarios } else {
+			@('s13', 's15', 's16a', 's16b', 's17', 's18', 's21', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29')
+		}
+		@('L0 cargo fmt/clippy/test', 'golden hit audit', 'bot replay') + ($ids | ForEach-Object { "scenario $_" })
+	} else {
+		@('L0 cargo fmt/clippy/test', 'scenario schema warnings', 'schema:2 parity s27b/s26b', 'golden hit audit')
+	}
+	Write-Host ("run-all -DryRun (mode={0}, runDir={1}, resume={2})" -f ($(if ($Full) { 'full' } else { 'quick' })), $RunDir, [bool]$Resume)
+	foreach ($step in $planned) { Write-Host "  plan: $step" }
+	$stray = Get-Process -ErrorAction SilentlyContinue |
+		Where-Object { $_.ProcessName -match 'server|mcproxy|trace-dump|replay-bot' }
+	if ($stray) {
+		Write-Host ("precondition: stray project processes: {0}" -f (($stray | ForEach-Object { "$($_.ProcessName)#$($_.Id)" }) -join ', '))
+	} else {
+		Write-Host 'precondition: no stray project processes'
+	}
+	foreach ($bin in @("$repo\target\release\server.exe", "$repo\target\release\mcproxy.exe", "$repo\target\release\trace-dump.exe")) {
+		if (Test-Path -LiteralPath $bin) { Write-Host "precondition: $([IO.Path]::GetFileName($bin)) present" }
+		else { Write-Host "precondition: $([IO.Path]::GetFileName($bin)) MISSING (build with -Build)" }
+	}
+	foreach ($g in Get-GoldenStatus) {
+		Write-Host ("golden {0}: {1}" -f $g.id, $(if ($g.hit) { 'hit' } else { 'miss' }))
+	}
+	exit 0
+}
 try {
 	if ($Quick) {
 		if (-not $SkipCargo) {
@@ -168,13 +228,30 @@ try {
 		}
 	}
 	if ($Full) {
+		if (-not $SkipCargo) {
+			Invoke-Step 'L0 cargo fmt' 'cargo' @('fmt', '--all', '--check') | Out-Null
+			Invoke-Step 'L0 cargo clippy' 'cargo' @('clippy', '--workspace', '--all-targets', '--', '-D', 'warnings') | Out-Null
+			Invoke-Step 'L0 cargo test' 'cargo' @('test', '--workspace') | Out-Null
+		}
+		foreach ($g in Get-GoldenStatus) {
+			$status = if ($g.hit) { 'PASS' } else { 'SKIP' }
+			$reason = if ($g.hit) { "golden hit $($g.key.Substring(0,12))" } else { "golden miss (needs a live run); key $($g.key.Substring(0,12))" }
+			Add-StepResult "golden $($g.id)" $status $reason 0
+		}
+		if ($env:MINERUST_REPLAY_S26B) {
+			Invoke-Step 'bot replay' 'cargo' @('test', '-p', 'parity', '--test', 'replay_bot', '--', '--ignored') | Out-Null
+		} else {
+			Add-StepResult 'bot replay' 'SKIP' 'set MINERUST_REPLAY_S26B to a recorded trace to run it' 0
+		}
 		$ids = if ($Scenarios.Count -gt 0) { $Scenarios } else {
-			@('s13', 's16a', 's16b', 's17', 's18', 's21', 's22', 's24-tab', 's26b', 's27a', 's27b')
+			@('s13', 's15', 's16a', 's16b', 's17', 's18', 's21', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29')
 		}
 		$runner = Join-Path $here 'run-scenario.ps1'
 		$childRun = Join-Path $RunDir 'scenarios'
 		New-Item -ItemType Directory -Path $childRun -Force | Out-Null
 		foreach ($id in $ids) {
+			$stepName = "scenario $id"
+			if (Test-StepDone $stepName) { Write-Host "[SKIP] $stepName (resume)"; continue }
 			$sw = [System.Diagnostics.Stopwatch]::StartNew()
 			$childDir = Join-Path $childRun $id
 			$args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner,
@@ -185,7 +262,7 @@ try {
 			$code = $LASTEXITCODE
 			$sw.Stop()
 			$status = if ($code -eq 0) { 'PASS' } else { 'FAIL' }
-			Add-StepResult "scenario $id" $status "exit=$code; log=$RunDir\scenario-$id.log" ([int]$sw.ElapsedMilliseconds)
+			Add-StepResult $stepName $status "exit=$code; log=$RunDir\scenario-$id.log" ([int]$sw.ElapsedMilliseconds)
 		}
 	}
 } finally {
