@@ -303,13 +303,14 @@ try {
 			$proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $args `
 				-WorkingDirectory $repo -NoNewWindow -PassThru `
 				-RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
-			# Poll HasExited instead of -Wait: -Wait drains the redirected stream
-			# and hangs forever when a grandchild (a test client) outlives the
-			# child and keeps the inherited handle open.
-			$deadline = (Get-Date).AddSeconds($TimeoutSec)
-			while (-not $proc.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
-			if (-not $proc.HasExited) {
+			# WaitForExit(timeout) waits for the process only; the parameterless
+			# WaitForExit (what Start-Process -Wait uses) also drains the
+			# redirected stream and hangs when a grandchild keeps the inherited
+			# handle open. This call also populates ExitCode reliably.
+			$timeoutMs = [int]([Math]::Min($TimeoutSec, 2000000) * 1000)
+			if (-not $proc.WaitForExit($timeoutMs)) {
 				Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+				$null = $proc.WaitForExit(10000)
 				$code = 124
 			} else {
 				$code = $proc.ExitCode

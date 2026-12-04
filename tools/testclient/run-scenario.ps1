@@ -173,6 +173,46 @@ function Get-GoldenKeyForScenario {
 # Step 27b: refuses stale binaries instead of silently testing an old build,
 # unless -Build rebuilds them first. Only crates\**\*.rs sources count: editing
 # a PowerShell script or docs must not invalidate the binaries.
+#
+# The check is dependency-aware (Шаг 37): server.exe is compared against the
+# server crate and its path dependencies, and parity's binaries against parity
+# and its dependencies. Editing parity/dump.rs must not flag server.exe, which
+# does not depend on parity.
+function Get-CratePathDeps {
+	param([string]$CrateDir)
+	$toml = Join-Path $CrateDir 'Cargo.toml'
+	if (-not (Test-Path -LiteralPath $toml)) { return @() }
+	$deps = @()
+	foreach ($line in Get-Content -LiteralPath $toml) {
+		if ($line -match 'path\s*=\s*"\.\./([A-Za-z0-9_\-]+)"') { $deps += $Matches[1] }
+	}
+	return $deps
+}
+
+# Newest mtime among one crate's `src/**/*.rs`, its Cargo.toml and every
+# transitive path dependency's sources.
+function Get-CrateSourceStamp {
+	param([string]$Crate)
+	$seen = @{}
+	$stack = @($Crate)
+	$newest = $null
+	while ($stack.Count -gt 0) {
+		$current = $stack[$stack.Count - 1]
+		$stack = if ($stack.Count -gt 1) { @($stack[0..($stack.Count - 2)]) } else { @() }
+		if ($seen.ContainsKey($current)) { continue }
+		$seen[$current] = $true
+		$dir = Join-Path $script:repoRoot "crates\$current"
+		$files = @(Get-ChildItem -LiteralPath (Join-Path $dir 'src') -Recurse -File -Filter '*.rs' -ErrorAction SilentlyContinue)
+		$toml = Join-Path $dir 'Cargo.toml'
+		if (Test-Path -LiteralPath $toml) { $files += Get-Item -LiteralPath $toml }
+		foreach ($file in $files) {
+			if ($null -eq $newest -or $file.LastWriteTimeUtc -gt $newest.LastWriteTimeUtc) { $newest = $file }
+		}
+		foreach ($dep in Get-CratePathDeps $dir) { $stack += $dep }
+	}
+	return $newest
+}
+
 function Assert-RunnerBinaries {
 	param([string[]]$Exes, [switch]$Release, [switch]$Build)
 	if ($Build) {
@@ -185,13 +225,18 @@ function Assert-RunnerBinaries {
 	}
 	# Examples, tests and benches are separate targets: editing them does not
 	# make server/mcproxy/trace-dump stale, so they must not trigger -Build.
-	$newest = Get-ChildItem -LiteralPath (Join-Path $script:repoRoot 'crates') -Recurse -File -Filter '*.rs' |
-		Where-Object { $_.FullName -notmatch '\\(examples|tests|benches)\\' } |
-		Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
 	foreach ($exe in $Exes) {
 		if (-not (Test-Path -LiteralPath $exe)) { throw "missing $exe; run with -Build" }
-		if ($newest -and (Get-Item -LiteralPath $exe).LastWriteTimeUtc -lt $newest.LastWriteTimeUtc) {
-			throw ("{0} is older than {1}; run with -Build" -f [IO.Path]::GetFileName($exe), $newest.Name)
+		$crate = switch ([IO.Path]::GetFileName($exe)) {
+			'server.exe' { 'server' }
+			'mcproxy.exe' { 'parity' }
+			'trace-dump.exe' { 'parity' }
+			default { $null }
+		}
+		if (-not $crate) { continue }
+		$stamp = Get-CrateSourceStamp $crate
+		if ($stamp -and (Get-Item -LiteralPath $exe).LastWriteTimeUtc -lt $stamp.LastWriteTimeUtc) {
+			throw ("{0} is older than {1}; run with -Build" -f [IO.Path]::GetFileName($exe), $stamp.Name)
 		}
 	}
 }
