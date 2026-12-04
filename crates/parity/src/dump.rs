@@ -199,16 +199,32 @@ pub fn read_rows(path: &Path) -> Result<Vec<TraceRow>, DumpError> {
         source,
     })?;
     let mut rows = Vec::new();
-    for (index, line) in text.lines().enumerate() {
+    // A live recording (mcproxy still appending) can end in a torn line. Only
+    // the last line is tolerated, and only when the file has no final newline;
+    // any other unparsable line is still an error.
+    let lines: Vec<&str> = text.lines().collect();
+    let last = lines.len().saturating_sub(1);
+    for (index, line) in lines.iter().enumerate() {
         if line.trim().is_empty() {
             continue;
         }
-        let row: TraceRow = serde_json::from_str(line).map_err(|source| DumpError::Json {
-            path: display.clone(),
-            line: index + 1,
-            source,
-        })?;
-        rows.push(row);
+        match serde_json::from_str::<TraceRow>(line) {
+            Ok(row) => rows.push(row),
+            Err(source) => {
+                if index == last && !text.ends_with('\n') {
+                    eprintln!(
+                        "warning: {display}:{}: ignored a torn last line while reading a live trace",
+                        index + 1
+                    );
+                    break;
+                }
+                return Err(DumpError::Json {
+                    path: display.clone(),
+                    line: index + 1,
+                    source,
+                });
+            }
+        }
     }
     Ok(rows)
 }
@@ -888,6 +904,23 @@ mod tests {
         assert!((cursor.1 - 1.0).abs() < 1e-6);
         assert!((cursor.2 - 0.496_991_7).abs() < 1e-5);
         assert_eq!(fields.trailing, None);
+    }
+
+    #[test]
+    fn a_torn_last_line_is_ignored_but_an_inner_one_is_not() {
+        let dir = std::env::temp_dir().join(format!("minerust-dump-torn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        // Live append: the final row is cut before its closing brace.
+        let torn = dir.join("torn.jsonl");
+        std::fs::write(&torn, "{\"seq\":1}\n{\"seq\":2").expect("write");
+        let rows = read_rows(&torn).expect("a torn last line is tolerated");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].seq, 1);
+        // A torn line that is not last is still an error.
+        let inner = dir.join("inner.jsonl");
+        std::fs::write(&inner, "{\"seq\":1}\n{\"seq\"\n{\"seq\":3}\n").expect("write");
+        assert!(read_rows(&inner).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

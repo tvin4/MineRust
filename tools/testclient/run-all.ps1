@@ -295,10 +295,24 @@ try {
 			# Start-Process with redirects: a native stderr line must not abort the
 			# step (the previous raw `& powershell.exe 2>` raised NativeCommandError
 			# under $ErrorActionPreference='Stop').
+			# Never leave a client from a crashed previous scenario behind: it
+			# could hold an inherited redirect handle and hang the next wait.
+			Stop-ProjectProcesses
 			$proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $args `
-				-WorkingDirectory $repo -NoNewWindow -Wait -PassThru `
+				-WorkingDirectory $repo -NoNewWindow -PassThru `
 				-RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
-			$code = $proc.ExitCode
+			# Poll HasExited instead of -Wait: -Wait drains the redirected stream
+			# and hangs forever when a grandchild (a test client) outlives the
+			# child and keeps the inherited handle open.
+			$deadline = (Get-Date).AddSeconds($TimeoutSec)
+			while (-not $proc.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+			if (-not $proc.HasExited) {
+				Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+				$code = 124
+			} else {
+				$code = $proc.ExitCode
+			}
+			Stop-ProjectProcesses
 			$sw.Stop()
 			$status = if ($code -eq 0) { 'PASS' } else { 'FAIL' }
 			Add-StepResult $stepName $status "exit=$code; log=$log" ([int]$sw.ElapsedMilliseconds)

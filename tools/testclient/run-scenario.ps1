@@ -4044,7 +4044,9 @@ function Test-S16MrChunk {
 		return [PSCustomObject]@{ valid = $false; detail = "short:$($bytes.Length)" }
 	}
 	$magic = [Text.Encoding]::ASCII.GetString($bytes, 0, 4)
-	if ($magic -ne 'MRSV' -or $bytes[4] -ne 1) {
+	# Version 2 (step 34) stores calculated light; v2.1 (step 35) adds RLE, same
+	# version byte. The checker must accept both, not only the old v1.
+	if ($magic -ne 'MRSV' -or ($bytes[4] -ne 1 -and $bytes[4] -ne 2)) {
 		return [PSCustomObject]@{ valid = $false; detail = "header:$magic/v$($bytes[4])" }
 	}
 	[uint64]$crc = 4294967295
