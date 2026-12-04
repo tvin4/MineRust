@@ -571,3 +571,24 @@ new world» и готовит уровень. Вариант без префик
 - **37b, 37d, 37e, 37a.4** — не выполнены: 37b требует изменения пути входа
   (join `set_time`/часы) и своего шага с живой проверкой; 37d/37e/37a.4 —
   живые GUI-прогоны, которые запускает владелец.
+
+### 3.9. Часы мира: живые данные (37b)
+
+Проба `crates/parity/tests/step37_time_probe.rs` (`--ignored`): реальный vanilla
+26.3, бот `parity::Client` входит и простаивает ~40 с, затем `advance_time=false`
+и ещё ~40 с. Трейсы — `target/parity/step37-time-{true,false}.json`.
+
+| состояние | join `set_time` | периодика | `game_time` (world age) |
+|---|---|---|---|
+| `advance_time=true` | 31 Б, `game_time=G`, часы `[(0,G),(1,G)]`, rate `1.0` | ~каждые 20 тиков, **9 Б**, часы `[]` | растёт: 1167 → 1359 за 40 с |
+| `advance_time=false` | 31 Б, `game_time=G2`, часы `[(0,T),(1,T)]`, rate `0.0`, где `T` — **замороженный** часовой счётчик | так же ~20 тиков, 9 Б, часы `[]` | всё равно растёт: 1417 → 1599 |
+
+Вывод: `game_time` — это **world age** (растёт каждый тик независимо от
+`advance_time`); часы (id 0 и 1) несут `total_ticks` «времени суток» и `rate`,
+которые при `advance_time=false` замирают (`rate=0.0`, `total_ticks`
+не меняется). Периодическая рассылка с пустыми часами не прекращается.
+
+Погода: в join-трейсе только `game_event 13` (start waiting for chunks), при
+clear погодного `game_event` нет. Смена погоды (`/weather`) — долг.
+`/time set day` — 21 Б, один час 25000 (`crates/protocol/src/packets/play.rs`);
+`/time query gametime` на консоли отвечает «The game time is N tick(s)».
