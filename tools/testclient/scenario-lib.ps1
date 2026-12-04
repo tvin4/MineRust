@@ -533,12 +533,37 @@ function New-TpCmd {
 
 # --- result recording ------------------------------------------------------
 
-# Records one check into the scenario result object.
+# Records one check into the scenario result object. `status` is PASS or FAIL;
+# only these count as real assertions (Шаг 36a).
 function Add-Check {
 	param($Scenario, [string]$Name, [bool]$Pass, [string]$Fact)
-	$Scenario.checks.Add([PSCustomObject]@{ name = $Name; pass = $Pass; fact = $Fact }) | Out-Null
+	$status = if ($Pass) { 'PASS' } else { 'FAIL' }
+	$Scenario.checks.Add([PSCustomObject]@{ name = $Name; status = $status; pass = $Pass; info = $false; fact = $Fact }) | Out-Null
 	if (-not $Pass) { $Scenario.failed = $true }
-	Write-Host ("  [{0}] {1} - {2}" -f $(if ($Pass) { 'PASS' } else { 'FAIL' }), $Name, $Fact)
+	Write-Host ("  [{0}] {1} - {2}" -f $status, $Name, $Fact)
+}
+
+# Records one informational observation (Шаг 36a). It is never PASS/FAIL and
+# never fails the scenario: it records a fact the report prints as INFO.
+function Add-Info {
+	param($Scenario, [string]$Name, [string]$Fact)
+	$Scenario.checks.Add([PSCustomObject]@{ name = $Name; status = 'INFO'; pass = $null; info = $true; fact = $Fact }) | Out-Null
+	Write-Host ("  [INFO] {0} - {1}" -f $Name, $Fact)
+}
+
+# Refuses a write path that is the repository root or inside it (Шаг 36a.3).
+# Test output (run dirs, saves, golden baselines) must stay outside the repo.
+function Assert-WriteOutsideRepo {
+	param([string]$Path, [string]$Label)
+	if ([string]::IsNullOrWhiteSpace($Path)) { return }
+	$full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+	$root = [System.IO.Path]::GetFullPath($script:repoRoot).TrimEnd('\', '/')
+	$cmp = [System.StringComparison]::OrdinalIgnoreCase
+	if ($full.Equals($root, $cmp) -or
+		$full.StartsWith($root + '\', $cmp) -or
+		$full.StartsWith($root + '/', $cmp)) {
+		throw "$Label '$Path' is inside the repository ($root); test output must stay outside it"
+	}
 }
 
 # --- block-position trace decoding -----------------------------------------

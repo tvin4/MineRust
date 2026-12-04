@@ -104,6 +104,8 @@ $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $here 'scenario-lib.ps1')
 . (Join-Path $here 'golden.ps1')
+. (Join-Path $here 'unified.ps1')
+$script:repoRoot = 'E:\projects\MineRust'
 
 # --- paths -----------------------------------------------------------------
 $vanillaDir = 'E:\MineRust-data\vanilla'
@@ -124,6 +126,22 @@ $serverExe = "E:\projects\MineRust\target\$buildProfile\server.exe"
 $repoServerToml = 'E:\projects\MineRust\server.toml'
 $isVanilla = ($Target -eq 'vanilla')
 if (-not $RunDir) { $RunDir = Join-Path 'E:\MineRust-data\autotests' (Get-Date -Format 'yyyy-MM-dd_HHmm') }
+# Шаг 36a.3: test output must not land inside the repository.
+Assert-WriteOutsideRepo $RunDir 'RunDir'
+if ($GoldenDir) { Assert-WriteOutsideRepo $GoldenDir 'GoldenDir' }
+if ($OursSaveDir) { Assert-WriteOutsideRepo $OursSaveDir 'OursSaveDir' }
+foreach ($report in @(
+		@{ Path = $CollisionReport; Label = 'CollisionReport' },
+		@{ Path = $HardnessReport; Label = 'HardnessReport' },
+		@{ Path = $OursLightReport; Label = 'LightReport' },
+		@{ Path = $LightPropsPath; Label = 'LightPropsPath' })) {
+	if ($report.Path) {
+		$full = [System.IO.Path]::GetFullPath($report.Path)
+		if ($full.StartsWith([System.IO.Path]::GetFullPath($script:repoRoot), [System.StringComparison]::OrdinalIgnoreCase)) {
+			Write-Warning "$($report.Label) '$($report.Path)' is inside the repository; reports should stay outside it"
+		}
+	}
+}
 New-Item -ItemType Directory -Path $RunDir -Force | Out-Null
 $traceDir = Join-Path $RunDir 'mcproxy'
 New-Item -ItemType Directory -Path $traceDir -Force | Out-Null
@@ -1044,7 +1062,7 @@ function Invoke-S3 {
 		$null = Invoke-TestCmd $portA (New-KeyCmd 's3-dig-off' 'attack' 'up')
 		Start-Sleep -Milliseconds 500
 	} else {
-		Add-Check $Result 'dig phase: skipped on ours (client does not see blocks, S6)' $true `
+		Add-Info $Result 'dig phase: skipped on ours (client does not see blocks, S6)' `
 			'not run; only the air segment is the S3 acceptance for ours'
 	}
 
@@ -1723,10 +1741,10 @@ function Invoke-S7 {
 			$entity.value -eq $entityId -and $count.value -gt 0 -and [Text.Encoding]::ASCII.GetString($p).Contains('minecraft:sprinting')
 		} | ForEach-Object { $p = ConvertFrom-TraceB64 $_.b64; '{0}:{1}' -f $_.seq, ([BitConverter]::ToString($p).Replace('-', ' ').ToLowerInvariant()) })
 		$spawnBytes = [BitConverter]::ToString((ConvertFrom-TraceB64 $spawn.b64)).Replace('-', ' ').ToLowerInvariant()
-		Add-Check $Result ("$($pose.name): B add_entity spawn payload recorded") $true "entity=$entityId seq=$($spawn.seq) $spawnBytes"
+		Add-Info $Result ("$($pose.name): B add_entity spawn payload recorded") "entity=$entityId seq=$($spawn.seq) $spawnBytes"
 		$fact = "B connection=$($bTrace.Name), login play records=$($bRows.Count), A spawn seq=$($spawn.seq) bytes=$spawnBytes; metadata seq/hex=[$($stateRows -join '; ')]; attribute seq/hex=[$($attributeRows -join '; ')]"
 		$script:s7Facts.Add("$($pose.name): $fact")
-		Add-Check $Result ("$($pose.name): B state packets recorded without inference") $true $fact
+		Add-Info $Result ("$($pose.name): B state packets recorded without inference") $fact
 		Stop-ClientByName $nickA
 		Stop-ClientByName $nickB
 		Start-Sleep -Seconds 2
@@ -4402,7 +4420,7 @@ function Invoke-S17 {
 	# exactly the other cases — the same 12/2/2 split as the vanilla r2 trace.
 	Add-Check $Result ("{0}: only the in-range cases ask the server to place" -f $prefix) `
 		($placeRows.Count -eq $askedCases.Count) ("use_item_on={0} expected={1}" -f $placeRows.Count, $askedCases.Count)
-	Add-Check $Result ("{0}: no set_creative_mode_slot in the pick-block flow (observed, not required)" -f $prefix) $true `
+	Add-Info $Result ("{0}: no set_creative_mode_slot in the pick-block flow (observed, not required)" -f $prefix) `
 		("set_creative_mode_slot={0} set_carried_item={1}" -f $creativeRows.Count,
 			@($wire | Where-Object { $_.dir -eq 'serverbound' -and $_.name -eq 'minecraft:set_carried_item' }).Count)
 
@@ -4642,7 +4660,7 @@ function Invoke-S24a {
 			heldItem = [string]$obs.heldItem
 		}) | Out-Null
 	}
-	Add-Check $Result 'S24a the hotbar selection follows the wheel and the number keys' $true `
+	Add-Info $Result 'S24a the hotbar selection follows the wheel and the number keys' `
 		(($slotFacts | ForEach-Object { "$($_.op)=$($_.value):$($_.selectedSlot)" }) -join ', ')
 
 	Start-Sleep -Seconds 1
@@ -4888,7 +4906,7 @@ function Invoke-S24b {
 	Add-Check $Result 'S24b layer: block_changed_ack answers every use_item_on' ($ackRows.Count -ge $useRows.Count) `
 		("use={0} ack={1}" -f $useRows.Count, $ackRows.Count)
 	$script:s24bLightRows = $lightRows
-	Add-Check $Result 'S24b light: light_update occurrences recorded (data only)' $true `
+	Add-Info $Result 'S24b light: light_update occurrences recorded (data only)' `
 		("light_update={0}" -f $lightRows.Count)
 
 	$artifact = [PSCustomObject]@{
@@ -5064,7 +5082,7 @@ function Invoke-S26b {
 			# r1 material: the actual states are recorded so expect can be
 			# filled from this run; the check stays green by design.
 			$joined = @($final.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join '; '
-			Add-Check $Result ("{0} {1}: post-click state captured for expect" -f $prefix, $name) $true $joined
+			Add-Info $Result ("{0} {1}: post-click state captured for expect" -f $prefix, $name) $joined
 		}
 
 		$caseFacts.Add([PSCustomObject]@{
@@ -5120,7 +5138,7 @@ function Invoke-S26b {
 		Add-Check $Result ("{0}: every use_item_on sequence is acknowledged" -f $prefix) ($maxUse -ge 0 -and $maxAck -ge $maxUse) `
 			("max_use={0} max_ack={1} acks={2} coalesced={3} (trace-dump)" -f $maxUse, $maxAck, $ackSeqs.Count, $coalesced)
 	}
-	Add-Check $Result ("{0}: neighbour/announce rows recorded (data only)" -f $prefix) $true `
+	Add-Info $Result ("{0}: neighbour/announce rows recorded (data only)" -f $prefix) `
 		("block_update={0} section_blocks_update={1} level_event={2} sound={3}" -f `
 			@($wire | Where-Object { $_.name -eq 'minecraft:block_update' }).Count, `
 			@($wire | Where-Object { $_.name -eq 'minecraft:section_blocks_update' }).Count, `
@@ -5850,7 +5868,7 @@ function Invoke-S24Tab {
 		$nickB = [string]$Cfg.playerB
 		$null = Start-Client $nickB $portB (Get-Date)
 		$null = Wait-ObserverChunksStable $portB 30
-		Add-Check $Result ("{0}: the second player '{1}' is online" -f $prefix, $nickB) $true `
+		Add-Info $Result ("{0}: the second player '{1}' is online" -f $prefix, $nickB) `
 			("players={0},{1}" -f $nickA, $nickB)
 	}
 
@@ -6331,7 +6349,7 @@ function Invoke-S27a {
 			}) | Out-Null
 	}
 	$totalLight = ($wire | Measure-Object -Property lightUpdate -Sum).Sum
-	Add-Check $Result ("{0}: light_update is recorded on the wire" -f $prefix) $true `
+	Add-Info $Result ("{0}: light_update is recorded on the wire" -f $prefix) `
 		("traces={0} light_update={1}" -f $wire.Count, $totalLight)
 
 	$out = Join-Path $RunDir 's27a-light.json'
@@ -6620,6 +6638,10 @@ function Invoke-S27b {
 }
 
 $scenarioDir = Join-Path $here 'scenarios'
+# Шаг 36a.2: report duplicate ids, dead and unknown fields as warnings only;
+# a legacy run is never refused by the validator.
+$script:scenarioWarnings = Invoke-ScenarioWarnings -ScenarioDir $scenarioDir
+Write-Host ("scenario validation: {0} warning(s)" -f @($script:scenarioWarnings).Count)
 $allResults = @()
 try {
 	Prepare-RunWorld
@@ -6845,6 +6867,16 @@ try {
 	if (-not $KeepStand) { Stop-Stand }
 }
 
+$allChecks = @($allResults | ForEach-Object { $_.checks })
+# Assert vs INFO counts (Шаг 36a): only PASS/FAIL are real assertions.
+$counts = [PSCustomObject]@{
+	scenarios = @($allResults).Count
+	asserts   = @($allChecks | Where-Object { $_.status -ne 'INFO' }).Count
+	passed    = @($allChecks | Where-Object { $_.status -eq 'PASS' }).Count
+	failed    = @($allChecks | Where-Object { $_.status -eq 'FAIL' }).Count
+	info      = @($allChecks | Where-Object { $_.status -eq 'INFO' }).Count
+}
+
 $summary = [PSCustomObject]@{
 	runDir    = $RunDir
 	target    = $Target
@@ -6852,6 +6884,8 @@ $summary = [PSCustomObject]@{
 	runStartedAt = $script:runStartedAt.ToString('o')
 	durationSec = [Math]::Round(((Get-Date) - $script:runStartedAt).TotalSeconds, 1)
 	worldAudit = Join-Path $RunDir 'world-audit.json'
+	counts    = $counts
+	schemaWarnings = @($script:scenarioWarnings)
 	golden = [PSCustomObject]@{
 		dir = $GoldenDir
 		refresh = [bool]$RefreshGolden
