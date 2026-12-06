@@ -4839,11 +4839,18 @@ PASS; golden s24-tab — hit, s17/s22/s26b — miss (устарели/нет). J
 генератора); `minecraft:debug` отвергается. Формула раскладки не снята (нужен
 дампер block states из `.mca`). Гипотеза ~190×190 не подтверждена.
 
-### 37d/37e — golden и живой паритет — НЕ выполнены
+### 37d/37e — golden и живой паритет — СДЕЛАНО
 
-`run-all -Quick`/`-DryRun` показывают: **s17, s22, s26b, s24-tab — miss**
-(ключ golden изменился после 37a.2, а также старые baseline устарели). Живой
-паритет v2 s27b/s26b (`Invoke-UnifiedScenario`) не реализован.
+- **37d:** эталоны `s17/s22/s24-tab/s26b` пересозданы с новым ключом 37a.2 и
+  сейчас **hit** (полный прогон `2026-12-04_193246`: golden все hit). s27a/s27b
+  не golden-способны — проходят inline-проверками.
+- **37e:** `Invoke-UnifiedScenario` (обёртка в `unified.ps1`) и флаг
+  `run-scenario.ps1 -Unified`: для s27b/s26b загружается `scenarios/v2/…`,
+  валидируется строго, проверяется совпадение плана (`Test-UnifiedParity`), и
+  запускается **та же** legacy-логика на том же golden. Живые прогоны:
+  - `s27b -Unified` — 2 parity-чека PASS + все legacy PASS, 0 failed;
+  - `s26b -Unified` — 2 parity-чека PASS, golden **hit, 0 diff(s)**, 0 failed.
+  Вёрдка/значения совпадают с legacy; `Invoke-S*` не переписаны.
 
 ### 37f — run-all `-Resume`/`-DryRun` (сделано)
 

@@ -1901,3 +1901,13 @@ hit/miss.
   `advance_time=false` покрыт юнит-тестами `WorldClock` и тестом конфига.
 - **Входные тесты:** net 4 join-теста и `server/tests/{join,status}.rs` обновлены
   на новый пакет; тест (в) `entity_stream_parity` не менялся.
+
+### Шаг 37e: живой паритет schema:2
+
+`Invoke-UnifiedScenario` (`tools/testclient/unified.ps1`) + флаг
+`run-scenario.ps1 -Unified`: для s27b/s26b загружается `scenarios/v2/…`,
+строго валидируется, `Test-UnifiedParity` проверяет, что план совпадает с
+legacy-шагами, затем запускается **та же** `Invoke-S*` на том же golden (ключ
+по legacy-файлу). Решение владельца: логику `Invoke-S*` не переписывать. Живые
+прогоны: s27b — 2 parity-чека + все legacy PASS; s26b — 2 parity-чека, golden
+hit 0 diff. `Invoke-S*` остаются основным живым путём.

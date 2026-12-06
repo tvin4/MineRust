@@ -646,3 +646,10 @@ argument»). Рабочие: `random_tick_speed`, `spawn_mobs`, `immediate_respa
 (пустые часы), двигает часы через `/time set` и хранит их в `world.json`
 (`clock{game_time,day_time}`). Сценарий `s29-clock.json` проверяет это на
 живом клиенте; ему нужны права оператора (`-OursOps ClockA`).
+
+## schema:2 паритет (37e)
+
+`run-scenario.ps1 -Target ours -Scenarios s27b|s26b -Unified …` прогоняет v2-
+документ `scenarios/v2/…`: строгая валидация, проверка совпадения плана с
+legacy и та же legacy-логика на том же golden. Оба сценария дают тот же
+вердикт и значения, что legacy.

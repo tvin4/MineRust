@@ -206,7 +206,9 @@
   `game_rules.dat`; `run-all -Resume`/`-DryRun` готовы, полный прогон за
   владельцем (`docs/HANDOFF.md`).
 - **F11 (валидатор)** — предупреждения работают (36a).
-- **F1 (формат schema:2)** — структурный паритет; живой драйвер — 37e, не
-  сделан.
+- **F1 (формат schema:2)** — структурный паритет + **живой паритет** (37e):
+  `run-scenario.ps1 -Unified` прогоняет s27b/s26b через `Invoke-UnifiedScenario`
+  (валидация v2 + совпадение плана + та же legacy-логика на том же golden);
+  s27b и s26b — parity PASS, golden hit 0 diff.
 - **F6 (Debug World)** — `level-type=minecraft:debug_all_block_states`
   принимается; формула и генератор — в M6.

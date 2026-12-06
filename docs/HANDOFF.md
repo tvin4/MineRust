@@ -7,10 +7,11 @@ golden включает SHA-256 фактического `game_rules.dat`; `prob
 исправлен + урок); 37b (часы мира: `WorldClock`, join/periodic `set_time`,
 `/time set`, конфиг `advance_time`, `clock` в `world.json`, S29 — 4/4 PASS);
 37c (`level-type=minecraft:debug_all_block_states` принимается, формула не
-снята); 37f (`run-all.ps1 -Resume`/`-DryRun`). **Не сделано: 37d (пересоздание
-golden), 37e (живой паритет schema:2), 37a.4 (живые перепрогоны); `/time
-add|query` и смена погоды — долг.** Gate 37: fmt/clippy/test — 0, `.ps1`
-парсятся. Записи — `docs/PROGRESS.md` «Шаг 37», `docs/DECISIONS.md` «Шаг 37»,
+снята); 37d (эталоны пересозданы, все hit); 37e (живой паритет schema:2: s27b и
+s26b через `-Unified`, parity PASS, golden hit 0 diff); 37f (`run-all.ps1
+-Resume`/`-DryRun`). **Осталось: 37a.4 (формальная таблица «старый/новый
+эталон») и долг `/time add|query` + смена погоды.** Gate 37: fmt/clippy/test —
+0, `.ps1` парсятся. Записи — `docs/PROGRESS.md` «Шаг 37», `docs/DECISIONS.md` «Шаг 37»,
 `docs/TESTING.md` §3.8/§10. **Полный живой прогон `run-all -Full -Resume`
 (`2026-12-04_193246`) зелёный: PASS=20, FAIL=0, SKIP=2** (JUnit 22/0/2); все 11
 живых сценариев прошли, golden s17/s22/s24-tab/s26b — hit. SKIP: `bot replay`
