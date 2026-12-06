@@ -142,7 +142,7 @@ Workspace из маленьких крейтов (подробности — в 
 ## Документация
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — долгосрочный дизайн и этапы.
-- [`docs/PROGRESS.md`](docs/PROGRESS.md) — что сделано, по шагам.
+- [`docs/PROGRESS.md`](docs/PROGRESS.md) — текущий прогресс (шаги 37–39); старые шаги: [`1–15`](docs/archive/PROGRESS-steps-1-15.md), [`16–25`](docs/archive/PROGRESS-steps-16-25.md), [`26–36`](docs/archive/PROGRESS-steps-26-36.md).
 - [`docs/MECHANICS.md`](docs/MECHANICS.md) — наблюдаемое поведение ванили и источники.
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — решения и их причины.
 - [`docs/TESTING.md`](docs/TESTING.md), [`docs/TESTING-PLAN.md`](docs/TESTING-PLAN.md) — уровни тестов.

@@ -3,15 +3,18 @@
 **Текущий этап: Шаг 39 (6.12.2026) — страница GitHub, аудит файлов и истории,
 гигиена, README.** Сделано: 39a аудит (нет отслеживаемых бинарников, данных
 Mojang или локальных конфигов; крупнейший файл 430 КБ; секретов нет; в истории
-только `graphify-out/` ~23 МБ — очистка ждёт решения владельца,
-`docs/REPO-AUDIT.md`); 39b `tools/check-repo-hygiene.ps1` (+ тест, allowlist,
-`run-all -Quick/-Full`, CI); 39c `README.md` (EN) + `README.ru.md`; 39d LICENSE
-MIT совпадает с `Cargo.toml`, крейты `publish = false`; 39e About/темы через
-`gh`; 39f ссылки README проверены, чистый клон собирается `cargo build
---release --offline`. **Историю/force-push не трогал.** 38d (сбор данных
-выживания) — по-прежнему блокер (`docs/PROGRESS.md`). Gate 39: fmt/clippy/test —
-0, hygiene — OK. Записи — `docs/PROGRESS.md` «Шаг 39», `docs/REPO-AUDIT.md`,
-`README.md`, `README.ru.md`.
+только `graphify-out/` ~23 МБ — **решено не чистить**, `docs/REPO-AUDIT.md`);
+39b `tools/check-repo-hygiene.ps1` (+ тест, allowlist, `run-all -Quick/-Full`,
+CI); 39c `README.md` (EN) + `README.ru.md`; 39d LICENSE MIT совпадает с
+`Cargo.toml`, крейты `publish = false`; 39e About/темы через `gh`; 39f ссылки
+README проверены, чистый клон собирается `cargo build --release --offline`.
+39-доп: `PROGRESS.md` разделён — актуальные шаги 37–39 в `docs/PROGRESS.md`,
+шаги 1–36 в `docs/archive/PROGRESS-{1-15,16-25,26-36}.md`; личные пути убраны
+(`$env:MINERUST_DATA` / `$env:APPDATA`, см. `tools/testclient/README.md`);
+Dependabot включён; CI зелёный. **Историю/force-push не трогал.** 38d (сбор
+данных выживания) — по-прежнему блокер (`docs/PROGRESS.md`). Gate 39:
+fmt/clippy/test — 0, hygiene — OK. Записи — `docs/PROGRESS.md` «Шаг 39»,
+`docs/REPO-AUDIT.md`, `README.md`, `README.ru.md`.
 
 **Одна команда для владельца (полный живой прогон):**
 
@@ -86,11 +89,11 @@ block light стадии 1 — `LightProps`, nibble в `ChunkStore`, BFS в ча
 клеток, opt-in `light_recalc` (`dd23bdd`), замеры (`6a4fce0`); живой S27a
 `2026-12-01_s27a-ours-step32c-release-r1` — вход позже/рестарт видят 14/13/11,
 `d8` = 0 (стадия 3), 7 из 8 строк; `light_update` отложен. Gate 32:
-`protocol` 170, `net` 301. Полная запись — `docs/PROGRESS.md` «Шаг 32».
+`protocol` 170, `net` 301. Полная запись — `docs/archive/PROGRESS-steps-26-36.md` «Шаг 32».
 
 **Шаг 31 (предыдущий):** Tab-подсказки (31a.2, `5130695`), `spawn-protection=0`
 (31b, `51b2ffd`), световые точки (31c, `d8c901c`), replay (`c085b80`); 31d не
-начат, живой S24-Tab тогда не снят. Полная запись — `docs/PROGRESS.md` «Шаг 31».
+начат, живой S24-Tab тогда не снят. Полная запись — `docs/archive/PROGRESS-steps-26-36.md` «Шаг 31».
 
 **Шаг 30 (предыдущий):** единый живой скрипт `run-live-step30.ps1`, `/tp`
 redirect (`8a094ec`), регрессия масок света 24 чанка (`711b1d1`), кодек
@@ -98,16 +101,16 @@ redirect (`8a094ec`), регрессия масок света 24 чанка (`7
 два честных FAIL): предусловия/light/lightprops PASS, s26b golden **0 diffs**,
 s22 — 3 известных `loadedChunks` (26a), replay `identical=false` (29a.3);
 s17 golden был блокером (первые шесть кейсов; причина — `spawn-protection`,
-закрыта в 31b). Полная запись — `docs/PROGRESS.md` «Шаг 30».
+закрыта в 31b). Полная запись — `docs/archive/PROGRESS-steps-26-36.md` «Шаг 30».
 
 **Шаг 29 (предыдущий):** 29a.4 / исправление расхождений света 28a
 (`ae2321f`) и команды мода `light`/`lightprops` (`6d1b349`). 29a.1/29a.2/29c
 тогда не выполнялись; 29b — стоп без трейса. Полная запись —
-`docs/PROGRESS.md` «Шаг 29».
+`docs/archive/PROGRESS-steps-26-36.md` «Шаг 29».
 
 **Шаг 28 (предыдущий):** свет чанка, дерево команд, replay-сжатие, план
 света M5. Закрыты 28a.1, 28a.2, 28a.4, 28b(i), 28b(ii), 28c (код+тесты),
-28e, 28f. Полная запись — `docs/PROGRESS.md` «Шаг 28»; план света —
+28e, 28f. Полная запись — `docs/archive/PROGRESS-steps-26-36.md` «Шаг 28»; план света —
 `docs/LIGHT-M5-PLAN.md`; провенанс — `docs/SOURCES.md`; записи 28 —
 `problems.md`.
 
@@ -134,11 +137,11 @@ s17 golden был блокером (первые шесть кейсов; при
 `65969f3`, `f97b798`.
 
 **Шаг 26 (закрыт, 29–30.11.2026):** 26a телепорт/чанки (`8b5191e`), 26b
-ступеньки/люки, 26d регрессия. Запись — `docs/PROGRESS.md` «Шаг 26».
+ступеньки/люки, 26d регрессия. Запись — `docs/archive/PROGRESS-steps-26-36.md` «Шаг 26».
 
 **Шаг 25 (закрыт): чат и команды (18–19.11.2026).** Коммиты: `83b2063`
 (25.0), `b1d7117` (25a), `90eae64` (25b), `477cfcd` (25c), `eb95b0d`
-(25d + docs). Полная запись — `docs/PROGRESS.md` «Шаг 25»; таблицы и hex —
+(25d + docs). Полная запись — `docs/archive/PROGRESS-steps-16-25.md` «Шаг 25»; таблицы и hex —
 `docs/MECHANICS.md` «25.0a–c», «25b–25d»; решения — `docs/DECISIONS.md`
 «Шаг 25b», «Шаг 25c».
 
@@ -205,7 +208,7 @@ s17 golden был блокером (первые шесть кейсов; при
 режима в игре» Шаг 25 закрыл: в трейсе её нет (см. `docs/DECISIONS.md`
 «Шаг 25c»). Остальные кандидаты — свет/высотные карты/коллизии поставленного
 блока, block entities и предметы. Долги Шага 24 —
-`docs/PROGRESS.md` «Не установлено / долги Шага 24».
+`docs/archive/PROGRESS-steps-16-25.md` «Не установлено / долги Шага 24».
 
 **Шаг 23 (закрыт): V4 duplicate-login, автоматизация S16, гипотеза periodic
 sync, ванильный S17.**
@@ -298,7 +301,7 @@ play-логина; у нас оба успевают войти в play, зат�
 **Решение владельца нужно по V4:** отклонять соединение до play-входа, пока
 другое с тем же UUID в configuration, или не удалять старого, пока
 `disconnect` не отправлен. Детали — `docs/PLAYERDATA.md` §13.1, §14.1–14.2,
-`docs/PROGRESS.md` «Шаг 21.0».
+`docs/archive/PROGRESS-steps-16-25.md` «Шаг 21.0».
 
 **Шаг 20 (playerdata-решения, parity-разбор, план мира): 20a — дубликат
 имени выкидывает старое соединение (живой S15 — 0 failed), маркер `save_dir`

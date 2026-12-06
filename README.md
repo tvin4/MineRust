@@ -145,7 +145,7 @@ The workspace is small crates (details in [`ARCHITECTURE.md`](ARCHITECTURE.md)):
 ## Documentation
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — the long-term design and milestones.
-- [`docs/PROGRESS.md`](docs/PROGRESS.md) — what is done, step by step.
+- [`docs/PROGRESS.md`](docs/PROGRESS.md) — current progress (steps 37–39); older steps: [`1–15`](docs/archive/PROGRESS-steps-1-15.md), [`16–25`](docs/archive/PROGRESS-steps-16-25.md), [`26–36`](docs/archive/PROGRESS-steps-26-36.md).
 - [`docs/MECHANICS.md`](docs/MECHANICS.md) — observed vanilla behaviour and sources.
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — design decisions and their reasons.
 - [`docs/TESTING.md`](docs/TESTING.md), [`docs/TESTING-PLAN.md`](docs/TESTING-PLAN.md) — the test layers.
