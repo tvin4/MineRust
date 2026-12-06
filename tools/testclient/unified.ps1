@@ -301,3 +301,26 @@ function Test-UnifiedParity {
 	}
 	return @($mismatches)
 }
+
+# Runs a schema:2 scenario live as a wrapper over the legacy Invoke-S* logic
+# (Шаг 37e). Per the owner's decision the legacy logic is not rewritten: this
+# validates the v2 document, proves its plan still matches the legacy steps,
+# then runs the legacy function. The golden key is the legacy scenario file, so
+# the run uses the same baseline. The two parity checks are the evidence.
+function Invoke-UnifiedScenario {
+	param($Legacy, [string]$LegacyPath, $Result, [scriptblock]$LegacyRunner)
+	$id = [string]$Legacy.id
+	$v2Path = Join-Path (Join-Path (Split-Path -Parent $LegacyPath) 'v2') (Split-Path -Leaf $LegacyPath)
+	if (-not (Test-Path -LiteralPath $v2Path)) {
+		Add-Check $Result "schema:2 $id`: the v2 document exists" $false $v2Path
+		return
+	}
+	$v2 = Get-Content $v2Path -Raw | ConvertFrom-Json
+	$issues = @(Test-ScenarioSchema -Scenario $v2 -Strict)
+	Add-Check $Result "schema:2 $id`: the document is valid" ($issues.Count -eq 0) ($issues -join '; ')
+	if ($issues.Count -gt 0) { return }
+	$parity = @(Test-UnifiedParity -Legacy $Legacy -V2 $v2)
+	Add-Check $Result "schema:2 $id`: the v2 plan matches the legacy steps" ($parity.Count -eq 0) ($parity -join '; ')
+	if ($parity.Count -gt 0) { return }
+	& $LegacyRunner
+}

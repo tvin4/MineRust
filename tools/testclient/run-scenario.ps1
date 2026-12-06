@@ -90,6 +90,9 @@ param(
 	# Rebuild server/mcproxy/trace-dump before running; without it the runner
 	# refuses binaries older than the newest crates\**\*.rs source file.
 	[switch]$Build,
+	# Шаг 37e: run the schema:2 wrapper for s27b/s26b (validates the v2 document
+	# and its plan, then the legacy logic on the same golden).
+	[switch]$Unified,
 	# Step 30a.3/30a.4: the live light probe. `-LightPoints` is the JSON file
 	# of cells the `light` command reads (tools/testclient/step30-light-points.json);
 	# `-LightPropsPath` makes the same in-world client export the block-state
@@ -7043,7 +7046,7 @@ try {
 			's18' { Invoke-S18 $cfg $result }
 			's24a' { Invoke-S24a $cfg $result }
 			's24b' { Invoke-S24b $cfg $result }
-			's26b' { Invoke-S26b $cfg $result }
+			's26b' { if ($Unified) { Invoke-UnifiedScenario -Legacy $cfg -LegacyPath $file.FullName -Result $result -LegacyRunner { Invoke-S26b $cfg $result } } else { Invoke-S26b $cfg $result } }
 			's19' { Invoke-S19 $cfg $result }
 			's20' { Invoke-S20 $cfg $result }
 			's21' { Invoke-S21 $cfg $result }
@@ -7054,7 +7057,7 @@ try {
 			's22' { Invoke-S22 $cfg $result }
 			'step30-light' { Invoke-Step30Light $cfg $result }
 			's27a' { Invoke-S27a $cfg $result }
-			's27b' { Invoke-S27b $cfg $result }
+			's27b' { if ($Unified) { Invoke-UnifiedScenario -Legacy $cfg -LegacyPath $file.FullName -Result $result -LegacyRunner { Invoke-S27b $cfg $result } } else { Invoke-S27b $cfg $result } }
 			's29' { Invoke-S29 $cfg $result }
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}
