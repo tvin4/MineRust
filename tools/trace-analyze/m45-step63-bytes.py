@@ -3,10 +3,11 @@ bytes, with only the head byte differing? Walks both streams in emission order
 and compares body-byte multisets and head-byte multisets."""
 import json
 import base64
+import os
 from pathlib import Path
 from collections import Counter
 
-T = Path(r"E:\MineRust-data\traces")
+T = Path(os.environ.get("MINERUST_DATA", r"E:\MineRust-data")) / "traces"
 B_UUID = "b3b03a00-4714-337e-8103-52c60a6c836f"
 MOVES = {
     "minecraft:move_entity_pos", "minecraft:move_entity_pos_rot", "minecraft:move_entity_rot",

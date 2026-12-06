@@ -5,9 +5,10 @@ H3: head[i] == body[i] - one client tick step (9 deg = 6.4 bytes)
 Run on vanilla C2/C4 body/head byte sequences in emission order."""
 import json
 import base64
+import os
 from pathlib import Path
 
-T = Path(r"E:\MineRust-data\traces")
+T = Path(os.environ.get("MINERUST_DATA", r"E:\MineRust-data")) / "traces"
 B_UUID = "b3b03a00-4714-337e-8103-52c60a6c836f"
 
 

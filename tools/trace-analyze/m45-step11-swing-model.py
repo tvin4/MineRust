@@ -21,10 +21,11 @@ both 3 and 4 ticks give the same structure.
 import base64
 import json
 import re
+import os
 from datetime import datetime
 from pathlib import Path
 
-ROOT = Path(r"E:\MineRust-data\autotests")
+ROOT = Path(os.environ.get("MINERUST_DATA", r"E:\MineRust-data")) / "autotests"
 FOLDER = "2026-11-14_1644"  # S3
 CONN_A = 6  # punch / player_action (player A)
 CONN_B = 7  # swing_animation / block_destruction (observer B)

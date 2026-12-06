@@ -39,7 +39,8 @@ $env:MINERUST_DATA = 'D:\MineRust-data'
 (`.minecraft` и ElyPrismLauncher) ищется в `$env:APPDATA`; путь к jar,
 библиотекам, ассетам и java можно задать параметрами `New-ClientLaunch.ps1`
 (`-VersionJson`, `-LibrariesRoot`, `-ClientJar`, `-AssetsRoot`, `-JavaExe`,
-`-ClientsRoot`, `-NativesRoot`).
+`-ClientsRoot`, `-NativesRoot`). Скрипты анализа в `tools/trace-analyze`
+используют ту же переменную `MINERUST_DATA`.
 
 ## Источники фактов (проверены запуском 14.11.2026)
 

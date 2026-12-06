@@ -3,9 +3,10 @@ B sends move_player_rot with (yaw, pitch) floats each tick; emitted bytes are fl
 import json
 import base64
 import struct
+import os
 from pathlib import Path
 
-T = Path(r"E:\MineRust-data\traces")
+T = Path(os.environ.get("MINERUST_DATA", r"E:\MineRust-data")) / "traces"
 B_UUID = "b3b03a00-4714-337e-8103-52c60a6c836f"
 
 

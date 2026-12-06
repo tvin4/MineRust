@@ -9,7 +9,7 @@ Usage:
   python tools/trace-analyze/anvil-block.py <region.mca> '[[x,y,z], ...]'
 
 The region file is the vanilla run's saved world, e.g.
-E:/MineRust-data/vanilla/world/dimensions/minecraft/overworld/region/r.0.-1.mca.
+%MINERUST_DATA%/vanilla/world/dimensions/minecraft/overworld/region/r.0.-1.mca.
 Only the 1.18+ ``sections[].block_states`` palette form is decoded.
 """
 import gzip

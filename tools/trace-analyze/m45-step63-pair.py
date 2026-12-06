@@ -1,9 +1,10 @@
 """Vanilla C2/C4: pair each rotate_head to the nearest body packet by yaw byte."""
 import json
 import base64
+import os
 from pathlib import Path
 
-T = Path(r"E:\MineRust-data\traces")
+T = Path(os.environ.get("MINERUST_DATA", r"E:\MineRust-data")) / "traces"
 B_UUID = "b3b03a00-4714-337e-8103-52c60a6c836f"
 MOVES = {
     "minecraft:move_entity_pos", "minecraft:move_entity_pos_rot", "minecraft:move_entity_rot",

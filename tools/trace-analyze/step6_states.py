@@ -17,10 +17,11 @@ import json
 import math
 import struct
 import sys
+import os
 from collections import Counter
 from pathlib import Path
 
-TRACES = Path(r"E:\MineRust-data\traces")
+TRACES = Path(os.environ.get("MINERUST_DATA", r"E:\MineRust-data")) / "traces"
 B_UUID = bytes.fromhex("b3b03a004714337e810352c60a6c836f")
 
 MOVE = "minecraft:move_entity_pos"

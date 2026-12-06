@@ -3,9 +3,10 @@ and the vanilla C1 trace: hex + field layout. Also which metadata index carries
 the game-mode-dependent bits (entity flags index 0)."""
 import base64
 import json
+import os
 from pathlib import Path
 
-T = Path(r"E:\MineRust-data\traces")
+T = Path(os.environ.get("MINERUST_DATA", r"E:\MineRust-data")) / "traces"
 B_UUID = "b3b03a00-4714-337e-8103-52c60a6c836f"
 
 

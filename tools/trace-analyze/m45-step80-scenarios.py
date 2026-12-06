@@ -4,8 +4,8 @@ field-level detail: add_entity (angle bytes + head yaw), rotate_head,
 set_entity_data (index, type, value), animate, entity_event, update_attributes.
 
 Usage:
-    python m45-step80-scenarios.py --dir C:\\MineRust-data\\traces --scenario s1
-    python m45-step80-scenarios.py --dir C:\\MineRust-data\\traces --all
+    python m45-step80-scenarios.py --dir %MINERUST_DATA%\\traces --scenario s1
+    python m45-step80-scenarios.py --dir %MINERUST_DATA%\\traces --all
 
 Expects <dir>/<scenario>-A.jsonl and <dir>/<scenario>-B.jsonl (files written by
 mcproxy, one JSON object per line: t_ms, seq, dir, id, name, state, b64).
@@ -13,7 +13,7 @@ The A trace is used only to learn player A's entity id and UUID; all printed
 events come from the B trace (the observer's clientbound stream).
 
 Field names for the decoded layouts come from crates/protocol/src/packets/*
-(the project's codecs) and from C:\\MineRust-data\\reports\\packets.json for
+(the project's codecs) and from %MINERUST_DATA%\\reports\\packets.json for
 packet ids. packets.json carries only protocol_id values - it has no field
 names - so anything packets.json cannot confirm is printed as raw bytes and
 marked "не установлено". Unknown metadata types abort the value and print the
@@ -24,9 +24,10 @@ import base64
 import json
 import struct
 import sys
+import os
 from pathlib import Path
 
-PACKETS_JSON = Path(r"E:\MineRust-data\reports\packets.json")
+PACKETS_JSON = Path(os.environ.get("MINERUST_DATA", r"E:\MineRust-data")) / "reports" / "packets.json"
 
 SCENARIOS = {
     "s1": "A stands with a non-zero yaw/pitch, then B joins",
@@ -290,7 +291,7 @@ def print_rows(t_ms, name, rows):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dir", default=r"E:\MineRust-data\traces")
+    ap.add_argument("--dir", default=os.environ.get("MINERUST_DATA", r"E:\MineRust-data") + r"\traces")
     ap.add_argument("--scenario", choices=sorted(SCENARIOS))
     ap.add_argument("--all", action="store_true")
     args = ap.parse_args()

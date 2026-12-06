@@ -3,9 +3,10 @@ for B (our C1 trace and vanilla C1 trace)."""
 import base64
 import json
 import struct
+import os
 from pathlib import Path
 
-T = Path(r"E:\MineRust-data\traces")
+T = Path(os.environ.get("MINERUST_DATA", r"E:\MineRust-data")) / "traces"
 B_UUID = "b3b03a00-4714-337e-8103-52c60a6c836f"
 
 

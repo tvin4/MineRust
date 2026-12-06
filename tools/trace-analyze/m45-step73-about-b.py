@@ -6,7 +6,7 @@ carries that entity id, with hex bytes. Used to see the exact packets behind
 the step 7.3 parity diffs (no conclusion of its own).
 
 Usage:
-    python tools/trace-analyze/m45-step73-about-b.py C:\\MineRust-data\\traces\\two-c5-A.jsonl
+    python tools/trace-analyze/m45-step73-about-b.py %MINERUST_DATA%\\traces\\two-c5-A.jsonl
 """
 
 from __future__ import annotations
