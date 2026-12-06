@@ -4831,7 +4831,11 @@ PASS; golden s24-tab — hit, s17/s22/s26b — miss (устарели/нет). J
 - **S29** (`s29-clock.json`, ours-only, `-OursOps ClockA`): 4/4 PASS —
   join 2 часа, рост `game_time`, `/time set day` → 25000, рестарт не
   сбрасывает (`861 → 1469`). `advance_time=false` покрыт юнит-тестами.
-- **Долг:** `/time add|query` и смена погоды (`/weather`) — не реализованы.
+- **`/time add|query`** — сделано: дерево команд (`time add`, `time query
+  gametime|time`), числовой `parse_time` (`<n>`, `<n>t`, `<n>s`, `<n>d`),
+  ответы `commands.time.added` / `commands.time.query.*`; юнит-тест.
+- **Долг:** смена погоды (`/weather`) — оказалась потиковым рамом событий 7/8
+  (см. `docs/TESTING.md` §3.11); отдельная механика, не реализована.
 
 ### 37c — Debug World (проверка)
 

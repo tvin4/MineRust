@@ -10,7 +10,8 @@ golden включает SHA-256 фактического `game_rules.dat`; `prob
 снята); 37d (эталоны пересозданы, все hit); 37e (живой паритет schema:2: s27b и
 s26b через `-Unified`, parity PASS, golden hit 0 diff); 37f (`run-all.ps1
 -Resume`/`-DryRun`). **Осталось: 37a.4 (формальная таблица «старый/новый
-эталон») и долг `/time add|query` + смена погоды.** Gate 37: fmt/clippy/test —
+эталон»); `/time add|query` — сделано; смена погоды (`/weather`) — отдельный
+долг (данные сняты, `docs/TESTING.md` §3.11).** Gate 37: fmt/clippy/test —
 0, `.ps1` парсятся. Записи — `docs/PROGRESS.md` «Шаг 37», `docs/DECISIONS.md` «Шаг 37»,
 `docs/TESTING.md` §3.8/§10. **Полный живой прогон `run-all -Full -Resume`
 (`2026-12-04_193246`) зелёный: PASS=20, FAIL=0, SKIP=2** (JUnit 22/0/2); все 11
