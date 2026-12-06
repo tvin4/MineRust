@@ -6586,6 +6586,36 @@ function Invoke-S29 {
 	}
 	Add-Check $Result 'S29: /time set day sends the 25000 clock' $dayFound ("found={0}" -f $dayFound)
 
+	# /time add day: the day clock moves by another 25000, so the packet's
+	# total is at least 50000.
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's29-add-day' '/time add day')
+	$addFound = $false
+	$deadline = (Get-Date).AddSeconds(4)
+	while (-not $addFound -and (Get-Date) -lt $deadline) {
+		foreach ($row in @(Read-S29TraceRows $trace.FullName @('minecraft:set_time'))) {
+			$packet = Read-S29SetTime (ConvertFrom-TraceB64 $row.b64)
+			foreach ($clock in @($packet.clocks)) {
+				if ([int]$clock.total_ticks -ge 50000) { $addFound = $true; break }
+			}
+			if ($addFound) { break }
+		}
+		if (-not $addFound) { Start-Sleep -Milliseconds 200 }
+	}
+	Add-Check $Result 'S29: /time add day moves the clock by a day' $addFound ("found={0}" -f $addFound)
+
+	# /time query gametime: the actor gets a `system_chat` carrying the key.
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's29-query' '/time query gametime')
+	$queryFound = $false
+	$deadline = (Get-Date).AddSeconds(4)
+	while (-not $queryFound -and (Get-Date) -lt $deadline) {
+		foreach ($row in @(Read-S29TraceRows $trace.FullName @('minecraft:system_chat'))) {
+			$text = [Text.Encoding]::ASCII.GetString((ConvertFrom-TraceB64 $row.b64))
+			if ($text.Contains('commands.time.query.gametime')) { $queryFound = $true; break }
+		}
+		if (-not $queryFound) { Start-Sleep -Milliseconds 200 }
+	}
+	Add-Check $Result 'S29: /time query gametime answers' $queryFound ("found={0}" -f $queryFound)
+
 	$beforeRestart = $g1
 	$null = Invoke-TestCmd $portA (New-SessionCmd 's29-leave' 'disconnect')
 	Stop-Client $nickA
