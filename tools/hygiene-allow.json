@@ -1,4 +1,6 @@
 {
-  "paths": [],
+  "paths": [
+    "^tools/test-check-repo-hygiene\\.ps1$"
+  ],
   "extensions": []
 }

@@ -145,7 +145,7 @@ if ($grep) {
 }
 
 if ($violations.Count -gt 0) {
-	Write-Host "repo hygiene: FAIL ({0} violation(s))" -f $violations.Count
+	Write-Host ("repo hygiene: FAIL ({0} violation(s))" -f $violations.Count)
 	foreach ($v in $violations) { Write-Host ("  {0}" -f $v) }
 	exit 1
 }
