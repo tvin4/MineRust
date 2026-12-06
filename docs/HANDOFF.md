@@ -4,10 +4,12 @@
 World, данные ядра выживания.** Сделано: 38a (матрица `TESTING.md` §12;
 `-Full` расширен (s1/s1b/s2/s3/s5/s7/s9/s10/s11/s12/s14/s19/s20; s12/s14 с
 `-HardnessReport`); bot replay сам находит трейсы); 38b (мод-команда `time`,
-S29 на ней — 8/8 PASS, включая `advance_time=false` и рестарт); 38e
+S29 на ней — 8/8 PASS, включая `advance_time=false` и рестарт); 38c
+(`debug_world_dump` читает `.mca` крейтом `world`; формула `rows=190/cols=189`,
+`id=col*190+row`, 35719/35719 совпали с `blocks.json`); 38e
 (`docs/SURVIVAL-PLAN.md`; M6 → M6.1–M6.10, порядок «ядро выживания → M6»).
 **Не выполнено: 38a полный `-Full` после расширения, 38b.2 (побайтные ключи
-`/time add|query`), 38c (формула Debug World), 38d (сбор данных выживания).**
+`/time add|query`), 38d (сбор данных выживания).**
 Погода — отдельный долг (`docs/TESTING.md` §3.11). Gate 38: fmt/clippy/test —
 0, `.ps1` парсятся, мод собирается. Записи — `docs/PROGRESS.md` «Шаг 38»,
 `docs/TESTING.md` §12, `docs/SURVIVAL-PLAN.md`, `docs/M6-PLAN.md`.
