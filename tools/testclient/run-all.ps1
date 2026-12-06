@@ -297,6 +297,7 @@ try {
 				's21-l2' { @('-OursOps', 'CmdA', '-VanillaOpsLevel', '2', '-VanillaOpsPlayer', 'CmdA') }
 				's22' { @('-OursOps', 'TpA', '-VanillaOpsLevel', '2', '-VanillaOpsPlayer', 'TpA') }
 				's24-tab' { @('-OursOps', 'TabA', '-VanillaOpsLevel', '2', '-VanillaOpsPlayer', 'TabA') }
+				's29' { @('-OursOps', 'ClockA') }
 				default { @() }
 			}
 			$childArgs = $base + $extra

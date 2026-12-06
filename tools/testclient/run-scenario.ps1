@@ -6567,15 +6567,21 @@ function Invoke-S29 {
 		($null -ne $last -and $g1 -gt $g0) ("game_time {0} -> {1}" -f $g0, $g1)
 
 	$null = Invoke-TestCmd $portA (New-CommandCmd 's29-set-day' '/time set day')
-	Start-Sleep -Milliseconds 800
-	$day = 0
-	foreach ($row in @(Read-S29TraceRows $trace.FullName @('minecraft:set_time'))) {
-		$packet = Read-S29SetTime (ConvertFrom-TraceB64 $row.b64)
-		foreach ($clock in @($packet.clocks)) {
-			if ([int]$clock.total_ticks -eq 25000) { $day += 1 }
+	# The client sends the command on its own tick; poll the live trace instead
+	# of trusting one fixed sleep (Шаг 37b).
+	$dayFound = $false
+	$deadline = (Get-Date).AddSeconds(4)
+	while (-not $dayFound -and (Get-Date) -lt $deadline) {
+		foreach ($row in @(Read-S29TraceRows $trace.FullName @('minecraft:set_time'))) {
+			$packet = Read-S29SetTime (ConvertFrom-TraceB64 $row.b64)
+			foreach ($clock in @($packet.clocks)) {
+				if ([int]$clock.total_ticks -eq 25000) { $dayFound = $true; break }
+			}
+			if ($dayFound) { break }
 		}
+		if (-not $dayFound) { Start-Sleep -Milliseconds 200 }
 	}
-	Add-Check $Result 'S29: /time set day sends the 25000 clock' ($day -gt 0) ("matches={0}" -f $day)
+	Add-Check $Result 'S29: /time set day sends the 25000 clock' $dayFound ("found={0}" -f $dayFound)
 
 	$beforeRestart = $g1
 	$null = Invoke-TestCmd $portA (New-SessionCmd 's29-leave' 'disconnect')
