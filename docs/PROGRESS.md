@@ -3,7 +3,7 @@
 Полный план: `ARCHITECTURE.md` (раздел 8 — этапы M0–M10).
 Правила для агента: `AGENTS.md`.
 
-**Текущий этап: Шаг 38 (6.12.2026) — покрытие run-all, хвосты часов, Debug World, сбор данных для ядра выживания.** 38a: матрица «механика→сценарий→run-all» (`docs/TESTING.md` §12); в `-Full` добавлены s1/s1b/s2/s3/s5/s7/s9/s10/s11/s12/s14/s19/s20 (s12/s14 с `-HardnessReport`); bot replay сам находит ванильные трейсы (`s26b.*vanilla`, `vanilla.*s22`). 38b: мод-команда `time` (gameTime/dayTime клиента), S29 переписан на неё — **8/8 PASS**, включая `advance_time=false` (dayTime замирает, gameTime растёт) и рестарт. 38e: `docs/SURVIVAL-PLAN.md` (план ядра выживания), M6-этапы переименованы в M6.1–M6.10, порядок «ядро выживания → M6». 38c: инструмент `debug_world_dump` снял формулу Debug World (`rows=190 cols=189`, `id=col*190+row`, 35719/35719 совпали). 38a.4: полный `-Full` (s7/s12/s14 — в survival; добавлен `s21-time`) — **PASS=28 FAIL=0 SKIP=0**. 38b.2: ключи/аргументы `/time add|query` сверены с ванилью и исправлены (сценарий `s21-time`). **Не выполнено в этом шаге: 38d (сбор ванильных данных).** Подробности — раздел «Шаг 38» ниже.
+**Текущий этап: Шаг 39 (6.12.2026) — страница GitHub (README, About/темы), аудит файлов и истории, гигиена репозитория.** 39a: аудит `git ls-files`/истории — нет отслеживаемых бинарников, данных Mojang или локальных конфигов; крупнейший файл 430 КБ; секретов не найдено; в истории только `graphify-out/` (~23 МБ), очистка ждёт решения владельца (`docs/REPO-AUDIT.md`). 39b: `tools/check-repo-hygiene.ps1` + тест + allowlist, подключён к `run-all -Quick/-Full` и CI. 39c: README переписан (EN) и добавлен `README.ru.md`. 39d: LICENSE MIT совпадает с Cargo.toml; крейты `publish = false`. 39e: About и темы выставлены через `gh`. 39f: ссылки README проверены, чистый клон собирается `cargo build --release --offline`. Подробности — раздел «Шаг 39» ниже.
 
 **Закрытые ранее:** Шаг 25 — чат и команды (18–19.11.2026): 25.0 (ванильные
 трейсы S19/S20/S21), 25a (чат и вход/выход), 25b (дерево команд, права,
@@ -5016,3 +5016,79 @@ schema:2 — ок; механика без сценария в run-all не сч
 компонентов. Вопрос владельцу: делать это отдельным шагом (и какой объём крафта
 — только 2×2 или 3×3), или взять иной источник данных. `docs/SURVIVAL-PLAN.md`
 написан на именах пакетов и `[гипотеза]` до сбора 38d.
+
+## Шаг 39: страница GitHub, аудит файлов и истории, гигиена, README (6.12.2026)
+
+### 39a — аудит (анализ, ничего не удалено)
+
+Индекс: 408 файлов; крупнейший — `docs/PROGRESS.md` 430 120 Б; **нет** файлов
+>500 КБ, нет отслеживаемых `.exe/.dll/.jar/.zip/.jsonl/.mca/.dat/.nbt`, нет
+`reports/`, `autotests/`, `golden/`, `clients/`, `save_dir/`, `world-template/`,
+`target/`, `node_modules/`, `graphify-out/`, нет `server.toml`/`server-ops.toml`
+(они на диске, но в `.gitignore`). История: `git count-objects -vH` = 31.15 MiB;
+крупнейшие блобы — старые `graphify-out/` (238 блобов, ~23.4 МБ, до 1.16 МБ);
+игровых файлов/конфигов в истории не было. Секретов нет (шаблоны `ghp_`,
+`github_pat_`, `AKIA`, `BEGIN * PRIVATE KEY`, `xoxb-`, `sk-` — 0; `gitleaks`/
+`trufflehog` не установлены). Спорное: `light_updates.json` — сырые ванильные
+payload'ы (hex), 101 КБ; остальные фикстуры — числа/наблюдения. Личные пути:
+`tools/testclient/New-ClientLaunch.ps1` (`C:\Users\Tvinch\...`), многие dev-скрипты
+(`E:\MineRust-data\...`). Подробно — `docs/REPO-AUDIT.md`.
+
+**Очистка истории (`graphify-out/`) НЕ выполнена — ждёт решения владельца**
+(вариант: `git filter-repo --path graphify-out --invert-paths` + force-push,
+новые хеши, переклонирование; см. `docs/REPO-AUDIT.md`).
+
+### 39b — гигиена (сделано)
+
+`tools/check-repo-hygiene.ps1` проверяет **индекс**: файл >1 МБ, запрещённые
+расширения (exe/dll/jar/zip/jsonl/mca/dat/nbt/…), запрещённые каталоги
+(reports/autotests/golden/clients/save_dir/target/node_modules/graphify-out/
+world-template), корневые `server.toml`/`server-ops.toml`, шаблоны секретов.
+Исключения — `tools/hygiene-allow.json`. Тест
+`tools/test-check-repo-hygiene.ps1` (7 кейсов, положительные и отрицательные)
+проходит. Подключено к `run-all -Quick` и `-Full` и к CI (`.github/workflows/ci.yml`,
+pwsh на ubuntu/windows). `.gitignore` дополнен игровыми/бинарными шаблонами.
+
+### 39c — README (сделано)
+
+`README.md` переписан (EN) и добавлен `README.ru.md` (со ссылками друг на
+друга): статус (M5 закрыт, M6/ядро выживания — план), «что работает»,
+«чего нет», быстрый старт (`cargo build --release`, `server.toml` из
+`server.example.toml`, свой клиентский jar, `world_dir`/`save_dir`), тесты
+L0–L4 и `run-all`, архитектура (9 реальных крейтов), документация, план,
+лицензия, юридическая оговорка. Убрано устаревшее: статус M1, «Rust client and
+launcher» как существующие, несуществующие крейты (`worldgen`, `ecs`, `sim`,
+`scheduler`, `client`, `launcher`), «closes on login (M2)». Клиент/лаунчер —
+только в Roadmap.
+
+### 39d — лицензия и мета (сделано)
+
+`LICENSE` — MIT (совпадает с `Cargo.toml` `license = "MIT"`), copyright tvin4
+2026. Крейты не публикуются: добавлен `publish = false` (8 крейтов, `bench`
+уже имел). Description/repository наследуются из workspace; keywords/categories
+не нужны для непубликуемых крейтов.
+
+### 39e — About и темы (сделано через gh)
+
+`gh` авторизован как `tvin4`. Выставлено описание (без «client»/«launcher»/
+«game engine», ≤350 символов): «Vanilla-compatible Minecraft Java Edition server
+written in Rust (protocol 26.3): world loading, block editing, lighting,
+persistence, commands. Work in progress.» Темы: minecraft, minecraft-server,
+minecraft-protocol, rust, voxel, multithreading, minecraft-java-edition,
+game-server. Homepage пустой. «Multithreaded» в About не вынесено (одна
+регион-полоса), но тема `multithreading` подтверждена кодом (Tokio, потоки
+диска/писателя, region pool).
+
+### 39f — проверка (сделано)
+
+Обе README: по 24 ссылки, все относительные существуют. Чистый клон
+(`git clone`, коммит `6ad3c83`) собирается `cargo build --release --offline`
+(1m39s). `E:\MineRust-data` в README — пример пути, не требование.
+
+### Gate/итог Шага 39
+
+`cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo test --workspace` — 0 (один раз `the_first_flush_is_nine_then_the_vanilla_paced_tail`
+упал под параллельной нагрузкой, отдельно и при повторе — PASS; флейк).
+Гигиена — OK. Коммиты: `.gitignore`, hygiene, `publish=false`, аудит, README,
+README.ru. Force-push/историю не трогал.

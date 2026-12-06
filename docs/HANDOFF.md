@@ -1,20 +1,17 @@
 # HANDOFF (state for the next session)
 
-**Текущий этап: Шаг 38 (6.12.2026) — покрытие run-all, хвосты часов, Debug
-World, данные ядра выживания.** Сделано: 38a (матрица `TESTING.md` §12;
-`-Full` расширен (s1/s1b/s2/s3/s5/s7/s9/s10/s11/s12/s14/s19/s20; s12/s14 с
-`-HardnessReport`); bot replay сам находит трейсы); 38b (мод-команда `time`,
-S29 на ней — 8/8 PASS, включая `advance_time=false` и рестарт); 38c
-(`debug_world_dump` читает `.mca` крейтом `world`; формула `rows=190/cols=189`,
-`id=col*190+row`, 35719/35719 совпали с `blocks.json`); 38e
-(`docs/SURVIVAL-PLAN.md`; M6 → M6.1–M6.10, порядок «ядро выживания → M6»).
-**38a закрыт: полный `-Full` (s7/s12/s14 в survival; добавлен `s21-time`) дал
-PASS=28 FAIL=0 SKIP=0. 38b.2 закрыт: ключи/аргументы `/time add|query` сверены
-с ванилью (сценарий `s21-time`) и исправлены. Не выполнено: 38d (сбор данных
-выживания) — см. блокер в `docs/PROGRESS.md`.**
-Погода — отдельный долг (`docs/TESTING.md` §3.11). Gate 38: fmt/clippy/test —
-0, `.ps1` парсятся, мод собирается. Записи — `docs/PROGRESS.md` «Шаг 38»,
-`docs/TESTING.md` §12, `docs/SURVIVAL-PLAN.md`, `docs/M6-PLAN.md`.
+**Текущий этап: Шаг 39 (6.12.2026) — страница GitHub, аудит файлов и истории,
+гигиена, README.** Сделано: 39a аудит (нет отслеживаемых бинарников, данных
+Mojang или локальных конфигов; крупнейший файл 430 КБ; секретов нет; в истории
+только `graphify-out/` ~23 МБ — очистка ждёт решения владельца,
+`docs/REPO-AUDIT.md`); 39b `tools/check-repo-hygiene.ps1` (+ тест, allowlist,
+`run-all -Quick/-Full`, CI); 39c `README.md` (EN) + `README.ru.md`; 39d LICENSE
+MIT совпадает с `Cargo.toml`, крейты `publish = false`; 39e About/темы через
+`gh`; 39f ссылки README проверены, чистый клон собирается `cargo build
+--release --offline`. **Историю/force-push не трогал.** 38d (сбор данных
+выживания) — по-прежнему блокер (`docs/PROGRESS.md`). Gate 39: fmt/clippy/test —
+0, hygiene — OK. Записи — `docs/PROGRESS.md` «Шаг 39», `docs/REPO-AUDIT.md`,
+`README.md`, `README.ru.md`.
 
 **Одна команда для владельца (полный живой прогон):**
 
