@@ -3,7 +3,7 @@
 Полный план: `ARCHITECTURE.md` (раздел 8 — этапы M0–M10).
 Правила для агента: `AGENTS.md`.
 
-**Текущий этап: Шаг 37 (4.12.2026) — правила 26.3 везде, часы мира и погода (37b реализован), golden, resume.** 37a: имена gamerule заменены новыми везде (17 вызовов + профиль), `Set-VanillaGamerule` читает значение обратно и падает при непринятии; ключ golden включает SHA-256 фактического `game_rules.dat`; `problems.md` (лёд 26b) исправлен + урок «команда без проверки ответа молча не работает». 37c: `level-type=minecraft:debug_all_block_states` **принимается** (имя пресета мира), формула раскладки не снята. 37f: `run-all.ps1 -Resume`/`-DryRun`; одна команда для владельца — `docs/HANDOFF.md`. 37b: `net::game::clock::WorldClock` (atomics: `game_time` каждый тик, `day_ticks` при `advance_time`), join `set_time` (2 часа) и периодика каждые 20 тиков (0 часов), `/time set` через часы, конфиг `advance_time`, `clock{game_time,day_time}` в `world.json`; сценарий S29 — 4/4 PASS. **Не выполнено: 37d (golden), 37e (живой паритет schema:2), 37a.4 (живые перепрогоны); `/time add|query` и смена погоды — долг.** Подробности: раздел «Шаг 37» ниже, `docs/TESTING.md` §3.8/§10, `docs/DECISIONS.md` «Шаг 37».
+**Текущий этап: Шаг 37 (4.12.2026) — правила 26.3 везде, часы мира и погода (37b реализован), golden, resume.** 37a: имена gamerule заменены новыми везде (17 вызовов + профиль), `Set-VanillaGamerule` читает значение обратно и падает при непринятии; ключ golden включает SHA-256 фактического `game_rules.dat`; `problems.md` (лёд 26b) исправлен + урок «команда без проверки ответа молча не работает». 37c: `level-type=minecraft:debug_all_block_states` **принимается** (имя пресета мира), формула раскладки не снята. 37f: `run-all.ps1 -Resume`/`-DryRun`; одна команда для владельца — `docs/HANDOFF.md`. 37b: `net::game::clock::WorldClock` (atomics: `game_time` каждый тик, `day_ticks` при `advance_time`), join `set_time` (2 часа) и периодика каждые 20 тиков (0 часов), `/time set` через часы, конфиг `advance_time`, `clock{game_time,day_time}` в `world.json`; сценарий S29 — 6/6 PASS (включая `/time add` и `/time query`). 37d — эталоны пересозданы (hit); 37e — живой паритет schema:2 (s27b/s26b); смена погоды — отдельный долг (данные в `docs/TESTING.md` §3.11). **Осталось: 37a.4 (формальная таблица) и погода.** Подробности: раздел «Шаг 37» ниже, `docs/TESTING.md` §3.8/§10, `docs/DECISIONS.md` «Шаг 37».
 
 **Закрытые ранее:** Шаг 25 — чат и команды (18–19.11.2026): 25.0 (ванильные
 трейсы S19/S20/S21), 25a (чат и вход/выход), 25b (дерево команд, права,
@@ -4828,9 +4828,10 @@ PASS; golden s24-tab — hit, s17/s22/s26b — miss (устарели/нет). J
   (true); `world.json` `clock{game_time:i64, day_time:i32}` (атомарно,
   `serde(default)`, загрузка/запись на graceful stop). Тесты: `clock.rs` (3),
   `meta.rs` (round-trip), join-тесты net/server обновлены.
-- **S29** (`s29-clock.json`, ours-only, `-OursOps ClockA`): 4/4 PASS —
-  join 2 часа, рост `game_time`, `/time set day` → 25000, рестарт не
-  сбрасывает (`861 → 1469`). `advance_time=false` покрыт юнит-тестами.
+- **S29** (`s29-clock.json`, ours-only, `-OursOps ClockA`): 6/6 PASS —
+  join 2 часа, рост `game_time`, `/time set day` → 25000, `/time add day`,
+  `/time query gametime`, рестарт не сбрасывает (`861 → 1469`).
+  `advance_time=false` покрыт юнит-тестами.
 - **`/time add|query`** — сделано: дерево команд (`time add`, `time query
   gametime|time`), числовой `parse_time` (`<n>`, `<n>t`, `<n>s`, `<n>d`),
   ответы `commands.time.added` / `commands.time.query.*`; юнит-тест.

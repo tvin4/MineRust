@@ -5,7 +5,7 @@ golden-профиль, resume.** Сделано: 37a (замена имён game
 `Set-VanillaGamerule` читает значение обратно и падает при непринятии; ключ
 golden включает SHA-256 фактического `game_rules.dat`; `problems.md` про лёд
 исправлен + урок); 37b (часы мира: `WorldClock`, join/periodic `set_time`,
-`/time set`, конфиг `advance_time`, `clock` в `world.json`, S29 — 4/4 PASS);
+`/time set`, конфиг `advance_time`, `clock` в `world.json`, S29 — 6/6 PASS);
 37c (`level-type=minecraft:debug_all_block_states` принимается, формула не
 снята); 37d (эталоны пересозданы, все hit); 37e (живой паритет schema:2: s27b и
 s26b через `-Unified`, parity PASS, golden hit 0 diff); 37f (`run-all.ps1

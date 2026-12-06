@@ -598,9 +598,9 @@ clear погодного `game_event` нет. Смена погоды (`/weather
 `net::game::clock::WorldClock` (atomics) двигается каждый тик; join шлёт
 `set_time` с двумя часами, периодика — каждые 20 тиков с 0 часов; `/time set`
 двигает `day_ticks`; `advance_time` в конфиге; `clock` в `world.json`.
-Сценарий **S29** (ours-only, `-OursOps ClockA`) — 4/4 PASS: join 2 часа, рост
-`game_time`, `/time set day` → 25000, рестарт не сбрасывает. `/time add|query`
-и смена погоды — долг.
+Сценарий **S29** (ours-only, `-OursOps ClockA`) — 6/6 PASS: join 2 часа, рост
+`game_time`, `/time set day` → 25000, `/time add day`, `/time query gametime`,
+рестарт не сбрасывает. Смена погоды — отдельный долг (§3.11).
 
 ### 3.11. Погода: живые данные (37b, долг)
 
