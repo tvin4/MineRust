@@ -126,20 +126,35 @@ performed, and none is planned.
 
 `GET /repos/tvin4/MineRust --jq .security_and_analysis` confirms all four.
 
-### Requested but not applied by the API
+### Not available on this repository: generic patterns and validity checks
 
 `secret_scanning_non_provider_patterns` and `secret_scanning_validity_checks`
-stay **disabled**: two `PATCH /repos/{owner}/{repo}` calls returned `200` and
-left them unchanged. The current REST schema documents
-`secret_scanning_non_provider_patterns` but not
-`secret_scanning_validity_checks`; both are part of GitHub Secret Protection
-and, on a user-owned repository, are enabled from the UI rather than the REST
-token. Exact owner steps:
+stay **disabled**, and there is **no toggle to flip**. Three `PATCH
+/repos/{owner}/{repo}` calls (including one with
+`X-GitHub-Api-Version: 2026-03-10`) returned `200` and left both fields
+unchanged.
 
-1. Repository → **Settings** → **Security and quality** → **Advanced Security**.
-2. Under **Secret Protection**, click **Enable** (if not enabled yet).
-3. Enable **Scan for non-provider patterns**.
-4. Enable **Check for validity of detected secrets**.
+This is an entitlement limit, not a token-permission problem: branch
+protection was configured with the same token. Per GitHub Docs:
+
+- scanning for generic (non-provider) patterns is available only to
+  **organization-owned** repositories on a plan with **GitHub Secret
+  Protection**;
+- validity checks for partner patterns have the same requirement
+  (**organization-owned** + Secret Protection).
+
+`tvin4/MineRust` is a **user-owned public repository** on the free plan, so
+the UI shows neither control. The free public-repository set is exactly:
+Dependency graph, Dependabot alerts, Secret scanning, Push protection, Code
+scanning — all of which are enabled or available.
+
+If those two features ever become required, the repository must move to an
+**organization** on a plan with Secret Protection. Only then do these toggles
+appear, under **Settings → Security and quality → Advanced Security →
+Secret Protection**:
+
+- **Generic patterns** (maps to `secret_scanning_non_provider_patterns`);
+- **Validity checks** (maps to `secret_scanning_validity_checks`).
 
 No secrets need rotation: the only matches are test fixtures.
 
