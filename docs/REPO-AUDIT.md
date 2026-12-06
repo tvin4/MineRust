@@ -112,3 +112,83 @@ our own generated graph.
 
 Status: **closed — decision recorded.** No force-push or history rewrite was
 performed, and none is planned.
+
+## GitHub security settings (Step 39 follow-up, 7.12.2026)
+
+### Enabled
+
+| setting | state | how |
+|---|---|---|
+| Secret scanning | **enabled** | already on |
+| Secret scanning push protection | **enabled** | already on |
+| Dependabot alerts | **enabled** | `PUT /repos/{owner}/{repo}/vulnerability-alerts` |
+| Dependabot security updates | **enabled** | `PUT /repos/{owner}/{repo}/automated-security-fixes` |
+
+`GET /repos/tvin4/MineRust --jq .security_and_analysis` confirms all four.
+
+### Requested but not applied by the API
+
+`secret_scanning_non_provider_patterns` and `secret_scanning_validity_checks`
+stay **disabled**: two `PATCH /repos/{owner}/{repo}` calls returned `200` and
+left them unchanged. The current REST schema documents
+`secret_scanning_non_provider_patterns` but not
+`secret_scanning_validity_checks`; both are part of GitHub Secret Protection
+and, on a user-owned repository, are enabled from the UI rather than the REST
+token. Exact owner steps:
+
+1. Repository → **Settings** → **Security and quality** → **Advanced Security**.
+2. Under **Secret Protection**, click **Enable** (if not enabled yet).
+3. Enable **Scan for non-provider patterns**.
+4. Enable **Check for validity of detected secrets**.
+
+No secrets need rotation: the only matches are test fixtures.
+
+### False positives
+
+- `tools/test-check-repo-hygiene.ps1` contains a deliberately fake
+  `ghp_...` token used by the self-test.
+- `tools/testclient/Invoke-Rcon.ps1` uses `$Password = 'test'` for the local
+  vanilla stand on `127.0.0.1`.
+
+When an alert for either appears, dismiss it as **Used in tests** with the
+comment "test-only fixture for the repository hygiene self-test / local RCON
+stand; not a real credential" and do not rotate anything. Query:
+
+```bash
+gh api "repos/tvin4/MineRust/secret-scanning/alerts?state=open" --jq '.[] | {number,path,secret_type}'
+gh api -X PATCH repos/tvin4/MineRust/secret-scanning/alerts/<number> \
+  -f state=resolved -f resolution=used_in_tests \
+  -f resolution_comment="test-only fixture; not a real credential"
+```
+
+Current state: **0 secret-scanning alerts**.
+
+### Branch protection for `main` (classic)
+
+```json
+{
+  "required_status_checks": null,
+  "enforce_admins": false,
+  "required_pull_request_reviews": null,
+  "restrictions": null,
+  "allow_force_pushes": false,
+  "allow_deletions": false
+}
+```
+
+Enabled only: **no force-push** and **no branch deletion**. Deliberately not
+enabled:
+
+- required pull request and required review — the agent pushes directly to
+  `main`; a PR gate would block every step;
+- required status checks — the Windows CI job is slow and contains
+  timing-sensitive tests, so a red timing flake must not freeze `main`;
+- `enforce_admins` — the owner keeps an override.
+
+Revisit when the project gets other contributors (PR/review rules start to
+matter) or when CI is stable and fast enough to be a required gate.
+
+**History rewrite note:** if `git filter-repo` + force-push is ever approved,
+`allow_force_pushes` must be **temporarily set to `true`**, then restored to
+`false`; `allow_deletions` can stay `false`. The same applies to pushing a
+rewritten mirror.
