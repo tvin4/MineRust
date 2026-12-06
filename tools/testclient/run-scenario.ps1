@@ -6474,6 +6474,130 @@ function Invoke-S27a {
 # late-joining B, and (ours) by a fresh join after a restart on the same save.
 # The same script runs on vanilla; the vanilla readings are the reference the
 # stage-2 rules are checked against.
+# Reads the named packet rows from a **live** trace: opens with share-write so
+# the still-running mcproxy can keep appending (Шаг 37b).
+function Read-S29TraceRows {
+	param([string]$Path, [string[]]$Names)
+	$lookup = @{}
+	foreach ($n in $Names) { $lookup[[string]$n] = $true }
+	$out = New-Object System.Collections.ArrayList
+	if (-not (Test-Path -LiteralPath $Path)) { return $out }
+	$stream = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+	try {
+		$reader = New-Object System.IO.StreamReader($stream)
+		try {
+			while ($null -ne ($line = $reader.ReadLine())) {
+				$want = $false
+				foreach ($n in $Names) { if ($line.Contains(('"' + $n + '"'))) { $want = $true; break } }
+				if (-not $want) { continue }
+				try { $row = $line | ConvertFrom-Json } catch { continue }
+				if ($lookup.ContainsKey([string]$row.name)) { $out.Add($row) | Out-Null }
+			}
+		} finally { $reader.Dispose() }
+	} finally { $stream.Dispose() }
+	return $out
+}
+
+# Reads an unsigned LEB128 VarInt from `$Bytes` at `$At` (Шаг 37b trace decode).
+function Read-S29VarInt {
+	param([byte[]]$Bytes, [ref]$At)
+	[long]$value = 0
+	$shift = 0
+	while ($true) {
+		$byte = [int]$Bytes[$At.Value]
+		$At.Value += 1
+		$value = $value -bor ([long]($byte -band 0x7f) -shl $shift)
+		if (($byte -band 0x80) -eq 0) { return $value }
+		$shift += 7
+	}
+}
+
+# Decodes one `minecraft:set_time` payload (Шаг 37b).
+function Read-S29SetTime {
+	param([byte[]]$Bytes)
+	$game_time = [BitConverter]::ToInt64((ConvertFrom-BigEndian $Bytes 0 8), 0)
+	$at = 8
+	$count = [int](Read-S29VarInt $Bytes ([ref]$at))
+	$clocks = @()
+	for ($i = 0; $i -lt $count; $i++) {
+		$id = [int](Read-S29VarInt $Bytes ([ref]$at))
+		$total = [int](Read-S29VarInt $Bytes ([ref]$at))
+		$partial = [BitConverter]::ToSingle((ConvertFrom-BigEndian $Bytes $at 4), 0); $at += 4
+		$rate = [BitConverter]::ToSingle((ConvertFrom-BigEndian $Bytes $at 4), 0); $at += 4
+		$clocks += [PSCustomObject]@{ id = $id; total_ticks = $total; partial_tick = $partial; rate = $rate }
+	}
+	return [PSCustomObject]@{ game_time = $game_time; clocks = $clocks }
+}
+
+# S29 (Шаг 37b): the world clock on a live connection. Ours only.
+function Invoke-S29 {
+	param($Cfg, $Result)
+	$ours = -not $isVanilla
+	if (-not $ours) {
+		Add-Check $Result 'S29: skipped on vanilla (the clock test is ours-only)' $false 'run with -Target ours'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = if ($null -ne $Cfg.settleMs) { [int]$Cfg.settleMs } else { 800 }
+	$waitMs = if ($null -ne $Cfg.ticks) { [int]$Cfg.ticks * 50 } else { 3000 }
+
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	Start-Sleep -Milliseconds $settle
+	$trace = Get-FreshTrace $watermark
+	if (-not $trace) {
+		Add-Check $Result 'S29: the join trace exists' $false 'no proxy-conn file yet'
+		return
+	}
+
+	$rows = @(Read-S29TraceRows $trace.FullName @('minecraft:set_time'))
+	$join = if ($rows.Count -gt 0) { Read-S29SetTime (ConvertFrom-TraceB64 $rows[0].b64) } else { $null }
+	$joinClocks = if ($join) { @($join.clocks).Count } else { 0 }
+	Add-Check $Result 'S29: the join carries set_time with two clocks' `
+		($null -ne $join -and $joinClocks -eq 2) `
+		("clocks={0} game_time={1}" -f $joinClocks, $(if ($join) { $join.game_time } else { 'none' }))
+	$g0 = if ($join) { [long]$join.game_time } else { 0 }
+
+	Start-Sleep -Milliseconds $waitMs
+	$rows = @(Read-S29TraceRows $trace.FullName @('minecraft:set_time'))
+	$last = if ($rows.Count -gt 0) { Read-S29SetTime (ConvertFrom-TraceB64 $rows[-1].b64) } else { $null }
+	$g1 = if ($last) { [long]$last.game_time } else { $g0 }
+	Add-Check $Result 'S29: the world age grows on its own' `
+		($null -ne $last -and $g1 -gt $g0) ("game_time {0} -> {1}" -f $g0, $g1)
+
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's29-set-day' '/time set day')
+	Start-Sleep -Milliseconds 800
+	$day = 0
+	foreach ($row in @(Read-S29TraceRows $trace.FullName @('minecraft:set_time'))) {
+		$packet = Read-S29SetTime (ConvertFrom-TraceB64 $row.b64)
+		foreach ($clock in @($packet.clocks)) {
+			if ([int]$clock.total_ticks -eq 25000) { $day += 1 }
+		}
+	}
+	Add-Check $Result 'S29: /time set day sends the 25000 clock' ($day -gt 0) ("matches={0}" -f $day)
+
+	$beforeRestart = $g1
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's29-leave' 'disconnect')
+	Stop-Client $nickA
+	Stop-OursServer 'graceful' 30 | Out-Null
+	Restart-OursServer
+	$watermark2 = Get-Date
+	$null = Start-Client $nickA $portA $watermark2
+	Start-Sleep -Milliseconds $settle
+	$trace2 = Get-FreshTrace $watermark2
+	$join2 = $null
+	if ($trace2) {
+		$rows2 = @(Read-S29TraceRows $trace2.FullName @('minecraft:set_time'))
+		if ($rows2.Count -gt 0) { $join2 = Read-S29SetTime (ConvertFrom-TraceB64 $rows2[0].b64) }
+	}
+	$g2 = if ($join2) { [long]$join2.game_time } else { -1 }
+	Add-Check $Result 'S29: the clock survives a restart (not reset to zero)' `
+		($null -ne $join2 -and $g2 -ge $beforeRestart) `
+		("before={0} after={1}" -f $beforeRestart, $g2)
+	Stop-Client $nickA
+}
+
 function Invoke-S27b {
 	param($Cfg, $Result)
 	$ours = -not $isVanilla
@@ -6759,7 +6883,9 @@ try {
 	$s27aRequested = ($Scenarios -contains 's27a')
 	# Step 34a: S27b also restarts our server on the same save_dir.
 	$s27bRequested = ($Scenarios -contains 's27b')
-	if (-not $isVanilla -and (($Scenarios -contains 's13') -or ($Scenarios -contains 's13-stop') -or ($Scenarios -contains 's13-gamemode') -or $s16Requested -or $s22Requested -or $lightRequested -or $s27aRequested -or $s27bRequested)) {
+	# Шаг 37b: S29 restarts our server on the same save_dir (the clock persists).
+	$s29Requested = ($Scenarios -contains 's29')
+	if (-not $isVanilla -and (($Scenarios -contains 's13') -or ($Scenarios -contains 's13-stop') -or ($Scenarios -contains 's13-gamemode') -or $s16Requested -or $s22Requested -or $lightRequested -or $s27aRequested -or $s27bRequested -or $s29Requested)) {
 		# РЁР°Рі 19a: the player save root lives inside the run directory. The
 		# gamemode variant reuses the directory of the preceding s13 run, so
 		# its file (with the patched mode) is still there.
@@ -6923,6 +7049,7 @@ try {
 			'step30-light' { Invoke-Step30Light $cfg $result }
 			's27a' { Invoke-S27a $cfg $result }
 			's27b' { Invoke-S27b $cfg $result }
+			's29' { Invoke-S29 $cfg $result }
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}
 		Stop-ClientByName $cfg.playerA

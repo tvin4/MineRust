@@ -1,0 +1,9 @@
+{
+  "id": "s29",
+  "title": "S29 world clock: join set_time, periodic growth, /time set, restart",
+  "playerA": "ClockA",
+  "controlPortA": 25571,
+  "settleMs": 800,
+  "ticks": 60,
+  "notes": "Шаг 37b. Ours only. advance_time=false is covered by the WorldClock unit tests and the config test; this scenario checks the live join/periodic/time-set/restart behaviour through the recorded set_time packets."
+}

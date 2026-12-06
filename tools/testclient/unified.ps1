@@ -19,7 +19,7 @@ $script:ScenarioKnownFields = @(
 	'id', 'title', 'schema', 'tags', 'required', 'repeat', 'world', 'setup',
 	'timeline', 'assert', 'oracle',
 	'playerA', 'playerB', 'controlPortA', 'controlPortB', 'instanceA', 'instanceB',
-	'settleMs', 'bCheckLimitMs', 'bCheckPollMs', 'joinTimeoutSec', 'turn', 'turns', 'degPerDelta',
+	'settleMs', 'bCheckLimitMs', 'bCheckPollMs', 'joinTimeoutSec', 'ticks', 'turn', 'turns', 'degPerDelta',
 	'deltaToleranceDeg', 'rotationToleranceDeg', 'airTaps', 'airGapMs', 'digHoldMs',
 	'modes', 'poses', 'lookDown', 'attackHoldMs', 'safeSpawn', 'water', 'fallMs',
 	'sprintMs', 'swimMs', 'baseY', 'platform', 'forceload', 'geometryRow',
