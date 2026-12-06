@@ -37,6 +37,8 @@ public class TestClientMod implements ClientModInitializer {
 		new HardnessReportCommand(minecraft).register(dispatcher);
 		new LightCommand(minecraft).register(dispatcher);
 		new LightPropsCommand(minecraft).register(dispatcher);
+		// Шаг 38b: the client's world clock (S29).
+		new TimeCommand(minecraft).register(dispatcher);
 		// Шаг 17b: diagnostic-only manual start/stop dig (never used by
 		// scenarios); measures when the vanilla server accepts a finish.
 		new DigPacketCommand(minecraft, ticks).register(dispatcher);

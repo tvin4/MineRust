@@ -6545,69 +6545,67 @@ function Invoke-S29 {
 	$settle = if ($null -ne $Cfg.settleMs) { [int]$Cfg.settleMs } else { 800 }
 	$waitMs = if ($null -ne $Cfg.ticks) { [int]$Cfg.ticks * 50 } else { 3000 }
 
+	# Reads the clock the real client sees (the mod `time` command, Шаг 38b).
+	$readTime = {
+		param([string]$Tag)
+		$json = "{`"id`":`"$Tag`",`"cmd`":`"time`"}"
+		$r = (Invoke-TestCmd $portA $json).result
+		[PSCustomObject]@{ game = [long]$r.gameTime; day = [long]$r.dayTime }
+	}
+
 	$watermark = Get-Date
 	$null = Start-Client $nickA $portA $watermark
 	Start-Sleep -Milliseconds $settle
 	$trace = Get-FreshTrace $watermark
-	if (-not $trace) {
+
+	# The join packet still carries the two clocks (trace-level fact).
+	if ($trace) {
+		$rows = @(Read-S29TraceRows $trace.FullName @('minecraft:set_time'))
+		$join = if ($rows.Count -gt 0) { Read-S29SetTime (ConvertFrom-TraceB64 $rows[0].b64) } else { $null }
+		$joinClocks = if ($join) { @($join.clocks).Count } else { 0 }
+		Add-Check $Result 'S29: the join carries set_time with two clocks' `
+			($null -ne $join -and $joinClocks -eq 2) `
+			("clocks={0} game_time={1}" -f $joinClocks, $(if ($join) { $join.game_time } else { 'none' }))
+	} else {
 		Add-Check $Result 'S29: the join trace exists' $false 'no proxy-conn file yet'
-		return
 	}
 
-	$rows = @(Read-S29TraceRows $trace.FullName @('minecraft:set_time'))
-	$join = if ($rows.Count -gt 0) { Read-S29SetTime (ConvertFrom-TraceB64 $rows[0].b64) } else { $null }
-	$joinClocks = if ($join) { @($join.clocks).Count } else { 0 }
-	Add-Check $Result 'S29: the join carries set_time with two clocks' `
-		($null -ne $join -and $joinClocks -eq 2) `
-		("clocks={0} game_time={1}" -f $joinClocks, $(if ($join) { $join.game_time } else { 'none' }))
-	$g0 = if ($join) { [long]$join.game_time } else { 0 }
-
+	# 1) The client sees the clock move.
+	$t0 = & $readTime 's29-time-0'
 	Start-Sleep -Milliseconds $waitMs
-	$rows = @(Read-S29TraceRows $trace.FullName @('minecraft:set_time'))
-	$last = if ($rows.Count -gt 0) { Read-S29SetTime (ConvertFrom-TraceB64 $rows[-1].b64) } else { $null }
-	$g1 = if ($last) { [long]$last.game_time } else { $g0 }
-	Add-Check $Result 'S29: the world age grows on its own' `
-		($null -ne $last -and $g1 -gt $g0) ("game_time {0} -> {1}" -f $g0, $g1)
+	$t1 = & $readTime 's29-time-1'
+	Add-Check $Result 'S29: the client sees the world age grow' ($t1.game -gt $t0.game) `
+		("gameTime {0} -> {1}" -f $t0.game, $t1.game)
+	Add-Check $Result 'S29: the client sees the day clock grow (advance_time on)' ($t1.day -gt $t0.day) `
+		("dayTime {0} -> {1}" -f $t0.day, $t1.day)
 
+	# 2) /time set day moves the client's day clock to 25000.
 	$null = Invoke-TestCmd $portA (New-CommandCmd 's29-set-day' '/time set day')
-	# The client sends the command on its own tick; poll the live trace instead
-	# of trusting one fixed sleep (Шаг 37b).
-	$dayFound = $false
+	$setOk = $false
+	$t2 = $t1
 	$deadline = (Get-Date).AddSeconds(4)
-	while (-not $dayFound -and (Get-Date) -lt $deadline) {
-		foreach ($row in @(Read-S29TraceRows $trace.FullName @('minecraft:set_time'))) {
-			$packet = Read-S29SetTime (ConvertFrom-TraceB64 $row.b64)
-			foreach ($clock in @($packet.clocks)) {
-				if ([int]$clock.total_ticks -eq 25000) { $dayFound = $true; break }
-			}
-			if ($dayFound) { break }
-		}
-		if (-not $dayFound) { Start-Sleep -Milliseconds 200 }
+	while (-not $setOk -and (Get-Date) -lt $deadline) {
+		$t2 = & $readTime 's29-time-2'
+		if ($t2.day -ge 24000) { $setOk = $true } else { Start-Sleep -Milliseconds 200 }
 	}
-	Add-Check $Result 'S29: /time set day sends the 25000 clock' $dayFound ("found={0}" -f $dayFound)
+	Add-Check $Result 'S29: /time set day changes the client day clock' $setOk ("dayTime=$($t2.day)")
 
-	# /time add day: the day clock moves by another 25000, so the packet's
-	# total is at least 50000.
+	# 3) /time add day moves it by another day.
 	$null = Invoke-TestCmd $portA (New-CommandCmd 's29-add-day' '/time add day')
-	$addFound = $false
+	$addOk = $false
+	$t3 = $t2
 	$deadline = (Get-Date).AddSeconds(4)
-	while (-not $addFound -and (Get-Date) -lt $deadline) {
-		foreach ($row in @(Read-S29TraceRows $trace.FullName @('minecraft:set_time'))) {
-			$packet = Read-S29SetTime (ConvertFrom-TraceB64 $row.b64)
-			foreach ($clock in @($packet.clocks)) {
-				if ([int]$clock.total_ticks -ge 50000) { $addFound = $true; break }
-			}
-			if ($addFound) { break }
-		}
-		if (-not $addFound) { Start-Sleep -Milliseconds 200 }
+	while (-not $addOk -and (Get-Date) -lt $deadline) {
+		$t3 = & $readTime 's29-time-3'
+		if ($t3.day -ge 49000) { $addOk = $true } else { Start-Sleep -Milliseconds 200 }
 	}
-	Add-Check $Result 'S29: /time add day moves the clock by a day' $addFound ("found={0}" -f $addFound)
+	Add-Check $Result 'S29: /time add day moves the client day clock' $addOk ("dayTime=$($t3.day)")
 
-	# /time query gametime: the actor gets a `system_chat` carrying the key.
+	# 4) /time query gametime answers on the wire.
 	$null = Invoke-TestCmd $portA (New-CommandCmd 's29-query' '/time query gametime')
 	$queryFound = $false
 	$deadline = (Get-Date).AddSeconds(4)
-	while (-not $queryFound -and (Get-Date) -lt $deadline) {
+	while (-not $queryFound -and (Get-Date) -lt $deadline -and $trace) {
 		foreach ($row in @(Read-S29TraceRows $trace.FullName @('minecraft:system_chat'))) {
 			$text = [Text.Encoding]::ASCII.GetString((ConvertFrom-TraceB64 $row.b64))
 			if ($text.Contains('commands.time.query.gametime')) { $queryFound = $true; break }
@@ -6616,7 +6614,18 @@ function Invoke-S29 {
 	}
 	Add-Check $Result 'S29: /time query gametime answers' $queryFound ("found={0}" -f $queryFound)
 
-	$beforeRestart = $g1
+	# 5) Restart with advance_time = false: the day clock freezes, the world
+	#    age keeps growing, and the saved clock is not reset.
+	$configPath = Join-Path $RunDir 'server-ours.toml'
+	$configText = Get-Content -LiteralPath $configPath -Raw
+	if ($configText -match '(?m)^\s*advance_time\s*=') {
+		$configText = $configText -replace '(?m)^\s*advance_time\s*=.*$', 'advance_time = false'
+	} else {
+		$configText = $configText.TrimEnd() + "`nadvance_time = false`n"
+	}
+	Set-Content -LiteralPath $configPath -Value $configText -Encoding utf8
+
+	$beforeRestart = $t3.game
 	$null = Invoke-TestCmd $portA (New-SessionCmd 's29-leave' 'disconnect')
 	Stop-Client $nickA
 	Stop-OursServer 'graceful' 30 | Out-Null
@@ -6624,16 +6633,15 @@ function Invoke-S29 {
 	$watermark2 = Get-Date
 	$null = Start-Client $nickA $portA $watermark2
 	Start-Sleep -Milliseconds $settle
-	$trace2 = Get-FreshTrace $watermark2
-	$join2 = $null
-	if ($trace2) {
-		$rows2 = @(Read-S29TraceRows $trace2.FullName @('minecraft:set_time'))
-		if ($rows2.Count -gt 0) { $join2 = Read-S29SetTime (ConvertFrom-TraceB64 $rows2[0].b64) }
-	}
-	$g2 = if ($join2) { [long]$join2.game_time } else { -1 }
-	Add-Check $Result 'S29: the clock survives a restart (not reset to zero)' `
-		($null -ne $join2 -and $g2 -ge $beforeRestart) `
-		("before={0} after={1}" -f $beforeRestart, $g2)
+	$r0 = & $readTime 's29-time-4'
+	Start-Sleep -Milliseconds $waitMs
+	$r1 = & $readTime 's29-time-5'
+	Add-Check $Result 'S29: the client clock survives a restart (not reset)' `
+		($r0.game -ge $beforeRestart) ("before=$beforeRestart after=$($r0.game)")
+	Add-Check $Result 'S29: advance_time=false freezes the day clock' `
+		($r1.day -eq $r0.day) ("dayTime $($r0.day) -> $($r1.day)")
+	Add-Check $Result 'S29: advance_time=false keeps the world age growing' `
+		($r1.game -gt $r0.game) ("gameTime $($r0.game) -> $($r1.game)")
 	Stop-Client $nickA
 }
 
