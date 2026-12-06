@@ -1,127 +1,169 @@
 # MineRust
 
-Multithreaded reimplementation of **Minecraft: Java Edition 26.3** in Rust:
-a server that vanilla 26.3 clients can join and that reads vanilla worlds, a
-Rust client, and a launcher that verifies ownership of the game.
+**English** | [Русский](README.ru.md)
 
-> **Disclaimer**
-> Не является официальным продуктом Minecraft, не одобрен Mojang или Microsoft.
-> Not an official Minecraft product. Not approved by Mojang or Microsoft.
+A server for **Minecraft: Java Edition 26.3**, written in Rust. A vanilla 26.3
+client can join, play and edit the world; the server loads a world template you
+provide and persists world and player state.
+
+[![CI](https://github.com/tvin4/MineRust/actions/workflows/ci.yml/badge.svg)](https://github.com/tvin4/MineRust/actions/workflows/ci.yml)
+
+*Not affiliated with Mojang or Microsoft — see [Legal](#legal).*
 
 ## Status
 
-Early development. Current milestone: **M1 (handshake & status)** — see
-[docs/PROGRESS.md](docs/PROGRESS.md) for progress and
-[ARCHITECTURE.md](ARCHITECTURE.md) for the full plan (milestones M0–M10).
+Early, but a vanilla client can already join and play. Milestone **M5 is
+closed**: login, chunks from a template world, block breaking/placing, lighting,
+chat and commands, the world clock, and world/player persistence work and are
+covered by an automated live suite.
 
-## Goals
+Threading is real but modest: networking runs on a Tokio runtime, the player-data
+writer and blocking disk I/O have their own threads, and ticks go through a
+region worker pool — the template world is a single region today.
 
-1. **Accuracy**: behaviour matches vanilla, verified automatically by parity
-   tests against a vanilla server.
-2. **Speed**: ticks, world generation and networking scale across CPU cores.
+Milestone **M6 (world generation)** and the **survival core** have not started;
+see [Roadmap](#roadmap).
 
-## Layout
+## Quick start
 
-| Path | Purpose |
-|------|---------|
-| `crates/protocol/` | Packets and codecs (VarInt, NBT, chunk format), version 26.3 |
-| `crates/data/` | Registries loaded from the user's own copy of the game (not stored in this repo) |
-| `crates/world/` | Chunks, blocks, lighting, Anvil (`.mca`) read/write |
-| `crates/worldgen/` | Parallel world generation |
-| `crates/ecs/` | Entities and components |
-| `crates/sim/` | Tick logic: blocks, physics, mobs |
-| `crates/scheduler/` | Regions, thread pool, region boundaries |
-| `crates/net/` | tokio networking, packet in/out |
-| `crates/server/` | Server binary, config, commands |
-| `crates/parity/` | Comparison against the vanilla server |
-| `crates/client/` | Client: wgpu + winit (planned) |
-| `crates/launcher/` | Tauri launcher (planned) |
+Requires a stable Rust toolchain and **your own** Minecraft 26.3 installation
+(the server reads registries and tags from your client jar; none are shipped
+here).
 
-Crates are added to the workspace as their milestones start.
+```bash
+git clone https://github.com/tvin4/MineRust.git
+cd MineRust
+cargo build --release
+cp server.example.toml server.toml     # then edit the paths/version below
+cargo run --release -p server          # reads ./server.toml
+```
 
-## Building
+The minimum `server.toml` (full list in [`server.example.toml`](server.example.toml)):
 
-Requires a stable Rust toolchain.
+```toml
+listen = "0.0.0.0:25565"
+motd = "A MineRust server"
+max_players = 20
+client_jar = "path/to/minecraft-26.3-client.jar"   # your copy; required
+protocol_version = 0                                # from version.json in the jar
+version_name = "26.3"                               # from version.json in the jar
+world_dir = "path/to/a/vanilla/world/template"      # chunks to serve
+save_dir = "path/to/a/writable/save"                # optional; persists state
+```
+
+The author's development files live under `E:\MineRust-data`; treat that as one
+example of a `world_dir`/`save_dir`/report path, not a requirement — any path
+works. `light_recalc` is on by default and needs `light_report` (a JSON generated
+from your own jar by the test client); without it the server keeps the template's
+light arrays and warns once.
+
+Then launch Minecraft **26.3**, open *Multiplayer → Add Server* and connect to
+`localhost:25565`.
+
+## What works
+
+- Status/server-list ping (MOTD, version name, player count).
+- Login/join on the 26.3 protocol, configuration phase, chunk streaming.
+- Chunks and blocks served from a **world template** (terrain generation is M6).
+- Block breaking and placing: creative instant break, survival timing from
+  exported hardness, crack stages, neighbour updates.
+- Block light and sky light recalculation (BFS), persisted in the save.
+- Inventory/hotbar state, creative item slots and held-item synchronisation.
+- Chat, commands (`/gamemode`, `/tp`, `/time`, `/say`, `/help`, `/op`) and Tab
+  completion.
+- World clock: `/time set|add|query`, `advance_time`, periodic `set_time`.
+- World and player persistence: chunk-diff save and vanilla `.dat` player files.
+- Poses and movement: sneak, sprint, swim, crawl, swing animation, entity
+  streaming, teleport and chunk boundaries.
+- Stairs, trapdoors, waterlogged and fluid blocks.
+- Duplicate-login handling with the vanilla disconnect message.
+
+## Not yet / Roadmap
+
+Nothing below is implemented; it is the plan.
+
+1. **Survival core** — item drops, pickup, inventory clicks and crafting, tools
+   and durability, damage/death/respawn, hunger and food. Plan:
+   [`docs/SURVIVAL-PLAN.md`](docs/SURVIVAL-PLAN.md) (steps S1–S6).
+2. **World generation (M6.1–M6.10)** — biomes, density functions, surface
+   rules, carvers, features, structures. Plan:
+   [`docs/M6-PLAN.md`](docs/M6-PLAN.md).
+3. **Structures, then mobs.**
+
+A Rust **client** and an ownership-verifying **launcher** are described in the
+long-term architecture but are not started. They are not part of the current
+server.
+
+## Configuration
+
+All keys are documented in [`server.example.toml`](server.example.toml). The most
+important ones: `listen`, `motd`, `max_players`, `client_jar`,
+`protocol_version`, `version_name`, `world_dir`, `save_dir`, `view_distance`,
+`simulation_distance`, `light_recalc`, `light_report`, `advance_time`.
+`server.toml` is gitignored; never commit your real paths or version values.
+
+## Testing
+
+Tests are layered L0–L4 (see [`docs/TESTING.md`](docs/TESTING.md) §6 and
+[`docs/TESTING-PLAN.md`](docs/TESTING-PLAN.md)):
+
+- **L0** unit tests, formatting, clippy.
+- **L1** in-process tests (server ticks, packets, replay).
+- **L2** black-box parity against a real vanilla server and proxy.
+- **L3** real-client facts from the test-client mod.
+- **L4** manual checks (Debug World).
 
 ```bash
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+
+# Live suite (needs the owner's vanilla stand and a test client):
+pwsh tools/testclient/run-all.ps1 -Quick    # L0 + schema/golden checks
+pwsh tools/testclient/run-all.ps1 -Full     # the whole live suite
 ```
 
-CI runs the same checks on every push and pull request
-(`.github/workflows/ci.yml`).
+Repository hygiene is checked on every run and in CI:
+`pwsh tools/check-repo-hygiene.ps1` (see [`docs/REPO-AUDIT.md`](docs/REPO-AUDIT.md)).
 
-## Running the server
+## Architecture
 
-1. Copy `server.example.toml` to `server.toml` (it is gitignored) and fill in
-   the values from **your own copy of the game**: `protocol_version` and
-   `version_name` live in `version.json` inside the client jar, and
-   `client_jar` is the path to that jar (registries and tags are loaded from
-   `data/minecraft/` inside it at startup). Do not commit real values.
+The workspace is small crates (details in [`ARCHITECTURE.md`](ARCHITECTURE.md)):
 
-   ```toml
-   listen = "0.0.0.0:25565"
-   motd = "A MineRust server"
-   max_players = 20
-   client_jar = "path/to/your/client.jar"
-   protocol_version = <from your game's version.json>
-   version_name = "<from your game's version.json>"
-   save_dir = "MineRust-data/worlds/minecraft-v3"
-   ```
+| Crate | Purpose |
+|---|---|
+| `protocol` | Packets, codecs, NBT, chunk format for version 26.3 |
+| `data` | Loads registries and tags from your client jar (no data in this repo) |
+| `world` | Region (`.mca`) read/write, chunk model, light, wire encoding |
+| `worldsave` | Chunk-diff world save (`.mrchunk`) |
+| `playerdata` | Vanilla-compatible player files (`players/data/<uuid>.dat`) |
+| `net` | Tokio networking, regions, blocks, entities, commands, chat |
+| `server` | Server binary, configuration, entry point |
+| `parity` | Parity testing: proxy, trace comparison, replay |
+| `bench` | Benchmarks |
 
-   `save_dir` keeps player data across restarts (position, rotation, health,
-   food, game mode) in the vanilla layout `<save_dir>/players/data/<uuid>.dat`.
-   Use one directory per world; it must not be the world template or the
-   vanilla parity stand. Without `save_dir` the server writes nothing, warns
-   once at startup, and every join starts at the spawn with 20/20/5. The
-   default autosave is 6000 ticks (5 minutes); a quit and a graceful stop
-   always save.
+## Documentation
 
-   Block and sky light recalculation is **on by default** (`light_recalc =
-   true`): block edits relight the chunk store, so a late join and a restart
-   see the same light a connected client computed. It needs `light_report`, a
-   JSON generated from your own game jar by the test client's `lightprops`
-   command; the repository does not ship it. Without the report the server
-   warns once at startup and keeps the light arrays stored in the world
-   template. `light_recalc = false` restores the old behaviour, where only a
-   connected client relights its own copy.
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — the long-term design and milestones.
+- [`docs/PROGRESS.md`](docs/PROGRESS.md) — what is done, step by step.
+- [`docs/MECHANICS.md`](docs/MECHANICS.md) — observed vanilla behaviour and sources.
+- [`docs/DECISIONS.md`](docs/DECISIONS.md) — design decisions and their reasons.
+- [`docs/TESTING.md`](docs/TESTING.md), [`docs/TESTING-PLAN.md`](docs/TESTING-PLAN.md) — the test layers.
+- [`docs/SOURCES.md`](docs/SOURCES.md) — which facts are verified and how.
+- [`docs/SURVIVAL-PLAN.md`](docs/SURVIVAL-PLAN.md), [`docs/M6-PLAN.md`](docs/M6-PLAN.md) — the plan.
+- [`docs/REPO-AUDIT.md`](docs/REPO-AUDIT.md) — repository/file audit.
 
-2. Start the server:
+## License
 
-   ```bash
-   cargo run -p server            # uses ./server.toml
-   cargo run -p server -- --config path/to/server.toml
-   ```
-
-3. Check it in game: launch Minecraft 26.3, open **Multiplayer → Add Server**,
-   enter `localhost:25565` — the server list should show the MOTD, the version
-   name and `0/20` players.
-
-### Windows helpers
-
-- `tools\run-server.bat` — starts this server in release from the repo root
-  (`server.toml` must be filled in; without it the script prints the fields
-  and an example for `E:\MineRust-data\`).
-- `tools\run-server-vanilla.bat` — starts the official vanilla jar from
-  `E:\MineRust-data\vanilla` (port 25566) for hand comparisons; it never
-  creates or copies a world.
-- `tools\run-server-ops.bat` — like `run-server.bat`, but grants operator
-  level 2 to the players launched by `tools\run-two-clients.bat` (Alice and
-  Bob by default) through a generated `server-ops.toml`; use it to check
-  command autocomplete and Tab suggestions in a real client.
-- Live verification checklist for the tick: `docs/LIVE-CHECK-M4.1.md`.
-
-Milestone M1 covers the handshake/status flow only: the server answers server
-list pings and closes the connection on login (M2).
+[MIT](LICENSE).
 
 ## Legal
 
 - No Mojang/Microsoft code, assets or data are stored in this repository.
-- Written from observed behaviour and public protocol documentation.
-- The launcher verifies game ownership only through the official
+- Behaviour is written from observation and public protocol documentation.
+- The planned launcher would verify ownership only through the official
   Microsoft/Minecraft services; no authentication bypasses.
 
-## License
-
-[MIT](LICENSE)
+> Not an official Minecraft product. Not approved by or associated with Mojang
+> or Microsoft. The repository contains no Mojang code or assets; you need your
+> own copy of the game.
