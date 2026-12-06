@@ -24,6 +24,23 @@
 
 Всё вне Cargo workspace — Rust-код проекта и тесты не трогаются.
 
+## Каталог данных и пути
+
+Скрипты не содержат личных путей. Корень данных задаётся переменной
+окружения `MINERUST_DATA` (по умолчанию `E:\MineRust-data`); его можно
+переопределить на своей машине:
+
+```powershell
+$env:MINERUST_DATA = 'D:\MineRust-data'
+```
+
+Внутри него лежат `clients\`, `testclient-natives\`, `world-template-v3\`,
+`server.jar`, `reports\`, `golden\` и `autotests\`. Установка игры
+(`.minecraft` и ElyPrismLauncher) ищется в `$env:APPDATA`; путь к jar,
+библиотекам, ассетам и java можно задать параметрами `New-ClientLaunch.ps1`
+(`-VersionJson`, `-LibrariesRoot`, `-ClientJar`, `-AssetsRoot`, `-JavaExe`,
+`-ClientsRoot`, `-NativesRoot`).
+
 ## Источники фактов (проверены запуском 14.11.2026)
 
 - **Java**: `java-runtime-epsilon` (Microsoft OpenJDK 25.0.1) из

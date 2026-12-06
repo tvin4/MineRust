@@ -21,6 +21,8 @@ param(
 	[int]$TimeoutSec = 3600,
 	[switch]$SkipCargo
 )
+if (-not $env:MINERUST_DATA) { $env:MINERUST_DATA = 'E:\MineRust-data' }
+
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = 'E:\projects\MineRust'
@@ -34,12 +36,12 @@ if (-not $RunDir) {
 	# -Resume without an explicit -RunDir continues the newest run that has a
 	# state file; otherwise start a fresh timestamped directory (Шаг 37f).
 	if ($Resume) {
-		$latest = Get-ChildItem 'E:\MineRust-data\autotests\run-all' -Directory -ErrorAction SilentlyContinue |
+		$latest = Get-ChildItem "$env:MINERUST_DATA\autotests\run-all" -Directory -ErrorAction SilentlyContinue |
 			Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'run-all-state.json') } |
 			Sort-Object LastWriteTime -Descending | Select-Object -First 1
 		if ($latest) { $RunDir = $latest.FullName }
 	}
-	if (-not $RunDir) { $RunDir = Join-Path 'E:\MineRust-data\autotests\run-all' (Get-Date -Format 'yyyy-MM-dd_HHmmss') }
+	if (-not $RunDir) { $RunDir = Join-Path "$env:MINERUST_DATA\autotests\run-all" (Get-Date -Format 'yyyy-MM-dd_HHmmss') }
 }
 New-Item -ItemType Directory -Path $RunDir -Force | Out-Null
 $script:runStartedAt = Get-Date
@@ -112,15 +114,15 @@ function Stop-ProjectProcesses {
 
 # Golden hit/miss for the recorded baselines (no client needed).
 function Get-GoldenStatus {
-	$goldenDir = 'E:\MineRust-data\golden'
+	$goldenDir = "$env:MINERUST_DATA\golden"
 	$out = [System.Collections.ArrayList]@()
 	foreach ($entry in Get-ScenarioObjects -ScenarioDir (Join-Path $here 'scenarios')) {
 		if ($entry.Error) { continue }
 		$id = [string]$entry.Cfg.id
 		if (-not (Test-GoldenCapable $id)) { continue }
-		$key = Get-GoldenKey -ScenarioPath $entry.File -ServerJar 'E:\MineRust-data\server.jar' `
-			-WorldDir 'E:\MineRust-data\world-template-v3' -ServerProperties 'E:\MineRust-data\vanilla\server.properties' `
-			-GameRulesPath 'E:\MineRust-data\world-template-v3\data\minecraft\game_rules.dat'
+		$key = Get-GoldenKey -ScenarioPath $entry.File -ServerJar "$env:MINERUST_DATA\server.jar" `
+			-WorldDir "$env:MINERUST_DATA\world-template-v3" -ServerProperties "$env:MINERUST_DATA\vanilla\server.properties" `
+			-GameRulesPath "$env:MINERUST_DATA\world-template-v3\data\minecraft\game_rules.dat"
 		$path = Get-GoldenPath -GoldenDir $goldenDir -ScenarioId $id -Key $key.key
 		$hit = Test-Path (Join-Path $path 'meta.json')
 		$out.Add([PSCustomObject]@{ id = $id; key = $key.key; hit = $hit; path = $path }) | Out-Null
@@ -260,7 +262,7 @@ try {
 			Add-StepResult "golden $($g.id)" $status $reason 0
 		}
 		# Bot replay: find the recorded vanilla traces ourselves (Шаг 38a.3).
-		$replayRoot = 'E:\MineRust-data\autotests'
+		$replayRoot = "$env:MINERUST_DATA\autotests"
 		$findTrace = {
 			param([string]$Needle)
 			$hit = Get-ChildItem $replayRoot -Recurse -Filter 'proxy-conn-1.jsonl' -ErrorAction SilentlyContinue |
@@ -275,7 +277,7 @@ try {
 		if ($s26bTrace -or $s22Trace) {
 			Invoke-Step 'bot replay' 'cargo' @('test', '-p', 'parity', '--test', 'replay_bot', '--', '--ignored') | Out-Null
 		} else {
-			Add-StepResult 'bot replay' 'SKIP' 'no recorded vanilla s26b/s22 trace under E:\MineRust-data\autotests' 0
+			Add-StepResult 'bot replay' 'SKIP' 'no recorded vanilla s26b/s22 trace under $env:MINERUST_DATA\autotests' 0
 		}
 		$ids = if ($Scenarios.Count -gt 0) { $Scenarios } else {
 			@('s1', 's1b', 's2', 's3', 's5', 's7', 's9', 's10', 's11', 's12', 's14', 's19', 's20', 's13', 's15', 's16a', 's16b', 's17', 's18', 's21-l2', 's21-time', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29')
@@ -311,15 +313,15 @@ try {
 				's24-tab' { @('-OursOps', 'TabA', '-VanillaOpsLevel', '2', '-VanillaOpsPlayer', 'TabA') }
 				's29' { @('-OursOps', 'ClockA') }
 				's7' { $gameMode = 0; @() }
-				's12' { $gameMode = 0; @('-HardnessReport', 'E:\MineRust-data\reports\hardness.json') }
-				's14' { $gameMode = 0; @('-HardnessReport', 'E:\MineRust-data\reports\hardness.json') }
+				's12' { $gameMode = 0; @('-HardnessReport', "$env:MINERUST_DATA\reports\hardness.json") }
+				's14' { $gameMode = 0; @('-HardnessReport', "$env:MINERUST_DATA\reports\hardness.json") }
 				default { @() }
 			}
 			$base = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner,
 				'-Target', 'ours', '-Scenarios', $id, '-Release',
 				'-RunDir', $childDir, '-OursSaveDir', (Join-Path $childDir 'save'),
 				'-OursGameMode', "$gameMode", '-OursLightRecalc',
-				'-OursLightReport', 'E:\MineRust-data\reports\lightprops.json')
+				'-OursLightReport', "$env:MINERUST_DATA\reports\lightprops.json")
 			$childArgs = $base + $extra
 			# Run the child with the call operator so $LASTEXITCODE is reliable.
 			# Start-Process -PassThru returns an *empty* ExitCode under Windows

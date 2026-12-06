@@ -1,7 +1,8 @@
 @echo off
+if not defined MINERUST_DATA set "MINERUST_DATA=E:\MineRust-data"
 rem MineRust testclient, stage A: launches one vanilla 26.3 client.
 rem Usage: client.bat <nick> [address]
-rem   nick     - offline player name (its own gameDir under E:\MineRust-data\clients)
+rem   nick     - offline player name (its own gameDir under %MINERUST_DATA%\clients)
 rem   address  - server to auto-connect (default 127.0.0.1:25565)
 rem
 rem Heap: -Xms512M -Xmx2048M (owner's rule). Token is a stub; the client is

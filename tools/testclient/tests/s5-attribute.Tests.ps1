@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 
 # Parses run-scenario.ps1 and exercises its pure S5 trace helpers against the
-# byte payloads recorded in real runs. Nothing here touches E:\MineRust-data;
+# byte payloads recorded in real runs. Nothing here touches $env:MINERUST_DATA;
 # payloads are inlined as the hex strings the traces contain.
 $runnerPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'run-scenario.ps1'
 $tokens = $null
@@ -20,6 +20,8 @@ Invoke-Expression $source.Substring($start, $end - $start)
 
 function New-Attribute {
 	param([int]$Seq, [string]$Hex, [bool]$Sprint)
+if (-not $env:MINERUST_DATA) { $env:MINERUST_DATA = 'E:\MineRust-data' }
+
 	[PSCustomObject]@{ seq = $Seq; hex = $Hex; sprint = $Sprint }
 }
 

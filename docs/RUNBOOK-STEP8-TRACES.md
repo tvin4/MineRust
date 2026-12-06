@@ -18,7 +18,7 @@ B** — второй клиент, который смотрит на игрок
 (максимальная глубина, 5 блоков воды).
 
 Замечание: в `blocks.json` вода — id состояний 89..104 (свойство `level`).
-Скрипт проверки: `C:\Users\Tvinch\AppData\Local\Temp\opencode\verify_water_depth.py`
+Скрипт проверки: `verify_water_depth.py` (временный скрипт вне репозитория)
 (раскладка ячеек — по `crates/protocol/src/packets/chunk_payload.rs`).
 
 ## 1. Что нужно на диске

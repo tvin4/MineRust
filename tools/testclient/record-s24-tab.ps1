@@ -8,13 +8,13 @@
     packets, so the server-side autocomplete could not be written without a
     guess. This script prepares exactly that recording:
 
-      1. fresh copy of world template v3 into E:\MineRust-data\vanilla\world;
+      1. fresh copy of world template v3 into $env:MINERUST_DATA\vanilla\world;
       2. server.properties check (survival, force-gamemode, compression off,
          online-mode false, max-tick-time -1, port 25566);
       3. ops.json grants the recording player operator level 2 (survival
          commands such as /gamemode and /time need it);
       4. vanilla server on 25566 + mcproxy on 25565 with --out into a fresh
-         E:\MineRust-data\autotests\<date>_s24-tab-vanilla-step28-r1\mcproxy;
+         $env:MINERUST_DATA\autotests\<date>_s24-tab-vanilla-step28-r1\mcproxy;
       5. launches the mod-free client through tools\testclient\client.bat;
       6. prints the exact Tab sequence and waits for Enter;
       7. save-all flush + stop the vanilla, stop the proxy;
@@ -31,7 +31,7 @@
 
 .PARAMETER OutDir
     Trace folder. Defaults to a fresh timestamped folder under
-    E:\MineRust-data\autotests.
+    $env:MINERUST_DATA\autotests.
 
 .PARAMETER DryRun
     Checks paths and server.properties, prints the Tab sequence, starts nothing
@@ -48,21 +48,23 @@ param(
     [string]$OutDir = '',
     [switch]$DryRun
 )
+if (-not $env:MINERUST_DATA) { $env:MINERUST_DATA = 'E:\MineRust-data' }
+
 
 $ErrorActionPreference = 'Stop'
 
 # --- paths ------------------------------------------------------------------
 $repo             = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $testclient       = Join-Path $repo 'tools\testclient'
-$vanillaDir       = 'E:\MineRust-data\vanilla'
+$vanillaDir       = "$env:MINERUST_DATA\vanilla"
 $worldDir         = Join-Path $vanillaDir 'world'
-$templateDir      = 'E:\MineRust-data\world-template-v3'
-$serverJar        = 'E:\MineRust-data\server.jar'
+$templateDir      = "$env:MINERUST_DATA\world-template-v3"
+$serverJar        = "$env:MINERUST_DATA\server.jar"
 $propsPath        = Join-Path $vanillaDir 'server.properties'
 $opsPath          = Join-Path $vanillaDir 'ops.json'
 if (-not $OutDir) {
     $stamp = (Get-Date).ToString('yyyy-MM-dd')
-    $OutDir = "E:\MineRust-data\autotests\${stamp}_s24-tab-vanilla-step28-r1"
+    $OutDir = "$env:MINERUST_DATA\autotests\${stamp}_s24-tab-vanilla-step28-r1"
 }
 $proxyOut         = Join-Path $OutDir 'mcproxy'
 $clientBat        = Join-Path $testclient 'client.bat'

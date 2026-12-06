@@ -2,11 +2,12 @@
 #
 # Dot-source this file. Everything here is test-side only: control-socket
 # calls, trace parsing of mcproxy JSONL, vanilla-log and RCON helpers.
-# Packet names/ids in traces come from E:\MineRust-data\reports\packets.json
+# Packet names/ids in traces come from $env:MINERUST_DATA\reports\packets.json
 # (serverbound: player_input=43, player_action=41, punch=46;
 #  clientbound: swing_animation=123, player_rotation=74, player_position=73).
 
 $ErrorActionPreference = 'Stop'
+if (-not $env:MINERUST_DATA) { $env:MINERUST_DATA = 'E:\MineRust-data' }
 
 # --- control socket --------------------------------------------------------
 
@@ -15,6 +16,7 @@ $ErrorActionPreference = 'Stop'
 # request per connection).
 function Invoke-TestCmd {
 	param([int]$Port, [string]$Json, [int]$TimeoutMs = 32000)
+
 	$client = New-Object System.Net.Sockets.TcpClient
 	$client.Connect('127.0.0.1', $Port)
 	try {

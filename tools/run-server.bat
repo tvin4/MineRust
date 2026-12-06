@@ -1,4 +1,5 @@
 @echo off
+if not defined MINERUST_DATA set "MINERUST_DATA=E:\MineRust-data"
 setlocal
 rem Start the MineRust server from the repository root.
 rem ASCII only: keep this file readable under any console code page.
@@ -11,16 +12,16 @@ if not exist "server.toml" (
     echo   %CD%
     echo.
     echo Copy server.example.toml to server.toml and fill in the paths from
-    echo YOUR copy of the game. Example for a E:\MineRust-data install:
+    echo YOUR copy of the game. Example for a %MINERUST_DATA% install:
     echo.
     echo   listen = "0.0.0.0:25565"
-    echo   client_jar = "E:\MineRust-data\client.jar"
-    echo   packets_report = "E:\MineRust-data\reports\packets.json"
-    echo   registries_report = "E:\MineRust-data\reports\registries.json"
-    echo   blocks_report = "E:\MineRust-data\reports\blocks.json"
-    echo   world_dir = "E:\MineRust-data\world-template"
-    echo   vanilla_server_jar = "E:\MineRust-data\server.jar"
-    echo   vanilla_server_dir = "E:\MineRust-data\vanilla"
+    echo   client_jar = "%MINERUST_DATA%\client.jar"
+    echo   packets_report = "%MINERUST_DATA%\reports\packets.json"
+    echo   registries_report = "%MINERUST_DATA%\reports\registries.json"
+    echo   blocks_report = "%MINERUST_DATA%\reports\blocks.json"
+    echo   world_dir = "%MINERUST_DATA%\world-template"
+    echo   vanilla_server_jar = "%MINERUST_DATA%\server.jar"
+    echo   vanilla_server_dir = "%MINERUST_DATA%\vanilla"
     echo.
     echo The reports are produced from the client jar by
     echo tools\generate-reports.ps1. See server.example.toml for every field.

@@ -16,16 +16,17 @@ param(
     # natives dirs; the offline UUID still comes from Nick alone, so both
     # clients log in as the same player.
     [string]$Instance = '',
-    # Base dir for per-client game dirs (clients/... is gitignored).
-    [string]$ClientsRoot = 'E:\MineRust-data\clients',
+    # Base dir for per-client game dirs (clients/... is gitignored). The
+    # default data root is %MINERUST_DATA%, falling back to E:\MineRust-data.
+    [string]$ClientsRoot = "$(if ($env:MINERUST_DATA) { $env:MINERUST_DATA } else { 'E:\MineRust-data' })\clients",
     # Scratch dir for extracted natives (E: - the C: drive is tight).
-    [string]$NativesRoot = 'E:\MineRust-data\testclient-natives',
+    [string]$NativesRoot = "$(if ($env:MINERUST_DATA) { $env:MINERUST_DATA } else { 'E:\MineRust-data' })\testclient-natives",
     # Where version.json + the client jar live (owner's game installation).
-    [string]$VersionJson = 'C:\Users\Tvinch\AppData\Roaming\.minecraft\versions\26.3\26.3.json',
-    [string]$LibrariesRoot = 'C:\Users\Tvinch\AppData\Roaming\ElyPrismLauncher\libraries',
-    [string]$ClientJar = 'C:\Users\Tvinch\AppData\Roaming\ElyPrismLauncher\libraries\com\mojang\minecraft\26.3\minecraft-26.3-client.jar',
-    [string]$AssetsRoot = 'C:\Users\Tvinch\AppData\Roaming\ElyPrismLauncher\assets',
-    [string]$JavaExe = 'C:\Users\Tvinch\AppData\Roaming\ElyPrismLauncher\java\java-runtime-epsilon\bin\java.exe'
+    [string]$VersionJson = "$env:APPDATA\.minecraft\versions\26.3\26.3.json",
+    [string]$LibrariesRoot = "$env:APPDATA\ElyPrismLauncher\libraries",
+    [string]$ClientJar = "$env:APPDATA\ElyPrismLauncher\libraries\com\mojang\minecraft\26.3\minecraft-26.3-client.jar",
+    [string]$AssetsRoot = "$env:APPDATA\ElyPrismLauncher\assets",
+    [string]$JavaExe = "$env:APPDATA\ElyPrismLauncher\java\java-runtime-epsilon\bin\java.exe"
 )
 
 $ErrorActionPreference = 'Stop'

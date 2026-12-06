@@ -3,7 +3,7 @@
 #
 # A golden baseline is the vanilla run's own sample artifact (the per-case
 # facts the scenarios already write) plus metadata. It lives outside the
-# repository, in E:\MineRust-data\golden by default, and is keyed by the
+# repository, in $env:MINERUST_DATA\golden by default, and is keyed by the
 # inputs that can change the observed world:
 #
 #   SHA-256( scenario file | server.jar | level.dat | settings profile )
@@ -42,6 +42,8 @@ $script:GoldenScenarios = @('s17', 's22', 's26b', 's24-tab')
 
 function Test-GoldenCapable {
 	param([string]$ScenarioId)
+if (-not $env:MINERUST_DATA) { $env:MINERUST_DATA = 'E:\MineRust-data' }
+
 	return ($script:GoldenScenarios -contains [string]$ScenarioId)
 }
 

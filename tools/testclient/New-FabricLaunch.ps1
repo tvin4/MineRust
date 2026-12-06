@@ -5,7 +5,7 @@
 # KnotClient main class and the mod jars in <gameDir>/mods.
 #
 # Everything is downloaded from official Fabric/Mojang servers only and
-# cached under -FabricLibsRoot (default E:\MineRust-data\testclient-libs).
+# cached under -FabricLibsRoot (default $env:MINERUST_DATA\testclient-libs).
 # Dot-sourceable: returns a hashtable like New-ClientLaunch.ps1.
 [CmdletBinding()]
 param(
@@ -27,12 +27,14 @@ param(
     [string]$MetaBase = 'https://meta.fabricmc.net/v2',
     [string]$FabricMaven = 'https://maven.fabricmc.net',
     # Cache for the Fabric loader/libraries (E: - the C: drive is tight).
-    [string]$FabricLibsRoot = 'E:\MineRust-data\testclient-libs',
+    [string]$FabricLibsRoot = "$(if ($env:MINERUST_DATA) { $env:MINERUST_DATA } else { 'E:\MineRust-data' })\testclient-libs",
     # Base dir for per-client game dirs, forwarded to New-ClientLaunch.ps1.
-    [string]$ClientsRoot = 'E:\MineRust-data\clients',
+    [string]$ClientsRoot = "$(if ($env:MINERUST_DATA) { $env:MINERUST_DATA } else { 'E:\MineRust-data' })\clients",
     # Built mod jar to install into <gameDir>/mods.
     [string]$ModJar = (Join-Path $PSScriptRoot 'mod\build\libs\testclient-mod-0.1.0.jar')
 )
+if (-not $env:MINERUST_DATA) { $env:MINERUST_DATA = 'E:\MineRust-data' }
+
 $ErrorActionPreference = 'Stop'
 
 # --- vanilla launch data (manifest, cache, natives - all already verified) --

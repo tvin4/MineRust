@@ -14,6 +14,8 @@ param(
 	[string]$Crate,
 	[switch]$Json
 )
+if (-not $env:MINERUST_DATA) { $env:MINERUST_DATA = 'E:\MineRust-data' }
+
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -21,7 +23,7 @@ $allow = Join-Path $PSScriptRoot 'deslop-allow.json'
 
 $exe = $env:DESLOP_PLEASE
 if (-not $exe) {
-	$local = 'E:\MineRust-data\deslop\bin\deslop-please.exe'
+	$local = "$env:MINERUST_DATA\deslop\bin\deslop-please.exe"
 	if (Test-Path $local) {
 		$exe = $local
 	}

@@ -1,7 +1,7 @@
 ﻿# tools/testclient - scenario orchestrator (stage V).
 #
 # Runs the visibility scenarios S1-S7 against the vanilla test stand:
-# vanilla server (E:\MineRust-data\vanilla; RCON 25575 for existing scenarios) behind mcproxy
+# vanilla server ($env:MINERUST_DATA\vanilla; RCON 25575 for existing scenarios) behind mcproxy
 # (127.0.0.1:25565 -> 25566, traces in <runDir>\mcproxy) with Fabric test
 # clients launched already connected (quickPlay; the mod's `connect` is
 # blocked, see README). Scenarios never reconnect inside one client
@@ -82,7 +82,7 @@ param(
 	# it instead of needing a second vanilla stand. -RefreshGolden overwrites an
 	# existing baseline (on an ours run it first produces one with a vanilla
 	# sub-run). -OursOnly skips the golden step entirely for a fast ours loop.
-	[string]$GoldenDir = 'E:\MineRust-data\golden',
+	[string]$GoldenDir = "$(if ($env:MINERUST_DATA) { $env:MINERUST_DATA } else { 'E:\MineRust-data' })\golden",
 	[switch]$RefreshGolden,
 	[switch]$OursOnly,
 	# Restrict the golden comparison to these case names (empty = all).
@@ -103,6 +103,8 @@ param(
 	# it reports Done (random ticks off, no mob spawning, immediate respawn).
 	[switch]$VanillaGamerules
 )
+if (-not $env:MINERUST_DATA) { $env:MINERUST_DATA = 'E:\MineRust-data' }
+
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $here 'scenario-lib.ps1')
@@ -111,12 +113,12 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $script:repoRoot = 'E:\projects\MineRust'
 
 # --- paths -----------------------------------------------------------------
-$vanillaDir = 'E:\MineRust-data\vanilla'
-$templateWorldDir = 'E:\MineRust-data\world-template-v3'
+$vanillaDir = "$env:MINERUST_DATA\vanilla"
+$templateWorldDir = "$env:MINERUST_DATA\world-template-v3"
 $script:activeWorldDir = $null
-$serverJar = 'E:\MineRust-data\server.jar'
+$serverJar = "$env:MINERUST_DATA\server.jar"
 # Step 24c: name + properties -> state id for the expected placement results.
-$blocksReportPath = 'E:\MineRust-data\reports\blocks.json'
+$blocksReportPath = "$env:MINERUST_DATA\reports\blocks.json"
 $buildProfile = if ($Release) { 'release' } else { 'debug' }
 $mcproxyExe = "E:\projects\MineRust\target\$buildProfile\mcproxy.exe"
 # Шаг 27a: packet field decoder used instead of hand-decoding trace bytes.
@@ -128,7 +130,7 @@ $script:traceDumpExe = $traceDumpExe
 $serverExe = "E:\projects\MineRust\target\$buildProfile\server.exe"
 $repoServerToml = 'E:\projects\MineRust\server.toml'
 $isVanilla = ($Target -eq 'vanilla')
-if (-not $RunDir) { $RunDir = Join-Path 'E:\MineRust-data\autotests' (Get-Date -Format 'yyyy-MM-dd_HHmm') }
+if (-not $RunDir) { $RunDir = Join-Path "$env:MINERUST_DATA\autotests" (Get-Date -Format 'yyyy-MM-dd_HHmm') }
 # Шаг 36a.3: test output must not land inside the repository.
 Assert-WriteOutsideRepo $RunDir 'RunDir'
 if ($GoldenDir) { Assert-WriteOutsideRepo $GoldenDir 'GoldenDir' }
@@ -5525,7 +5527,7 @@ function Invoke-S15 {
 }
 
 # --- S19-S21 (Шаг 25.0): chat, join/leave and commands ----------------------
-# The packet names come from E:\MineRust-data\reports\packets.json; the byte
+# The packet names come from $env:MINERUST_DATA\reports\packets.json; the byte
 # layouts are never guessed here, the artifact keeps the raw hex per row and
 # the docs table is built from that hex.
 

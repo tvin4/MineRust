@@ -29,11 +29,11 @@ param(
 	# Check the environment and print the plan without starting a stand or a client.
 	[switch]$DryRun,
 	[string]$RunDir = '',
-	[string]$GoldenDir = 'E:\MineRust-data\golden',
+	[string]$GoldenDir = "$(if ($env:MINERUST_DATA) { $env:MINERUST_DATA } else { 'E:\MineRust-data' })\golden",
 	# The light-probe cells (seven named points). Defaults to the committed file.
 	[string]$LightPoints = '',
 	# The block-state light-property report written by the in-world client.
-	[string]$LightPropsPath = 'E:\MineRust-data\reports\lightprops.json',
+	[string]$LightPropsPath = "$(if ($env:MINERUST_DATA) { $env:MINERUST_DATA } else { 'E:\MineRust-data' })\reports\lightprops.json",
 	# Per-step timeout. The full ours run (with the golden producer) is the
 	# longest step, so the default leaves room for two vanilla runs.
 	[int]$StepTimeoutSec = 3600,
@@ -47,6 +47,8 @@ param(
 	[switch]$SkipLight,
 	[switch]$SkipReplay
 )
+if (-not $env:MINERUST_DATA) { $env:MINERUST_DATA = 'E:\MineRust-data' }
+
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = Split-Path -Parent (Split-Path -Parent $here)
@@ -55,24 +57,24 @@ $runner = Join-Path $here 'run-scenario.ps1'
 . (Join-Path $here 'golden.ps1')
 
 # --- paths -----------------------------------------------------------------
-$vanillaDir = 'E:\MineRust-data\vanilla'
-$templateWorldDir = 'E:\MineRust-data\world-template-v3'
-$serverJar = 'E:\MineRust-data\server.jar'
-$reportsDir = 'E:\MineRust-data\reports'
+$vanillaDir = "$env:MINERUST_DATA\vanilla"
+$templateWorldDir = "$env:MINERUST_DATA\world-template-v3"
+$serverJar = "$env:MINERUST_DATA\server.jar"
+$reportsDir = "$env:MINERUST_DATA\reports"
 $buildProfile = 'debug'
 $serverExe = Join-Path $repo "target\$buildProfile\server.exe"
 $mcproxyExe = Join-Path $repo "target\$buildProfile\mcproxy.exe"
 $traceDumpExe = Join-Path $repo "target\$buildProfile\trace-dump.exe"
 $replayBotExe = Join-Path $repo "target\$buildProfile\replay-bot.exe"
 $modJar = Join-Path $here 'mod\build\libs\testclient-mod-0.1.0.jar'
-$gradleBat = 'E:\MineRust-data\gradle-dist\gradle-9.9.1\bin\gradle.bat'
+$gradleBat = "$env:MINERUST_DATA\gradle-dist\gradle-9.9.1\bin\gradle.bat"
 $vanillaProps = Join-Path $vanillaDir 'server.properties'
 $controlPorts = @(25571, 25572, 25573, 25574, 25575, 25576, 25577, 25578, 25579, 25580, 25581)
 $standPorts = @(25565, 25566, 25575)
 # Recordings the replay step reads (the owner's files, never committed).
 $replayTraces = [ordered]@{
-	s22  = 'E:\MineRust-data\autotests\step26a-vanilla-s22-r4\mcproxy\proxy-conn-1.jsonl'
-	s26b = 'E:\MineRust-data\autotests\2026-11-30_s26b-vanilla-r5\mcproxy\proxy-conn-1.jsonl'
+	s22  = "$env:MINERUST_DATA\autotests\step26a-vanilla-s22-r4\mcproxy\proxy-conn-1.jsonl"
+	s26b = "$env:MINERUST_DATA\autotests\2026-11-30_s26b-vanilla-r5\mcproxy\proxy-conn-1.jsonl"
 }
 $replayMaxUses = @{ s22 = 15; s26b = 10 }
 $lightPointNames = @(
@@ -81,7 +83,7 @@ $lightPointNames = @(
 )
 
 if (-not $RunDir) {
-	$RunDir = Join-Path 'E:\MineRust-data\autotests' ((Get-Date -Format 'yyyy-MM-dd_HHmm') + '_step30-live')
+	$RunDir = Join-Path "$env:MINERUST_DATA\autotests" ((Get-Date -Format 'yyyy-MM-dd_HHmm') + '_step30-live')
 }
 New-Item -ItemType Directory -Path $RunDir -Force | Out-Null
 if (-not $LightPoints) { $LightPoints = Join-Path $here 'step30-light-points.json' }
@@ -283,7 +285,7 @@ function Test-Preconditions {
 			Push-Location (Join-Path $here 'mod')
 			try {
 				$previousHome = $env:GRADLE_USER_HOME
-				$env:GRADLE_USER_HOME = 'E:\MineRust-data\gradle-home'
+				$env:GRADLE_USER_HOME = "$env:MINERUST_DATA\gradle-home"
 				& $gradleBat --offline build
 				if ($LASTEXITCODE -ne 0) { $errors.Add('mod gradle build failed') }
 			} finally {

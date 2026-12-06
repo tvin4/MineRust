@@ -8,7 +8,7 @@
 #
 # The extraction itself is the Rust example `parity/examples/light_fixture.rs`
 # (the trace decoder lives there); this script only points it at the default
-# recordings under E:\MineRust-data. Nothing here is game data for the repo:
+# recordings under $env:MINERUST_DATA. Nothing here is game data for the repo:
 # the vanilla traces stay the owner's files and are never committed.
 #
 # Usage:
@@ -21,12 +21,14 @@ param(
 	[string]$Out = '',
 	[string[]]$Trace = @()
 )
+if (-not $env:MINERUST_DATA) { $env:MINERUST_DATA = 'E:\MineRust-data' }
+
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 if (-not $Out) { $Out = Join-Path $repo 'crates\parity\tests\fixtures\light_masks.json' }
 if ($Trace.Count -eq 0) {
 	$Trace = @(
-		'E:\MineRust-data\autotests\step26a-vanilla-s22-r4\mcproxy\proxy-conn-1.jsonl'
+		"$env:MINERUST_DATA\autotests\step26a-vanilla-s22-r4\mcproxy\proxy-conn-1.jsonl"
 	)
 }
 foreach ($path in $Trace) {
