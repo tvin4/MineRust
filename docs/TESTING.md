@@ -639,7 +639,7 @@ clear погодного `game_event` нет. Смена погоды (`/weather
 | установка блоков | s17 | да | — | |
 | ступеньки/люки | s26b | да | — | |
 | чат/вход/выход | s19, s20 | да | — | добавлены |
-| команды | s21-l2 | да | — | l4/nonop — отдельно |
+| команды | s21-l2, s21-time | да | — | s21-time — ключи/аргументы `/time` (38b.2); l4/nonop — отдельно |
 | подсказки | s24-tab | да | — | |
 | телепорт/чанки | s22 | да | — | |
 | свет block/sky | s27a, s27b | да | — | `step30-light` — нужен `-LightPoints` |
@@ -702,3 +702,23 @@ long, запись не переносится через границу long (�
 **S28-трейс:** сценария S28 в `run-scenario.ps1` нет; формула снята инструментом
 из файлов мира (трейс для ванильного мира не нужен). Гипотеза «~190×190 шаг 2»
 подтверждена измерением: 190 строк × 189 столбцов, шаг 2.
+
+## 14. Ответы команды `/time` (Шаг 38b.2)
+
+Сценарий `tools/testclient/scenarios/s21-time.json` (op level 2) прогнан на
+ванильном 26.3 и на нашем сервере; компоненты `system_chat` сняты из трейсов
+(`mcproxy/proxy-conn-*.jsonl`) и совпали **побайтно** (кроме зависящего от
+прогона числа тиков):
+
+| команда | ключ | аргументы (`with`) |
+|---|---|---|
+| `/time set day` | `commands.time.set.time_marker` | `["minecraft:overworld","minecraft:day"]` |
+| `/time set <число>` | `commands.time.set.absolute` | `[{"":"minecraft:overworld"},{"":<тики>}]` |
+| `/time add <число>` | `commands.time.set.absolute` | `[{"":"minecraft:overworld"},{"":<абс. тики>}]` |
+| `/time add 1 day` (лишний токен) | `command.unknown.argument` | — (красная обёртка) |
+| `/time query gametime` | `commands.time.query.gametime` | `[<int>]` |
+| `/time query daytime` (нет ресурса) | `argument.resource.not_found` | `["minecraft:daytime","minecraft:timeline"]` |
+
+Ошибки приходят в обёртке `{color:"red",extra:[<translate>],text:""}` и второй
+строкой — контекст `command.context.here`. Раньше наш `/time add` отвечал
+`commands.time.added` с дельтой и принимал лишний токен; исправлено.
