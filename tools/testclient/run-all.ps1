@@ -184,7 +184,7 @@ if ($DryRun) {
 	# Шаг 37f: print the plan and the preconditions without running anything.
 	$planned = if ($Full) {
 		$ids = if ($Scenarios.Count -gt 0) { $Scenarios } else {
-			@('s13', 's15', 's16a', 's16b', 's17', 's18', 's21-l2', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29')
+			@('s1', 's1b', 's2', 's3', 's5', 's7', 's9', 's10', 's11', 's12', 's14', 's19', 's20', 's13', 's15', 's16a', 's16b', 's17', 's18', 's21-l2', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29')
 		}
 		@('L0 cargo fmt/clippy/test', 'build release server/parity', 'golden hit audit', 'bot replay') + ($ids | ForEach-Object { "scenario $_" })
 	} else {
@@ -257,13 +257,26 @@ try {
 			$reason = if ($g.hit) { "golden hit $($g.key.Substring(0,12))" } else { "golden miss (needs a live run); key $($g.key.Substring(0,12))" }
 			Add-StepResult "golden $($g.id)" $status $reason 0
 		}
-		if ($env:MINERUST_REPLAY_S26B) {
+		# Bot replay: find the recorded vanilla traces ourselves (Шаг 38a.3).
+		$replayRoot = 'E:\MineRust-data\autotests'
+		$findTrace = {
+			param([string]$Needle)
+			$hit = Get-ChildItem $replayRoot -Recurse -Filter 'proxy-conn-1.jsonl' -ErrorAction SilentlyContinue |
+				Where-Object { $_.FullName -match $Needle } |
+				Sort-Object LastWriteTime -Descending | Select-Object -First 1
+			if ($hit) { $hit.FullName } else { $null }
+		}
+		$s26bTrace = if ($env:MINERUST_REPLAY_S26B) { $env:MINERUST_REPLAY_S26B } else { & $findTrace 's26b.*vanilla' }
+		$s22Trace = if ($env:MINERUST_REPLAY_S22) { $env:MINERUST_REPLAY_S22 } else { & $findTrace 'vanilla.*s22' }
+		if ($s26bTrace) { $env:MINERUST_REPLAY_S26B = $s26bTrace } else { Remove-Item Env:MINERUST_REPLAY_S26B -ErrorAction SilentlyContinue }
+		if ($s22Trace) { $env:MINERUST_REPLAY_S22 = $s22Trace } else { Remove-Item Env:MINERUST_REPLAY_S22 -ErrorAction SilentlyContinue }
+		if ($s26bTrace -or $s22Trace) {
 			Invoke-Step 'bot replay' 'cargo' @('test', '-p', 'parity', '--test', 'replay_bot', '--', '--ignored') | Out-Null
 		} else {
-			Add-StepResult 'bot replay' 'SKIP' 'set MINERUST_REPLAY_S26B to a recorded trace to run it' 0
+			Add-StepResult 'bot replay' 'SKIP' 'no recorded vanilla s26b/s22 trace under E:\MineRust-data\autotests' 0
 		}
 		$ids = if ($Scenarios.Count -gt 0) { $Scenarios } else {
-			@('s13', 's15', 's16a', 's16b', 's17', 's18', 's21-l2', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29')
+			@('s1', 's1b', 's2', 's3', 's5', 's7', 's9', 's10', 's11', 's12', 's14', 's19', 's20', 's13', 's15', 's16a', 's16b', 's17', 's18', 's21-l2', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29')
 		}
 		$known = @(Get-ScenarioObjects -ScenarioDir (Join-Path $here 'scenarios') |
 			Where-Object { $_.Cfg } | ForEach-Object { [string]$_.Cfg.id })
@@ -298,6 +311,8 @@ try {
 				's22' { @('-OursOps', 'TpA', '-VanillaOpsLevel', '2', '-VanillaOpsPlayer', 'TpA') }
 				's24-tab' { @('-OursOps', 'TabA', '-VanillaOpsLevel', '2', '-VanillaOpsPlayer', 'TabA') }
 				's29' { @('-OursOps', 'ClockA') }
+				's12' { @('-HardnessReport', 'E:\MineRust-data\reports\hardness.json') }
+				's14' { @('-HardnessReport', 'E:\MineRust-data\reports\hardness.json') }
 				default { @() }
 			}
 			$childArgs = $base + $extra
