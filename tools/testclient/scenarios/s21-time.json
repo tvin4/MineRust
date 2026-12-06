@@ -1,0 +1,18 @@
+{
+  "id": "s21-time",
+  "title": "the /time command reply keys and arguments (step 38b.2)",
+  "playerA": "TimeA",
+  "playerB": "TimeB",
+  "controlPortA": 25571,
+  "controlPortB": 25572,
+  "settleMs": 900,
+  "opLevel": 2,
+  "commands": [
+    { "actor": "A", "text": "time set day", "waitMs": 1200, "expectPacket": "minecraft:set_time" },
+    { "actor": "A", "text": "time set 1000", "waitMs": 1200, "expectPacket": "minecraft:set_time" },
+    { "actor": "A", "text": "time add 1000", "waitMs": 1200, "expectPacket": "minecraft:set_time" },
+    { "actor": "A", "text": "time add 1 day", "waitMs": 1200 },
+    { "actor": "A", "text": "time query gametime", "waitMs": 1200 },
+    { "actor": "A", "text": "time query daytime", "waitMs": 1200 }
+  ]
+}

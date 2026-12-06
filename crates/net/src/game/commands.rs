@@ -646,9 +646,12 @@ fn teleport(
 
 /// `/time set|add|query`.
 ///
-/// SOURCE: `/time set` follows the S21 trace; `/time add` and `/time query`
-/// translation keys are from the public command documentation (unverified
-/// against a trace, `docs/PROGRESS.md` debt).
+/// SOURCE: verified against the owner's vanilla 26.3 S21-time trace
+/// (step 38b.2, `scenarios/s21-time.json`): a named `set` marker answers
+/// `commands.time.set.time_marker`, a numeric `set`/`add` answers
+/// `commands.time.set.absolute`, `query gametime` answers
+/// `commands.time.query.gametime`, and an unknown `query` argument answers
+/// `argument.resource.not_found` for `minecraft:timeline`.
 fn time(scheduler: &mut Scheduler, id: PlayerId, text: &str, args: &[&str], _tick: u64) {
     let op = args
         .first()
@@ -671,6 +674,17 @@ fn time_move(scheduler: &mut Scheduler, id: PlayerId, text: &str, args: &[&str],
         reply(scheduler, id, context(text));
         return;
     };
+    // SOURCE: vanilla S21-time trace (step 38b.2): `/time add 1 day` carries a
+    // second token that Brigadier rejects as an unknown argument.
+    if args.len() > 2 {
+        reply(
+            scheduler,
+            id,
+            failure(tagged("command.unknown.argument", None)),
+        );
+        reply(scheduler, id, context(text));
+        return;
+    }
     let Some(ticks) = parse_time(marker) else {
         reply(scheduler, id, tagged("argument.time.invalid_unit", None));
         reply(scheduler, id, context(text));
@@ -701,14 +715,14 @@ fn time_move(scheduler: &mut Scheduler, id: PlayerId, text: &str, args: &[&str],
     for recipient in recipients {
         scheduler.deliver(recipient, ServerMessage::SetTime(packet.clone()));
     }
-    if op == "add" {
-        reply(
-            scheduler,
-            id,
-            tagged("commands.time.added", Some(vec![NbtTag::Int(ticks)])),
-        );
-    } else {
-        // SOURCE: S21 l2 seq 106750.
+    // SOURCE: vanilla S21-time trace (step 38b.2). A named marker (set) answers
+    // `commands.time.set.time_marker`; a numeric value (set or add) answers
+    // `commands.time.set.absolute` with the dimension and the resulting
+    // absolute day time, each wrapped as the `{"": value}` component vanilla
+    // sends.
+    let marker_name = marker.to_ascii_lowercase();
+    let named = matches!(marker_name.as_str(), "day" | "noon" | "night" | "midnight");
+    if op == "set" && named {
         reply(
             scheduler,
             id,
@@ -716,7 +730,19 @@ fn time_move(scheduler: &mut Scheduler, id: PlayerId, text: &str, args: &[&str],
                 "commands.time.set.time_marker",
                 Some(vec![
                     NbtTag::String("minecraft:overworld".to_owned()),
-                    NbtTag::String(format!("minecraft:{marker}")),
+                    NbtTag::String(format!("minecraft:{marker_name}")),
+                ]),
+            ),
+        );
+    } else {
+        reply(
+            scheduler,
+            id,
+            tagged(
+                "commands.time.set.absolute",
+                Some(vec![
+                    wrapped(NbtTag::String("minecraft:overworld".to_owned())),
+                    wrapped(NbtTag::Int(i32::try_from(total).unwrap_or(i32::MAX))),
                 ]),
             ),
         );
@@ -730,6 +756,15 @@ fn time_query(scheduler: &mut Scheduler, id: PlayerId, text: &str, args: &[&str]
         reply(scheduler, id, context(text));
         return;
     };
+    if args.len() > 2 {
+        reply(
+            scheduler,
+            id,
+            failure(tagged("command.unknown.argument", None)),
+        );
+        reply(scheduler, id, context(text));
+        return;
+    }
     let (game_time, day_ticks) = {
         let clock = scheduler.clock();
         (clock.game_time(), clock.day_ticks())
@@ -758,7 +793,20 @@ fn time_query(scheduler: &mut Scheduler, id: PlayerId, text: &str, args: &[&str]
             );
         }
         _ => {
-            reply(scheduler, id, tagged("commands.time.set.usage", None));
+            // SOURCE: vanilla S21-time trace (step 38b.2): an unknown query
+            // argument is parsed as a `minecraft:timeline` resource and answers
+            // `argument.resource.not_found` with the missing name and registry.
+            reply(
+                scheduler,
+                id,
+                failure(tagged(
+                    "argument.resource.not_found",
+                    Some(vec![
+                        NbtTag::String(format!("minecraft:{}", what.to_ascii_lowercase())),
+                        NbtTag::String("minecraft:timeline".to_owned()),
+                    ]),
+                )),
+            );
             reply(scheduler, id, context(text));
         }
     }
@@ -848,6 +896,30 @@ fn reply(scheduler: &mut Scheduler, id: PlayerId, component: NbtTag) {
             overlay: false,
         }),
     );
+}
+
+/// Wraps one translatable argument the way vanilla sends it in
+/// `commands.time.set.absolute`: a compound with a single empty-string key.
+///
+/// SOURCE: vanilla S21-time trace (step 38b.2), `set.absolute` payload
+/// `{"with":[{"":"minecraft:overworld"},{"":1000}], ...}`.
+fn wrapped(value: NbtTag) -> NbtTag {
+    let mut map = BTreeMap::new();
+    map.insert(String::new(), value);
+    NbtTag::Compound(map)
+}
+
+/// Wraps a red failure line the way vanilla sends it:
+/// `{color:"red", extra:[<inner>], text:""}`.
+///
+/// SOURCE: vanilla S21-time trace (step 38b.2), `command.unknown.argument` and
+/// `argument.resource.not_found` payloads.
+fn failure(inner: NbtTag) -> NbtTag {
+    let mut root = BTreeMap::new();
+    root.insert("color".to_owned(), NbtTag::String("red".to_owned()));
+    root.insert("extra".to_owned(), NbtTag::List(vec![inner]));
+    root.insert("text".to_owned(), NbtTag::String(String::new()));
+    NbtTag::Compound(root)
 }
 
 /// Builds `{ translate: key }` or `{ translate: key, with: [...] }`.
@@ -1410,6 +1482,29 @@ mod tests {
             )),
             "query time answers with its key"
         );
+    }
+
+    #[test]
+    fn time_add_and_unknown_query_use_the_vanilla_keys() {
+        // SOURCE: vanilla S21-time trace (step 38b.2).
+        let (mut scheduler, mut receiver) = one_player("CmdA", 2);
+        for (id, command, expected) in [
+            (42, "time add 1000", "commands.time.set.absolute"),
+            (43, "time set 5000", "commands.time.set.absolute"),
+            (44, "time add 1 day", "command.unknown.argument"),
+            (45, "time query daytime", "argument.resource.not_found"),
+        ] {
+            apply(&mut scheduler, id, 1, command);
+            let messages = drain(&mut receiver);
+            assert!(
+                messages.iter().any(|message| matches!(
+                    message,
+                    ServerMessage::SystemChat(line)
+                        if format!("{:?}", line.component).contains(expected)
+                )),
+                "{command} answers with {expected}"
+            );
+        }
     }
 
     #[test]

@@ -184,7 +184,7 @@ if ($DryRun) {
 	# Шаг 37f: print the plan and the preconditions without running anything.
 	$planned = if ($Full) {
 		$ids = if ($Scenarios.Count -gt 0) { $Scenarios } else {
-			@('s1', 's1b', 's2', 's3', 's5', 's7', 's9', 's10', 's11', 's12', 's14', 's19', 's20', 's13', 's15', 's16a', 's16b', 's17', 's18', 's21-l2', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29')
+			@('s1', 's1b', 's2', 's3', 's5', 's7', 's9', 's10', 's11', 's12', 's14', 's19', 's20', 's13', 's15', 's16a', 's16b', 's17', 's18', 's21-l2', 's21-time', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29')
 		}
 		@('L0 cargo fmt/clippy/test', 'build release server/parity', 'golden hit audit', 'bot replay') + ($ids | ForEach-Object { "scenario $_" })
 	} else {
@@ -276,7 +276,7 @@ try {
 			Add-StepResult 'bot replay' 'SKIP' 'no recorded vanilla s26b/s22 trace under E:\MineRust-data\autotests' 0
 		}
 		$ids = if ($Scenarios.Count -gt 0) { $Scenarios } else {
-			@('s1', 's1b', 's2', 's3', 's5', 's7', 's9', 's10', 's11', 's12', 's14', 's19', 's20', 's13', 's15', 's16a', 's16b', 's17', 's18', 's21-l2', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29')
+			@('s1', 's1b', 's2', 's3', 's5', 's7', 's9', 's10', 's11', 's12', 's14', 's19', 's20', 's13', 's15', 's16a', 's16b', 's17', 's18', 's21-l2', 's21-time', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29')
 		}
 		$known = @(Get-ScenarioObjects -ScenarioDir (Join-Path $here 'scenarios') |
 			Where-Object { $_.Cfg } | ForEach-Object { [string]$_.Cfg.id })
@@ -304,6 +304,7 @@ try {
 			$gameMode = 1
 			$extra = switch ($id) {
 				's21-l2' { @('-OursOps', 'CmdA', '-VanillaOpsLevel', '2', '-VanillaOpsPlayer', 'CmdA') }
+				's21-time' { @('-OursOps', 'TimeA', '-VanillaOpsLevel', '2', '-VanillaOpsPlayer', 'TimeA') }
 				's22' { @('-OursOps', 'TpA', '-VanillaOpsLevel', '2', '-VanillaOpsPlayer', 'TpA') }
 				's24-tab' { @('-OursOps', 'TabA', '-VanillaOpsLevel', '2', '-VanillaOpsPlayer', 'TabA') }
 				's29' { @('-OursOps', 'ClockA') }

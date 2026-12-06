@@ -7091,6 +7091,7 @@ try {
 			's21-nonop' { Invoke-S21 $cfg $result }
 			's21-l2' { Invoke-S21 $cfg $result }
 			's21-l4' { Invoke-S21 $cfg $result }
+			's21-time' { Invoke-S21 $cfg $result }
 			's24-tab' { Invoke-S24Tab $cfg $result }
 			's22' { Invoke-S22 $cfg $result }
 			'step30-light' { Invoke-Step30Light $cfg $result }
