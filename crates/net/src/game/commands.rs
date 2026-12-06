@@ -163,6 +163,21 @@ pub(crate) fn tree(op_level: i32) -> CommandTree {
             CommandNode::argument("time", ArgumentParser::Time { min: 0 }).executable(),
         );
         nodes[set as usize].children.push(time_value);
+        // /time add <time>
+        let add = push(&mut nodes, CommandNode::literal("add"));
+        nodes[time as usize].children.push(add);
+        let add_value = push(
+            &mut nodes,
+            CommandNode::argument("time", ArgumentParser::Time { min: 0 }).executable(),
+        );
+        nodes[add as usize].children.push(add_value);
+        // /time query gametime|time
+        let query = push(&mut nodes, CommandNode::literal("query"));
+        nodes[time as usize].children.push(query);
+        let gametime = push(&mut nodes, CommandNode::literal("gametime").executable());
+        nodes[query as usize].children.push(gametime);
+        let daytime = push(&mut nodes, CommandNode::literal("time").executable());
+        nodes[query as usize].children.push(daytime);
 
         // /say <message>
         let say = push(&mut nodes, CommandNode::literal("say"));
@@ -629,42 +644,55 @@ fn teleport(
     let _ = tick;
 }
 
-/// `/time set <value>`.
+/// `/time set|add|query`.
+///
+/// SOURCE: `/time set` follows the S21 trace; `/time add` and `/time query`
+/// translation keys are from the public command documentation (unverified
+/// against a trace, `docs/PROGRESS.md` debt).
 fn time(scheduler: &mut Scheduler, id: PlayerId, text: &str, args: &[&str], _tick: u64) {
+    let op = args
+        .first()
+        .map(|value| value.to_ascii_lowercase())
+        .unwrap_or_default();
+    match op.as_str() {
+        "set" | "add" => time_move(scheduler, id, text, args, &op),
+        "query" => time_query(scheduler, id, text, args),
+        _ => {
+            reply(scheduler, id, tagged("commands.time.set.usage", None));
+            reply(scheduler, id, context(text));
+        }
+    }
+}
+
+/// `/time set <value>` and `/time add <value>`: move the shared day clock.
+fn time_move(scheduler: &mut Scheduler, id: PlayerId, text: &str, args: &[&str], op: &str) {
     let Some(marker) = args.get(1) else {
-        // SOURCE: wiki, unverified.
         reply(scheduler, id, tagged("commands.time.set.usage", None));
         reply(scheduler, id, context(text));
         return;
     };
-    if !args
-        .first()
-        .is_some_and(|set| set.eq_ignore_ascii_case("set"))
-    {
-        // SOURCE: wiki, unverified.
-        reply(scheduler, id, tagged("commands.time.set.usage", None));
-        reply(scheduler, id, context(text));
-        return;
-    }
     let Some(ticks) = parse_time(marker) else {
-        // SOURCE: wiki, unverified.
         reply(scheduler, id, tagged("argument.time.invalid_unit", None));
         reply(scheduler, id, context(text));
         return;
     };
     // Шаг 37b: move the shared day clock and send its new value. The world
     // age (`game_time`) comes from the clock, not the raw tick counter.
-    let (game_time, rate) = {
+    let (game_time, total, rate) = {
         let clock = scheduler.clock();
-        clock.set_day_ticks(i64::from(ticks));
+        if op == "add" {
+            clock.add_day_ticks(i64::from(ticks));
+        } else {
+            clock.set_day_ticks(i64::from(ticks));
+        }
         let rate = if clock.advance_time() { 1.0 } else { 0.0 };
-        (clock.game_time(), rate)
+        (clock.game_time(), clock.day_ticks(), rate)
     };
     let packet = SetTime {
         game_time,
         clocks: vec![protocol::ClockUpdate {
             id: 0,
-            total_ticks: ticks,
+            total_ticks: i32::try_from(total).unwrap_or(i32::MAX),
             partial_tick: 0.0,
             rate,
         }],
@@ -673,18 +701,67 @@ fn time(scheduler: &mut Scheduler, id: PlayerId, text: &str, args: &[&str], _tic
     for recipient in recipients {
         scheduler.deliver(recipient, ServerMessage::SetTime(packet.clone()));
     }
-    // SOURCE: S21 l2 seq 106750.
-    reply(
-        scheduler,
-        id,
-        tagged(
-            "commands.time.set.time_marker",
-            Some(vec![
-                NbtTag::String("minecraft:overworld".to_owned()),
-                NbtTag::String(format!("minecraft:{marker}")),
-            ]),
+    if op == "add" {
+        reply(
+            scheduler,
+            id,
+            tagged("commands.time.added", Some(vec![NbtTag::Int(ticks)])),
+        );
+    } else {
+        // SOURCE: S21 l2 seq 106750.
+        reply(
+            scheduler,
+            id,
+            tagged(
+                "commands.time.set.time_marker",
+                Some(vec![
+                    NbtTag::String("minecraft:overworld".to_owned()),
+                    NbtTag::String(format!("minecraft:{marker}")),
+                ]),
+            ),
+        );
+    }
+}
+
+/// `/time query gametime|time`: answer without moving the clock.
+fn time_query(scheduler: &mut Scheduler, id: PlayerId, text: &str, args: &[&str]) {
+    let Some(what) = args.get(1) else {
+        reply(scheduler, id, tagged("commands.time.set.usage", None));
+        reply(scheduler, id, context(text));
+        return;
+    };
+    let (game_time, day_ticks) = {
+        let clock = scheduler.clock();
+        (clock.game_time(), clock.day_ticks())
+    };
+    match what.to_ascii_lowercase().as_str() {
+        "gametime" => reply(
+            scheduler,
+            id,
+            tagged(
+                "commands.time.query.gametime",
+                Some(vec![NbtTag::Int(
+                    i32::try_from(game_time).unwrap_or(i32::MAX),
+                )]),
+            ),
         ),
-    );
+        "time" => {
+            // The time of day, not the accumulated day count.
+            let of_day = day_ticks.rem_euclid(24_000);
+            reply(
+                scheduler,
+                id,
+                tagged(
+                    "commands.time.query.time",
+                    Some(vec![NbtTag::Int(i32::try_from(of_day).unwrap_or(0))]),
+                ),
+            );
+        }
+        _ => {
+            reply(scheduler, id, tagged("commands.time.set.usage", None));
+            reply(scheduler, id, context(text));
+        }
+    }
 }
 
 /// `/say <message>`: an ordinary chat line from the actor.
@@ -725,13 +802,26 @@ fn mode_name(mode: i32) -> &'static str {
 /// SOURCE: `day` is the S21 l2 trace (25000). The other three markers use the
 /// vanilla-memory tick values and are unverified: `docs/MECHANICS.md` 25.0c.
 fn parse_time(text: &str) -> Option<i32> {
-    match text.to_ascii_lowercase().as_str() {
-        "day" => Some(DAY_TICKS),
-        "noon" => Some(6_000),
-        "night" => Some(13_000),
-        "midnight" => Some(18_000),
-        _ => None,
+    let lower = text.to_ascii_lowercase();
+    match lower.as_str() {
+        "day" => return Some(DAY_TICKS),
+        "noon" => return Some(6_000),
+        "night" => return Some(13_000),
+        "midnight" => return Some(18_000),
+        _ => {}
     }
+    // The `minecraft:time` argument also takes `<n>`, `<n>t`, `<n>s`, `<n>d`.
+    let (number, scale) = if let Some(n) = lower.strip_suffix('s') {
+        (n, 20_i64)
+    } else if let Some(n) = lower.strip_suffix('t') {
+        (n, 1_i64)
+    } else if let Some(n) = lower.strip_suffix('d') {
+        (n, 24_000_i64)
+    } else {
+        (lower.as_str(), 1_i64)
+    };
+    let value: i64 = number.parse().ok()?;
+    i32::try_from(value.checked_mul(scale)?).ok()
 }
 
 /// Parses one coordinate of `/tp`; vanilla also accepts `~` deltas, which are
@@ -1286,6 +1376,43 @@ mod tests {
     }
 
     #[test]
+    fn time_add_moves_the_clock_and_query_answers() {
+        let (mut scheduler, mut receiver) = one_player("CmdA", 2);
+        apply(&mut scheduler, 42, 1, "time add 1000");
+        let messages = drain(&mut receiver);
+        let mut total = None;
+        for message in &messages {
+            if let ServerMessage::SetTime(packet) = message {
+                assert_eq!(packet.clocks.len(), 1);
+                total = Some(packet.clocks[0].total_ticks);
+            }
+        }
+        assert_eq!(total, Some(1000), "the day clock moved by 1000");
+
+        apply(&mut scheduler, 43, 1, "time query gametime");
+        let messages = drain(&mut receiver);
+        assert!(
+            messages.iter().any(|message| matches!(
+                message,
+                ServerMessage::SystemChat(line)
+                    if format!("{:?}", line.component).contains("commands.time.query.gametime")
+            )),
+            "query gametime answers with its key"
+        );
+
+        apply(&mut scheduler, 44, 1, "time query time");
+        let messages = drain(&mut receiver);
+        assert!(
+            messages.iter().any(|message| matches!(
+                message,
+                ServerMessage::SystemChat(line)
+                    if format!("{:?}", line.component).contains("commands.time.query.time")
+            )),
+            "query time answers with its key"
+        );
+    }
+
+    #[test]
     fn help_without_a_command_prints_the_short_list() {
         let (mut scheduler, mut receiver) = one_player("CmdA", 2);
         apply(&mut scheduler, 1, 1, "help");
@@ -1366,7 +1493,10 @@ mod tests {
             .windows(needle.len())
             .filter(|window| *window == needle.as_slice())
             .count();
-        assert_eq!(hits, 1, "the time/set/time node must be the vanilla bytes");
+        assert_eq!(
+            hits, 2,
+            "the vanilla time argument node is reused by /time set and /time add"
+        );
     }
 
     #[test]
