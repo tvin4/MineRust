@@ -1,23 +1,16 @@
 # HANDOFF (state for the next session)
 
-**Текущий этап: Шаг 37 (4.12.2026–6.12.2026) — правила 26.3 везде, часы мира,
-golden-профиль, resume.** Сделано: 37a (замена имён gamerule новыми везде;
-`Set-VanillaGamerule` читает значение обратно и падает при непринятии; ключ
-golden включает SHA-256 фактического `game_rules.dat`; `problems.md` про лёд
-исправлен + урок); 37b (часы мира: `WorldClock`, join/periodic `set_time`,
-`/time set`, конфиг `advance_time`, `clock` в `world.json`, S29 — 6/6 PASS);
-37c (`level-type=minecraft:debug_all_block_states` принимается, формула не
-снята); 37d (эталоны пересозданы, все hit); 37e (живой паритет schema:2: s27b и
-s26b через `-Unified`, parity PASS, golden hit 0 diff); 37f (`run-all.ps1
--Resume`/`-DryRun`). **Осталось: 37a.4 (формальная таблица «старый/новый
-эталон»); `/time add|query` — сделано; смена погоды (`/weather`) — отдельный
-долг (данные сняты, `docs/TESTING.md` §3.11).** Gate 37: fmt/clippy/test —
-0, `.ps1` парсятся. Записи — `docs/PROGRESS.md` «Шаг 37», `docs/DECISIONS.md` «Шаг 37»,
-`docs/TESTING.md` §3.8/§10. **Полный живой прогон `run-all -Full -Resume`
-(`2026-12-04_193246`) зелёный: PASS=20, FAIL=0, SKIP=2** (JUnit 22/0/2); все 11
-живых сценариев прошли, golden s17/s22/s24-tab/s26b — hit. SKIP: `bot replay`
-(нет `MINERUST_REPLAY_S26B`) и `s29` (на момент прогона 37b ещё не был готов;
-теперь S29 есть).
+**Текущий этап: Шаг 38 (6.12.2026) — покрытие run-all, хвосты часов, Debug
+World, данные ядра выживания.** Сделано: 38a (матрица `TESTING.md` §12;
+`-Full` расширен (s1/s1b/s2/s3/s5/s7/s9/s10/s11/s12/s14/s19/s20; s12/s14 с
+`-HardnessReport`); bot replay сам находит трейсы); 38b (мод-команда `time`,
+S29 на ней — 8/8 PASS, включая `advance_time=false` и рестарт); 38e
+(`docs/SURVIVAL-PLAN.md`; M6 → M6.1–M6.10, порядок «ядро выживания → M6»).
+**Не выполнено: 38a полный `-Full` после расширения, 38b.2 (побайтные ключи
+`/time add|query`), 38c (формула Debug World), 38d (сбор данных выживания).**
+Погода — отдельный долг (`docs/TESTING.md` §3.11). Gate 38: fmt/clippy/test —
+0, `.ps1` парсятся, мод собирается. Записи — `docs/PROGRESS.md` «Шаг 38»,
+`docs/TESTING.md` §12, `docs/SURVIVAL-PLAN.md`, `docs/M6-PLAN.md`.
 
 **Одна команда для владельца (полный живой прогон):**
 

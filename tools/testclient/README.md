@@ -653,3 +653,14 @@ argument»). Рабочие: `random_tick_speed`, `spawn_mobs`, `immediate_respa
 документ `scenarios/v2/…`: строгая валидация, проверка совпадения плана с
 legacy и та же legacy-логика на том же golden. Оба сценария дают тот же
 вердикт и значения, что legacy.
+
+## Покрытие run-all и время клиента (Шаг 38)
+
+`-Full` теперь включает вход/углы (s1/s1b/s2), взмах (s3), позы (s5/s7),
+creative/мгновенное ломание (s9/s12/s14, s12/s14 с `-HardnessReport`),
+плавание/ползание (s10/s11), чат/вход/выход (s19/s20) в дополнение к прежним.
+Bot replay сам ищет ванильные трейсы (`s26b.*vanilla`, `vanilla.*s22`) и
+выставляет `MINERUST_REPLAY_S26B`/`MINERUST_REPLAY_S22`.
+
+Мод-команда `time` отдаёт `{gameTime, dayTime}` клиента; S29 проверяет по ней
+рост времени, `/time set|add`, рестарт и `advance_time=false`.
