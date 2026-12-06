@@ -200,8 +200,9 @@
 - **F3/F10 (оракул, время/погода)** — данные 37b: join `set_time` 31 Б (два
   часа), периодическая рассылка каждые 20 тиков (9 Б, 0 часов), погодного
   `game_event` при clear нет. Реализация 37b — **сделана** (`WorldClock`,
-  join/periodic `set_time`, `advance_time`, `clock` в `world.json`; S29 — 4/4
-  PASS). `/time add|query` и смена погоды — долг.
+  join/periodic `set_time`, `advance_time`, `clock` в `world.json`; S29 — 8/8
+  PASS). `/time add|query` — **сделано** (38b.2, сценарий `s21-time`, ключи
+  сверены с ванилью, `docs/TESTING.md` §14); смена погоды — долг.
 - **F4/F8 (golden, run-all)** — ключ golden теперь включает
   `game_rules.dat`; `run-all -Resume`/`-DryRun` готовы, полный прогон за
   владельцем (`docs/HANDOFF.md`).
@@ -211,4 +212,6 @@
   (валидация v2 + совпадение плана + та же legacy-логика на том же golden);
   s27b и s26b — parity PASS, golden hit 0 diff.
 - **F6 (Debug World)** — `level-type=minecraft:debug_all_block_states`
-  принимается; формула и генератор — в M6.
+  принимается; **формула снята** инструментом `debug_world_dump` (38c,
+  `docs/TESTING.md` §13: `rows=190`, `cols=189`, `id=col*190+row`, `y=70`,
+  барьер `y=60`; 35719/35719 состояний совпали с `blocks.json`).

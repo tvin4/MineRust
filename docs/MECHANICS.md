@@ -390,6 +390,13 @@ Fabric-клиент, команды тест-мода). Артефакты:
 | l4 | `/op CmdB` | `commands.op.success` + `chat.type.admin`; после этого B сам может `/gamemode creative`. На **l2** `/op` требует уровень 3 и даёт `command.unknown.command` |
 | l2/l4 | ошибка аргумента | `argument.gamemode.invalid` + `command.context.here` |
 | l2/l4 | `/time set day` | `set_time` (115), **21** байт |
+| l2/l4 | `/time set <число>` / `/time add <число>` | `system_chat` `commands.time.set.absolute` с `with=[{"":"minecraft:overworld"},{"":<абс. тики>}]` |
+| l2/l4 | `/time query gametime` | `system_chat` `commands.time.query.gametime` с `with=[<int>]` |
+| l2/l4 | `/time query <неизвестное>` | `argument.resource.not_found` + `command.context.here`, `with=["minecraft:<арг>","minecraft:timeline"]` |
+| l2/l4 | ошибка `/time` (лишний токен) | `command.unknown.argument` + `command.context.here` |
+
+Строки `/time` — сценарий `s21-time` (Шаг 38b.2, `docs/TESTING.md` §14);
+ваниль 26.3 и наш сервер сверил побайтно.
 
 Hex-факты (побайтно подтверждены):
 
