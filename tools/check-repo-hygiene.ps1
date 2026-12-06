@@ -105,7 +105,7 @@ if ($entries.Count -gt 0) {
 		exit 2
 	}
 	for ($i = 0; $i -lt $entries.Count; $i++) {
-		$sizes[$entries[$i].Path] = [int64]$output[$i]
+		$sizes[$entries[$i].Path] = [int64]($output[$i].ToString().Trim())
 	}
 }
 
