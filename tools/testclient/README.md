@@ -638,3 +638,11 @@ argument»). Рабочие: `random_tick_speed`, `spawn_mobs`, `immediate_respa
 `advance_time`, `advance_weather`. Раннер ставит их через
 `Set-VanillaGamerule`, который **читает значение обратно** и падает, если
 правило не принято.
+
+## Часы мира (S29)
+
+Сервер ведёт `game_time` (растёт каждый тик) и `day_ticks` (только при
+`advance_time`), шлёт `set_time` при входе (два часа) и каждые 20 тиков
+(пустые часы), двигает часы через `/time set` и хранит их в `world.json`
+(`clock{game_time,day_time}`). Сценарий `s29-clock.json` проверяет это на
+живом клиенте; ему нужны права оператора (`-OursOps ClockA`).

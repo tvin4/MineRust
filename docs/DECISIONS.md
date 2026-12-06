@@ -1879,3 +1879,25 @@ day_time:i32}` в `world.json`, `advance_time` в конфиге. (5) Имена
 (`step → PASS`) и пропускает пройденные шаги; `-DryRun` печатает план,
 проверяет отсутствие чужих процессов и наличие релизных бинарей и golden
 hit/miss.
+
+### Шаг 37b (реализация): часы мира
+
+- **Код:** `net::game::clock::WorldClock` (atomics, без `Mutex`): `game_time`
+  (world age, +1 каждый тик), `day_ticks` (часовой счётчик, +1 только при
+  `advance_time`), флаг `advance_time`. Один `Arc` в `GameConfig`, `World` и
+  `Scheduler`; join читает снимок, тик двигает и рассылает, `/time` двигает.
+- **Пакеты:** join шлёт `set_time` (31 Б, часы id 0 и 1, `rate` 1.0/0.0) сразу
+  после `game_event` 13; каждые 20 тиков — `set_time` с 0 часов (9 Б) всем
+  игрокам.
+- **`/time set`** двигает `day_ticks` и шлёт один час; `game_time` берётся из
+  часов. `/time add|query` и смена погоды — долг (погода только clear/no-event,
+  как в данных).
+- **Конфиг:** `advance_time` (по умолчанию `true`, как ваниль), `server.example.toml`.
+- **Сохранение:** `world.json` поле `clock { game_time: i64, day_time: i32 }`,
+  атомарно через `meta::write_clock`, `serde(default)` (старые сейвы = 0),
+  восстановление при старте, запись на graceful stop (`world clock saved`).
+- **Сценарий:** S29 (`s29-clock.json`, ours-only, `-OursOps ClockA`): join 2
+  часа, рост `game_time`, `/time set day` → 25000, рестарт не сбрасывает.
+  `advance_time=false` покрыт юнит-тестами `WorldClock` и тестом конфига.
+- **Входные тесты:** net 4 join-теста и `server/tests/{join,status}.rs` обновлены
+  на новый пакет; тест (в) `entity_stream_parity` не менялся.

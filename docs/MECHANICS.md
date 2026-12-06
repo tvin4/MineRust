@@ -1674,5 +1674,7 @@ block light на `block_update`). Тесты: `light_recalc_is_on_by_default_and
   непринятии; старые имена (`randomTickSpeed` и др.) отвергаются.
 - **Время мира (Шаг 37b, данные):** vanilla join шлёт `set_time` (31 Б,
   `game_time`, два часа `[(0,…),(1,…)]`), затем каждые 20 тиков `set_time` с
-  0 часов (9 Б); погодного `game_event` при clear нет. Хранение —
-  `clock{game_time,day_time}` в `world.json`; реализация отложена.
+  0 часов (9 Б); погодного `game_event` при clear нет. **Реализовано:**
+  `net::game::clock::WorldClock`, join `set_time` (2 часа, rate 1.0/0.0),
+  периодика каждые 20 тиков, `/time set`, конфиг `advance_time`,
+  `clock{game_time,day_time}` в `world.json` (S29 — 4/4 PASS).

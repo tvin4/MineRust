@@ -3,7 +3,7 @@
 Полный план: `ARCHITECTURE.md` (раздел 8 — этапы M0–M10).
 Правила для агента: `AGENTS.md`.
 
-**Текущий этап: Шаг 37 (4.12.2026) — правила 26.3 везде, часы мира (данные/формат), golden, resume.** 37a: имена gamerule заменены новыми везде (17 вызовов + профиль), `Set-VanillaGamerule` читает значение обратно и падает при непринятии; ключ golden включает SHA-256 фактического `game_rules.dat`; `problems.md` (лёд 26b) исправлен + урок «команда без проверки ответа молча не работает». 37c: `level-type=minecraft:debug_all_block_states` **принимается** (имя пресета мира), формула раскладки не снята. 37f: `run-all.ps1 -Resume`/`-DryRun`; одна команда для владельца — `docs/HANDOFF.md`. **Не выполнено: 37b (реализация часов/погоды — формат принят, данные сняты), 37d (golden), 37e (живой паритет schema:2), 37a.4 (живые перепрогоны).** Подробности: раздел «Шаг 37» ниже, `docs/TESTING.md` §3.8/§10, `docs/DECISIONS.md` «Шаг 37».
+**Текущий этап: Шаг 37 (4.12.2026) — правила 26.3 везде, часы мира и погода (37b реализован), golden, resume.** 37a: имена gamerule заменены новыми везде (17 вызовов + профиль), `Set-VanillaGamerule` читает значение обратно и падает при непринятии; ключ golden включает SHA-256 фактического `game_rules.dat`; `problems.md` (лёд 26b) исправлен + урок «команда без проверки ответа молча не работает». 37c: `level-type=minecraft:debug_all_block_states` **принимается** (имя пресета мира), формула раскладки не снята. 37f: `run-all.ps1 -Resume`/`-DryRun`; одна команда для владельца — `docs/HANDOFF.md`. 37b: `net::game::clock::WorldClock` (atomics: `game_time` каждый тик, `day_ticks` при `advance_time`), join `set_time` (2 часа) и периодика каждые 20 тиков (0 часов), `/time set` через часы, конфиг `advance_time`, `clock{game_time,day_time}` в `world.json`; сценарий S29 — 4/4 PASS. **Не выполнено: 37d (golden), 37e (живой паритет schema:2), 37a.4 (живые перепрогоны); `/time add|query` и смена погоды — долг.** Подробности: раздел «Шаг 37» ниже, `docs/TESTING.md` §3.8/§10, `docs/DECISIONS.md` «Шаг 37».
 
 **Закрытые ранее:** Шаг 25 — чат и команды (18–19.11.2026): 25.0 (ванильные
 трейсы S19/S20/S21), 25a (чат и вход/выход), 25b (дерево команд, права,
@@ -4816,16 +4816,22 @@ PASS; golden s24-tab — hit, s17/s22/s26b — miss (устарели/нет). J
 | S17, S18, S24 | `spawn_mobs false` | маловероятно (камень/креатив) |
 | S3 | нет | нет |
 
-### 37b — часы мира и погода — НЕ выполнено (данные/формат есть)
+### 37b — часы мира и погода — СДЕЛАНО (погода только clear)
 
-- Данные (`join-vanilla.json`): join `set_time` 31 Б, `game_time`, два часа
-  `[(0,…),(1,…)]`; далее каждые 20 тиков `set_time` 9 Б с 0 часов; в
-  join-трейсе только `game_event 13` (погодного при clear нет). `/time set
-  day` — 21 Б, один час 25000 (`crates/protocol/src/packets/play.rs`).
-- Формат хранения принят: `clock{game_time:i64, day_time:i32}` в `world.json`
-  (`docs/DECISIONS.md` «Шаг 36/37»). Реализация часов, `/time set|add|query`,
-  периодической рассылки и сценария S29 — отдельным шагом (меняет join-пакеты,
-  ср. `entity_stream_parity`).
+- Данные (`join-vanilla.json` + проба `step37_time_probe.rs`): join `set_time`
+  31 Б (два часа), периодика каждые 20 тиков 9 Б с 0 часов; `game_time` —
+  world age, растёт всегда; часовой счётчик замирает при `advance_time=false`
+  (`rate=0.0`); погодного `game_event` при clear нет.
+- Реализация: `net::game::clock::WorldClock` (atomics), общий `Arc` в
+  `GameConfig`/`World`/`Scheduler`; join `set_time` сразу после `game_event 13`;
+  периодика каждые 20 тиков; `/time set` двигает часы; конфиг `advance_time`
+  (true); `world.json` `clock{game_time:i64, day_time:i32}` (атомарно,
+  `serde(default)`, загрузка/запись на graceful stop). Тесты: `clock.rs` (3),
+  `meta.rs` (round-trip), join-тесты net/server обновлены.
+- **S29** (`s29-clock.json`, ours-only, `-OursOps ClockA`): 4/4 PASS —
+  join 2 часа, рост `game_time`, `/time set day` → 25000, рестарт не
+  сбрасывает (`861 → 1469`). `advance_time=false` покрыт юнит-тестами.
+- **Долг:** `/time add|query` и смена погоды (`/weather`) — не реализованы.
 
 ### 37c — Debug World (проверка)
 

@@ -592,3 +592,12 @@ new world» и готовит уровень. Вариант без префик
 clear погодного `game_event` нет. Смена погоды (`/weather`) — долг.
 `/time set day` — 21 Б, один час 25000 (`crates/protocol/src/packets/play.rs`);
 `/time query gametime` на консоли отвечает «The game time is N tick(s)».
+
+### 3.10. Часы мира: реализация (37b)
+
+`net::game::clock::WorldClock` (atomics) двигается каждый тик; join шлёт
+`set_time` с двумя часами, периодика — каждые 20 тиков с 0 часов; `/time set`
+двигает `day_ticks`; `advance_time` в конфиге; `clock` в `world.json`.
+Сценарий **S29** (ours-only, `-OursOps ClockA`) — 4/4 PASS: join 2 часа, рост
+`game_time`, `/time set day` → 25000, рестарт не сбрасывает. `/time add|query`
+и смена погоды — долг.

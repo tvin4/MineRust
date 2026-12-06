@@ -1,19 +1,21 @@
 # HANDOFF (state for the next session)
 
-**Текущий этап: Шаг 37 (4.12.2026) — правила 26.3 везде, часы мира
-(данные/формат), golden-профиль, resume.** Сделано: 37a (замена имён gamerule
-новыми везде; `Set-VanillaGamerule` читает значение обратно и падает при
-непринятии; ключ golden включает SHA-256 фактического `game_rules.dat`;
-`problems.md` про лёд исправлен + урок); 37c (`level-type=minecraft:
-debug_all_block_states` принимается, формула не снята); 37f (`run-all.ps1
--Resume`/`-DryRun`). **Не сделано: 37b (реализация часов/погоды — данные и
-формат есть), 37d (пересоздание golden), 37e (живой паритет schema:2), 37a.4
-(живые перепрогоны).** Gate 37: fmt/clippy/test — 0, `.ps1` парсятся. Записи —
-`docs/PROGRESS.md` «Шаг 37», `docs/DECISIONS.md` «Шаг 37», `docs/TESTING.md`
-§3.8/§10. **Полный живой прогон `run-all -Full -Resume` (`2026-12-04_193246`)
-зелёный: PASS=20, FAIL=0, SKIP=2** (JUnit 22/0/2); все 11 живых сценариев
-прошли, golden s17/s22/s24-tab/s26b — hit. SKIP: `bot replay` (нет
-`MINERUST_REPLAY_S26B`) и `s29` (37b не реализован).
+**Текущий этап: Шаг 37 (4.12.2026–6.12.2026) — правила 26.3 везде, часы мира,
+golden-профиль, resume.** Сделано: 37a (замена имён gamerule новыми везде;
+`Set-VanillaGamerule` читает значение обратно и падает при непринятии; ключ
+golden включает SHA-256 фактического `game_rules.dat`; `problems.md` про лёд
+исправлен + урок); 37b (часы мира: `WorldClock`, join/periodic `set_time`,
+`/time set`, конфиг `advance_time`, `clock` в `world.json`, S29 — 4/4 PASS);
+37c (`level-type=minecraft:debug_all_block_states` принимается, формула не
+снята); 37f (`run-all.ps1 -Resume`/`-DryRun`). **Не сделано: 37d (пересоздание
+golden), 37e (живой паритет schema:2), 37a.4 (живые перепрогоны); `/time
+add|query` и смена погоды — долг.** Gate 37: fmt/clippy/test — 0, `.ps1`
+парсятся. Записи — `docs/PROGRESS.md` «Шаг 37», `docs/DECISIONS.md` «Шаг 37»,
+`docs/TESTING.md` §3.8/§10. **Полный живой прогон `run-all -Full -Resume`
+(`2026-12-04_193246`) зелёный: PASS=20, FAIL=0, SKIP=2** (JUnit 22/0/2); все 11
+живых сценариев прошли, golden s17/s22/s24-tab/s26b — hit. SKIP: `bot replay`
+(нет `MINERUST_REPLAY_S26B`) и `s29` (на момент прогона 37b ещё не был готов;
+теперь S29 есть).
 
 **Одна команда для владельца (полный живой прогон):**
 

@@ -199,7 +199,9 @@
 
 - **F3/F10 (оракул, время/погода)** — данные 37b: join `set_time` 31 Б (два
   часа), периодическая рассылка каждые 20 тиков (9 Б, 0 часов), погодного
-  `game_event` при clear нет. Реализация 37b — отложена.
+  `game_event` при clear нет. Реализация 37b — **сделана** (`WorldClock`,
+  join/periodic `set_time`, `advance_time`, `clock` в `world.json`; S29 — 4/4
+  PASS). `/time add|query` и смена погоды — долг.
 - **F4/F8 (golden, run-all)** — ключ golden теперь включает
   `game_rules.dat`; `run-all -Resume`/`-DryRun` готовы, полный прогон за
   владельцем (`docs/HANDOFF.md`).
