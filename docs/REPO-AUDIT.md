@@ -48,22 +48,29 @@ sources are the owner's jar/generator and parity traces (AGENTS.md,
 | `crates/protocol/src/packets/*` | hand-written codecs from observed behaviour / public protocol docs | keep |
 | **`crates/parity/tests/fixtures/light_updates.json`** | **raw vanilla `light_update` payloads (hex), 101 KB** | **disputed** — see below |
 
-**Disputed:** `light_updates.json` stores complete vanilla network payloads, not
-just numbers. It is a tiny protocol sample used to prove our
-decode/encode round-trip, but the repository's own rule is strict about not
-carrying game data. Options: keep it (small, interoperability sample), or
-regenerate it locally with `parity/examples/light_update_fixture.rs` and keep
-the file out of the repo. Owner decides; it is **not** Mojang code or an asset.
+**Resolved (Step 39 mobile, owner decision):** kept. Provenance is recorded in
+`docs/SOURCES.md` (table 10, «Происхождение `fixtures/light_updates.json`»):
+the payloads come from the owner's vanilla test stand on `world-template-v3`
+(traces S22 r4 / S26b r5), extracted by `parity/examples/light_update_fixture.rs`
+with a byte-for-byte round-trip check. It is observed network output for
+interoperability, **not** Mojang code or an asset; the traces themselves stay
+outside the repository.
 
 ## Personal paths and test credentials
 
-| file | finding | proposal |
+**Resolved (Step 39 mobile):** all tracked scripts now take the data root from
+`$env:MINERUST_DATA` (default `E:\MineRust-data`) and the game install from
+`$env:APPDATA`; no Windows user name remains in the tree. The mapping is
+documented in `tools/testclient/README.md` («Каталог данных и пути»).
+`docs/RUNBOOK-STEP8-TRACES.md` no longer points at a personal temp directory.
+
+| file | finding | status |
 |---|---|---|
-| `tools/testclient/New-ClientLaunch.ps1` | default parameter values contain `C:\Users\Tvinch\AppData\...` (username + launcher paths) | genericize to `$env:APPDATA`/`$env:LOCALAPPDATA` defaults, or keep as a clearly-labelled local helper |
-| `tools/record-step8.ps1`, `tools/run-server-vanilla.bat`, `tools/run-server.bat`, `tools/run-two-clients.bat`, `tools/testclient/*.ps1` | default to `E:\MineRust-data\...` (the owner's data root) | keep; document as the owner's data root / an env/config value, not a repo path |
-| `docs/RUNBOOK-STEP8-TRACES.md` | references `C:\Users\Tvinch\...\verify_water_depth.py` (temp script) | genericize the reference |
-| `tools/testclient/Invoke-Rcon.ps1` | `$Password = 'test'` for the local vanilla stand (127.0.0.1) | not a secret; keep (test-only), optionally pass via parameter |
-| `crates/**` source comments | `SOURCE: E:\MineRust-data\autotests\...` provenance citations | keep — they document where observations came from |
+| `tools/testclient/New-ClientLaunch.ps1` | default parameter values contained `C:\Users\<user>\AppData\...` | fixed — `$env:APPDATA`, data root via `$env:MINERUST_DATA` |
+| `tools/record-step8.ps1`, `tools/run-server-vanilla.bat`, `tools/run-server.bat`, `tools/run-two-clients.bat`, `tools/testclient/*.ps1` | defaulted to `E:\MineRust-data\...` | fixed — `$env:MINERUST_DATA` with the same default |
+| `docs/RUNBOOK-STEP8-TRACES.md` | referenced `C:\Users\<user>\...\verify_water_depth.py` | fixed — generic reference |
+| `tools/testclient/Invoke-Rcon.ps1` | `$Password = 'test'` for the local vanilla stand (127.0.0.1) | not a secret; kept (test-only) |
+| `crates/**` source comments | `SOURCE: E:\MineRust-data\autotests\...` provenance citations | kept — they document where observations came from |
 
 No access tokens, private keys, cloud keys or real passwords were found in the
 working tree or in history (`ghp_`, `github_pat_`, `AKIA`, `BEGIN * PRIVATE
@@ -80,10 +87,15 @@ search used `git grep` and `git log -S`.
   trace file was ever tracked. History contains only `graphify-out/` from the
   sensitive categories.
 
-### Proposed history cleanup (needs approval)
+### History cleanup — not performed (owner decision, Step 39 mobile)
 
-`graphify-out/` is generated tooling output and is already gitignored going
-forward, but it bloats history. Removing it rewrites history:
+`graphify-out/` is generated output of **our own code graph**, not a secret and
+not Mojang data, and the repository is only ~31 MB. Rewriting history would
+change every commit hash after the first affected commit and break the hashes
+quoted throughout the docs, so the owner decided **not to clean it**. History
+stays as is; no force-push was performed.
+
+For the record, the cleanup would have been:
 
 ```bash
 # on a fresh mirror clone; requires git-filter-repo
@@ -93,11 +105,10 @@ git filter-repo --path graphify-out --invert-paths
 git push --force --mirror
 ```
 
-Consequences: **every commit hash after the first affected commit changes**,
-force-push is required, collaborators must re-clone (a normal `pull` cannot
-reconcile rewritten history), and open PRs/branches based on old hashes must be
-recreated. Benefit: history shrinks by ~23 MB. This is optional because 31 MB
-is not large; the audit only reports it.
+Consequences if it were done: **every commit hash after the first affected
+commit changes**, force-push is required, collaborators must re-clone, and open
+PRs/branches based on old hashes must be recreated. Not worth it for 23 MB of
+our own generated graph.
 
-Status: **waiting for the owner's decision.** No force-push or history rewrite
-was performed.
+Status: **closed — decision recorded.** No force-push or history rewrite was
+performed, and none is planned.
