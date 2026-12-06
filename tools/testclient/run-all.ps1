@@ -299,22 +299,24 @@ try {
 				Remove-Item -LiteralPath $childDir -Recurse -Force -ErrorAction SilentlyContinue
 			}
 			$log = Join-Path $RunDir "scenario-$id.log"
-			$base = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner,
-				'-Target', 'ours', '-Scenarios', $id, '-Release',
-				'-RunDir', $childDir, '-OursSaveDir', (Join-Path $childDir 'save'),
-				'-OursGameMode', '1', '-OursLightRecalc',
-				'-OursLightReport', 'E:\MineRust-data\reports\lightprops.json')
-			# Ops-dependent scenarios need their op account to be the player they
-			# play as (the runner checks opLevel against it).
+			# Most scenarios run in creative; the survival dig scenarios s12/s14
+			# need survival (the hardness timer, crack stages, action=3 finishes).
+			$gameMode = 1
 			$extra = switch ($id) {
 				's21-l2' { @('-OursOps', 'CmdA', '-VanillaOpsLevel', '2', '-VanillaOpsPlayer', 'CmdA') }
 				's22' { @('-OursOps', 'TpA', '-VanillaOpsLevel', '2', '-VanillaOpsPlayer', 'TpA') }
 				's24-tab' { @('-OursOps', 'TabA', '-VanillaOpsLevel', '2', '-VanillaOpsPlayer', 'TabA') }
 				's29' { @('-OursOps', 'ClockA') }
-				's12' { @('-HardnessReport', 'E:\MineRust-data\reports\hardness.json') }
-				's14' { @('-HardnessReport', 'E:\MineRust-data\reports\hardness.json') }
+				's7' { $gameMode = 0; @() }
+				's12' { $gameMode = 0; @('-HardnessReport', 'E:\MineRust-data\reports\hardness.json') }
+				's14' { $gameMode = 0; @('-HardnessReport', 'E:\MineRust-data\reports\hardness.json') }
 				default { @() }
 			}
+			$base = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner,
+				'-Target', 'ours', '-Scenarios', $id, '-Release',
+				'-RunDir', $childDir, '-OursSaveDir', (Join-Path $childDir 'save'),
+				'-OursGameMode', "$gameMode", '-OursLightRecalc',
+				'-OursLightReport', 'E:\MineRust-data\reports\lightprops.json')
 			$childArgs = $base + $extra
 			# Run the child with the call operator so $LASTEXITCODE is reliable.
 			# Start-Process -PassThru returns an *empty* ExitCode under Windows

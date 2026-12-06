@@ -632,8 +632,8 @@ clear погодного `game_event` нет. Смена погоды (`/weather
 |---|---|---|---|---|
 | вход/углы/поза | s1, s1b, s2 | да | — | добавлены |
 | взмах | s3 | да | — | добавлен |
-| позы/присед/спринт | s5, s7 | да | — | добавлены |
-| ломание creative/мгновенное/стадии | s9, s12, s14 | да | — | s12/s14 с `-HardnessReport` |
+| позы/присед/спринт | s5, s7 | да | — | s7 в survival (присед только там) |
+| ломание creative/мгновенное/стадии | s9, s12, s14 | да | — | s12/s14 в survival + `-HardnessReport` |
 | ломание (факты) | s6 | — | — | только факты, не гейт |
 | вода/плавание | s8, s10, s11 | s10/s11 да | — | s8 нужен `-OursSpawnOverride` |
 | установка блоков | s17 | да | — | |
@@ -648,6 +648,12 @@ clear погодного `game_event` нет. Смена погоды (`/weather
 | сохранение мира/игрока | s13, s16a, s16b, s18 | да | — | s13-stop/gamemode — отдельно |
 | RLE `.mrchunk` | юнит (`worldsave`) | L0 | да | |
 | инвентарь | s17 (creative), s24a/b | s17 да | — | s24a/b vanilla-only |
+
+**Режим игры:** run-all запускает сценарии в creative (`-OursGameMode 1`),
+кроме `s7`/`s12`/`s14` — они в **survival** (`-OursGameMode 0`): присед
+отражается в позе только в survival (`spawn_metadata`), а dig-таймер и стадии
+`block_destruction` требуют survival. Поэтому у сценариев свой game mode в
+`run-all.ps1` (`$gameMode` в extras).
 
 **Пропуски (осознанно):** `s4` (нужен RCON/vanilla), `s6` (факты), `s8`
 (`-OursSpawnOverride`), `s15b/s15c` (варианты S15), `s21-l4`/`s21-nonop`
