@@ -28,6 +28,14 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
+      - name: Repository hygiene
+        shell: pwsh
+        run: ./tools/check-repo-hygiene.ps1
+
+      - name: Repository hygiene self-test
+        shell: pwsh
+        run: ./tools/test-check-repo-hygiene.ps1
+
       - name: Format
         run: cargo fmt --all --check
 

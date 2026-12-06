@@ -210,6 +210,7 @@ if ($DryRun) {
 }
 try {
 	if ($Quick) {
+		Invoke-Step 'repo hygiene' 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path (Split-Path -Parent $here) 'check-repo-hygiene.ps1')) | Out-Null
 		if (-not $SkipCargo) {
 			Invoke-Step 'L0 cargo fmt' 'cargo' @('fmt', '--all', '--check') | Out-Null
 			Invoke-Step 'L0 cargo clippy' 'cargo' @('clippy', '--workspace', '--all-targets', '--', '-D', 'warnings') | Out-Null
@@ -241,6 +242,7 @@ try {
 		}
 	}
 	if ($Full) {
+		Invoke-Step 'repo hygiene' 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path (Split-Path -Parent $here) 'check-repo-hygiene.ps1')) | Out-Null
 		if (-not $SkipCargo) {
 			Invoke-Step 'L0 cargo fmt' 'cargo' @('fmt', '--all', '--check') | Out-Null
 			Invoke-Step 'L0 cargo clippy' 'cargo' @('clippy', '--workspace', '--all-targets', '--', '-D', 'warnings') | Out-Null
