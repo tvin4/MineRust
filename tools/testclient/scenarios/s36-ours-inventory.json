@@ -1,0 +1,8 @@
+{
+  "id": "s36",
+  "title": "S36 ours: container clicks, 2x2 craft, swap, pickup-all, throw",
+  "playerA": "BagOurs",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "notes": "Step 41 S3 on our server. The client must join in creative (run-all passes -OursGameMode 1) because the setup uses the creative set_creative_mode_slot path (our server has no /give). The click sequence is the vanilla s31 sequence: pick a 4-log stack, put one into the 2x2 grid (result = 4 planks, one container_set_slot for slot 0 with state 2), return the rest, quick-move the result (planks land in slot 44 by the backwards scan, result slot emptied with state 3), swap onto hotbar key 4, split sticks, pickup-all, throw, close. The scenario checks the mod inventory state after each step and that the server answered only the two result-slot changes."
+}

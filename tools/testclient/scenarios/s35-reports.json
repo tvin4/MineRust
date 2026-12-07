@@ -1,0 +1,9 @@
+{
+  "id": "s35",
+  "title": "S35 data export: item max stack size and max damage",
+  "playerA": "RepA",
+  "controlPortA": 25571,
+  "settleMs": 800,
+  "out": "E:/MineRust-data/reports/items.json",
+  "notes": "Vanilla data export (step 41, addendum d). Joins the vanilla stand and runs the mod's items_report command, which reads BuiltInRegistries.ITEM through the public API: protocol id (Item.getId), max stack size (Item.getDefaultMaxStackSize) and max damage (ItemStack.getMaxDamage). The report goes to reports/items.json outside the repository. The recipe report (reports/recipes.json) is extracted from the server jar by tools/generate-recipes.ps1. Both are data used by the survival-core server; neither is parity golden."
+}

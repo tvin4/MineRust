@@ -526,10 +526,11 @@ function Get-PayloadUtf8 {
 # Шаг 24.0a: the creative-menu item-add path. `slot` is the raw container slot
 # (the player inventory menu numbers the hotbar 36..44; omitted -> selected).
 function New-CreativeCmd {
-	param([string]$Id, [string]$Item, [int]$Slot = -1, [int]$Count = 0)
+	param([string]$Id, [string]$Item, [int]$Slot = -1, [int]$Count = 0, [switch]$Force)
 	$json = '{"id":"' + $Id + '","cmd":"creative","args":{"item":"' + $Item + '"'
 	if ($Slot -ge 0) { $json += ',"slot":' + $Slot }
 	if ($Count -gt 0) { $json += ',"count":' + $Count }
+	if ($Force) { $json += ',"force":true' }
 	return $json + '}}'
 }
 
@@ -590,6 +591,13 @@ function New-ItemsCmd {
 function New-VitalsCmd {
 	param([string]$Id)
 	return '{"id":"' + $Id + '","cmd":"vitals"}'
+}
+
+# Step 41: export the item registry's max stack size and max damage (public item
+# API) to a report file outside the repository.
+function New-ItemReportCmd {
+	param([string]$Id, [string]$Path)
+	return '{"id":"' + $Id + '","cmd":"items_report","args":{"path":"' + $Path + '"}}'
 }
 
 # Lower-case hex of a trace payload, for the packet tables. The base64 is what

@@ -50,7 +50,12 @@ final class CreativeCommand {
 
 	private JsonElement add(JsonObject args) {
 		LocalPlayerCheck.requireInGame(minecraft);
-		if (!minecraft.player.hasInfiniteMaterials()) {
+		// Step 41: the ours-only inventory scenario needs a fixture stack in a
+		// survival player (the survival InventoryScreen is the one with the 2x2
+		// grid; the creative screen has no grid). `force:true` skips the creative
+		// check and relies on our server accepting the packet; vanilla would
+		// reject it outside creative, so this is a test fixture, not a player path.
+		if (!Json.optBool(args, "force", false) && !minecraft.player.hasInfiniteMaterials()) {
 			throw new IllegalStateException("creative: the player is not in creative mode");
 		}
 		String name = Json.requireString(args, "item", "creative needs the item id");

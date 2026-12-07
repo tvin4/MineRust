@@ -46,6 +46,12 @@ param(
 	# the generated server-ours.toml as hardness_report, which switches the
 	# survival dig timer on. It is never committed (E:\MineRust-data).
 	[string]$HardnessReport = '',
+	# Шаг 41: item stats and 2x2 recipes for the container clicks. Both are
+	# written into the generated server config when set; without them the game
+	# thread ignores container clicks (items) and leaves the crafting result
+	# empty (recipes).
+	[string]$ItemsReport = '',
+	[string]$RecipesReport = '',
 	# Шаг 32c: stage-1 block light. The report path is written into the
 	# generated config as light_report; the switch turns light_recalc on (our
 	# server recomputes the chunk-light arrays). Both stay optional.
@@ -632,6 +638,24 @@ function Start-Stand {
 				$config = $config -replace '(?m)^hardness_report\s*=.*$', "hardness_report = `"$hardnessPath`""
 			} else {
 				$config = $config.TrimEnd() + "`r`nhardness_report = `"$hardnessPath`"`r`n"
+			}
+		}
+		if ($ItemsReport) {
+			# Шаг 41: max stack size and durability for the container clicks.
+			$itemsPath = $ItemsReport -replace '\\', '/'
+			if ($config -match '(?m)^items_report\s*=') {
+				$config = $config -replace '(?m)^items_report\s*=.*$', "items_report = `"$itemsPath`""
+			} else {
+				$config = $config.TrimEnd() + "`r`nitems_report = `"$itemsPath`"`r`n"
+			}
+		}
+		if ($RecipesReport) {
+			# Шаг 41: the 2x2 crafting recipes (vanilla data pack report).
+			$recipesPath = $RecipesReport -replace '\\', '/'
+			if ($config -match '(?m)^recipes_report\s*=') {
+				$config = $config -replace '(?m)^recipes_report\s*=.*$', "recipes_report = `"$recipesPath`""
+			} else {
+				$config = $config.TrimEnd() + "`r`nrecipes_report = `"$recipesPath`"`r`n"
 			}
 		}
 		if ($OursLightReport) {
@@ -7063,29 +7087,38 @@ function Invoke-S33 {
 	Add-Check $Result 'S33: /damage lowers the client health' ([double]$v1.health -lt [double]$v0.health -and -not [bool]$v1.dead) `
 		("health={0} dead={1}" -f $v1.health, $v1.dead)
 
-	# Natural regeneration: food is still 20, so health climbs back.
+	# Natural regeneration: food is still 20, so health climbs back. The window
+	# is measured in server ticks (the client's `time` gameTime), not seconds.
+	$regenStart = (Invoke-TestCmd $portA '{"id":"s33-time-regen0","cmd":"time"}').result
 	Start-Sleep -Seconds 6
 	$v2 = (Invoke-TestCmd $portA (New-VitalsCmd 's33-vitals2')).result
-	Add-Check $Result 'S33: natural regeneration raises the health again' ([double]$v2.health -gt [double]$v1.health) `
-		("health {0} -> {1}" -f $v1.health, $v2.health)
+	$regenEnd = (Invoke-TestCmd $portA '{"id":"s33-time-regen1","cmd":"time"}').result
+	$regenTicks = [long]$regenEnd.gameTime - [long]$regenStart.gameTime
+	Add-Check $Result 'S33: natural regeneration raises the health again' `
+		([double]$v2.health -gt [double]$v1.health -and $regenTicks -le 400) `
+		("health {0} -> {1}; ticks={2}" -f $v1.health, $v2.health, $regenTicks)
 
 	# Hunger effect: the effect spends saturation before it lowers the food bar,
 	# and natural regeneration also consumes saturation, so a fixed wait can
-	# land on "saturation fell, food unchanged". Poll up to 22 s for the food
-	# drop (the effect lasts 40 s here) and clear it afterwards.
+	# land on "saturation fell, food unchanged". Poll for the food drop and
+	# bound the wait by server ticks (600 ticks = 30 s), not wall seconds.
+	$hungerStart = (Invoke-TestCmd $portA '{"id":"s33-time-hunger0","cmd":"time"}').result
 	Invoke-VanillaConsole ("effect give {0} minecraft:hunger 40 6" -f $nickA) | Out-Null
 	$v3 = $null
 	$foodDropped = $false
-	$hungerSeconds = 0
-	for ($i = 0; $i -lt 22; $i++) {
+	$hungerTicks = 0
+	for ($i = 0; $i -lt 30; $i++) {
 		Start-Sleep -Milliseconds 1000
-		$hungerSeconds = $i + 1
 		$v3 = (Invoke-TestCmd $portA (New-VitalsCmd 's33-vitals3')).result
+		$now = (Invoke-TestCmd $portA '{"id":"s33-time-hunger1","cmd":"time"}').result
+		$hungerTicks = [long]$now.gameTime - [long]$hungerStart.gameTime
 		if ([int]$v3.food -lt 20) { $foodDropped = $true; break }
+		if ($hungerTicks -gt 600) { break }
 	}
+	$hungerOk = $foodDropped -and $hungerTicks -le 600
 	Invoke-VanillaConsole ("effect clear {0}" -f $nickA) | Out-Null
-	Add-Check $Result 'S33: the hunger effect lowers the food bar' $foodDropped `
-		("food={0} saturation={1} waited={2}s" -f $v3.food, $v3.saturation, $hungerSeconds)
+	Add-Check $Result 'S33: the hunger effect lowers the food bar' $hungerOk `
+		("food={0} saturation={1} ticks={2}" -f $v3.food, $v3.saturation, $hungerTicks)
 	$beefBefore = Get-S40StackFacts ((Invoke-TestCmd $portA (New-InventoryCmd 's33-inv-beef0')).result) 'minecraft:cooked_beef'
 	$use = (Invoke-TestCmd $portA (New-UseItemCmd 's33-use-beef' 2400)).result
 	Start-Sleep -Milliseconds 500
@@ -7099,11 +7132,21 @@ function Invoke-S33 {
 
 	# Death: health 0, death screen, inventory drops (keep_inventory false).
 	$killLine = Get-S40TraceLineCount $trace.FullName
+	$deathStart = (Invoke-TestCmd $portA '{"id":"s33-time-death0","cmd":"time"}').result
 	Invoke-VanillaConsole ("damage {0} 100" -f $nickA) | Out-Null
-	Start-Sleep -Seconds 2
-	$v5 = (Invoke-TestCmd $portA (New-VitalsCmd 's33-vitals5')).result
-	Add-Check $Result 'S33: the second hit kills the player' ([bool]$v5.dead -and [double]$v5.health -le 0) `
-		("health={0} dead={1} deathTime={2}" -f $v5.health, $v5.dead, $v5.deathTime)
+	$v5 = $null
+	$deathTicks = 0
+	for ($i = 0; $i -lt 20; $i++) {
+		Start-Sleep -Milliseconds 250
+		$v5 = (Invoke-TestCmd $portA (New-VitalsCmd 's33-vitals5')).result
+		$now = (Invoke-TestCmd $portA '{"id":"s33-time-death1","cmd":"time"}').result
+		$deathTicks = [long]$now.gameTime - [long]$deathStart.gameTime
+		if ([bool]$v5.dead) { break }
+		if ($deathTicks -gt 100) { break }
+	}
+	Add-Check $Result 'S33: the second hit kills the player' `
+		([bool]$v5.dead -and [double]$v5.health -le 0 -and $deathTicks -le 100) `
+		("health={0} dead={1} deathTime={2} ticks={3}" -f $v5.health, $v5.dead, $v5.deathTime, $deathTicks)
 	$items = (Invoke-TestCmd $portA (New-ItemsCmd 's33-items-death' 8)).result
 	$stoneItems = @($items.items | Where-Object { $_.stack.id -eq 'minecraft:stone' })
 	$beefItems = @($items.items | Where-Object { $_.stack.id -eq 'minecraft:cooked_beef' })
@@ -7229,6 +7272,198 @@ function Invoke-S34 {
 	Add-Info $Result 'S34 artifact' $path
 	$null = Invoke-TestCmd $portA (New-SessionCmd 's34-off' 'disconnect')
 	Start-Sleep -Seconds 3
+}
+
+# Data export (Шаг 41): every item's max stack size and max damage from the
+# public item API. The stack rules (merge cap, quick-move) need it and
+# registries.json has neither. Vanilla-only; the report stays outside the
+# repository and is not part of the parity golden.
+function Invoke-S35 {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Check $Result 'S35: skipped on ours (vanilla data export)' $false 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$target = [string]$Cfg.out
+	if (-not $target) { $target = Join-Path $env:MINERUST_DATA 'reports\items.json' }
+	$target = $target -replace '\\', '/'
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	Set-VanillaGamerule 'spawn_mobs' 'false'
+	Start-Sleep -Milliseconds $settle
+	$res = (Invoke-TestCmd $portA (New-ItemReportCmd 's35-items' $target)).result
+	Add-Check $Result 'S35: the item report was written' ($null -ne $res -and [int]$res.count -gt 1000) `
+		("count={0} path={1}" -f $res.count, $res.path)
+	$document = [PSCustomObject]@{
+		generated = (Get-Date).ToString('o')
+		scenario  = 's35'
+		count     = $res.count
+		path      = $res.path
+	}
+	$null = Write-S40Artifact 's35' $document
+	Add-Info $Result 'S35 item report' $res.path
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's35-off' 'disconnect')
+	Start-Sleep -Seconds 3
+}
+
+# S3 on our server (Шаг 41): the same clicks as the vanilla s31 trace, checked
+# by the client inventory state after each step and by the server's
+# `container_set_slot` answers. Ours-only: the click path needs `items_report`
+# and `recipes_report` (the run-all s36 extras), and the setup uses the creative
+# `set_creative_mode_slot` path because our server has no `/give`.
+function Invoke-S36 {
+	param($Cfg, $Result)
+	if ($isVanilla) {
+		Add-Check $Result 'S36: skipped on vanilla (our inventory implementation)' $false 'run with -Target ours'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+
+	$null = Invoke-TestCmd $portA (New-CreativeCmd 's36-log' 'minecraft:oak_log' 36 4)
+	$null = Invoke-TestCmd $portA (New-CreativeCmd 's36-sticks' 'minecraft:stick' 37 2)
+	Start-Sleep -Milliseconds $settle
+	# Shortcut into survival (the survival InventoryScreen is the one with the
+	# 2x2 grid; the creative screen has none). The client is an operator for
+	# this scenario (`-OursOps` in the run-all extras).
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's36-gamemode' 'gamemode survival')
+	$gameModeNow = ''
+	for ($i = 0; $i -lt 20; $i++) {
+		Start-Sleep -Milliseconds 250
+		$v = (Invoke-TestCmd $portA (New-VitalsCmd 's36-vitals')).result
+		if ([string]$v.gameMode -eq 'survival') { $gameModeNow = 'survival'; break }
+	}
+	Add-Check $Result 'S36: the player switches to survival for the grid screen' `
+		($gameModeNow -eq 'survival') ("gameMode={0}" -f $gameModeNow)
+	$open = (Invoke-TestCmd $portA (New-ContainerOpenCmd 's36-open')).result
+	Add-Check $Result 'S36: container_open shows the InventoryScreen' ([string]$open.screen -eq 'InventoryScreen') `
+		("screen={0}" -f $open.screen)
+
+	# 1) Pick the four logs, put one into the 2x2 grid slot 1.
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's36-pick-log' 36 0 'pick')
+	Start-Sleep -Milliseconds 200
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's36-place-log' 1 1 'pick')
+	Start-Sleep -Milliseconds 300
+	$inv = (Invoke-TestCmd $portA (New-InventoryCmd 's36-inv-craft')).result
+	$grid = Get-S40SlotStack $inv 1
+	$resultSlot = Get-S40SlotStack $inv 0
+	Add-Check $Result 'S36: the 2x2 log recipe fills the result slot' `
+		($grid.id -eq 'minecraft:oak_log' -and [int]$grid.count -eq 1 -and `
+			$resultSlot.id -eq 'minecraft:oak_planks' -and [int]$resultSlot.count -eq 4) `
+		("grid={0}x{1} result={2}x{3}" -f $grid.id, $grid.count, $resultSlot.id, $resultSlot.count)
+
+	# 2) Put the remaining three logs back into slot 36: no server answer.
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's36-return-log' 36 0 'pick')
+	Start-Sleep -Milliseconds 300
+	$inv = (Invoke-TestCmd $portA (New-InventoryCmd 's36-inv-return')).result
+	$returned = Get-S40SlotStack $inv 36
+	Add-Check $Result 'S36: the rest of the stack returns to the hotbar' `
+		($returned.id -eq 'minecraft:oak_log' -and [int]$returned.count -eq 3) `
+		("slot36={0}x{1}" -f $returned.id, $returned.count)
+
+	# 3) Quick-move the result: backwards scan puts planks into slot 44.
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's36-quick-move' 0 0 'quick_move')
+	Start-Sleep -Milliseconds 400
+	$inv = (Invoke-TestCmd $portA (New-InventoryCmd 's36-inv-quick')).result
+	$planks = Get-S40SlotStack $inv 44
+	$emptied = Get-S40SlotStack $inv 0
+	Add-Check $Result 'S36: quick-move crafts the planks into slot 44' `
+		($planks.id -eq 'minecraft:oak_planks' -and [int]$planks.count -eq 4 -and `
+			[bool]$emptied.empty) `
+		("slot44={0}x{1} resultEmpty={2}" -f $planks.id, $planks.count, $emptied.empty)
+	Add-Check $Result 'S36: the crafting grid is empty after the quick-move' `
+		([bool](Get-S40SlotStack $inv 1).empty) ("slot1={0}" -f (Get-S40SlotStack $inv 1).id)
+
+	# 4) Swap the planks onto hotbar key 4 (menu slot 40).
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's36-swap' 44 4 'swap')
+	Start-Sleep -Milliseconds 300
+	$inv = (Invoke-TestCmd $portA (New-InventoryCmd 's36-inv-swap')).result
+	$swapped = Get-S40SlotStack $inv 40
+	Add-Check $Result 'S36: swap puts the planks on hotbar key 4' `
+		($swapped.id -eq 'minecraft:oak_planks' -and [int]$swapped.count -eq 4) `
+		("slot40={0}x{1}" -f $swapped.id, $swapped.count)
+
+	# 5) Split the sticks and double-click (pickup_all).
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's36-pick-sticks' 37 0 'pick')
+	Start-Sleep -Milliseconds 150
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's36-split-1' 9 1 'pick')
+	Start-Sleep -Milliseconds 150
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's36-split-2' 10 1 'pick')
+	Start-Sleep -Milliseconds 200
+	$inv = (Invoke-TestCmd $portA (New-InventoryCmd 's36-inv-split')).result
+	$slot9 = Get-S40SlotStack $inv 9
+	$slot10 = Get-S40SlotStack $inv 10
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's36-pick-one' 9 0 'pick')
+	Start-Sleep -Milliseconds 150
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's36-pickup-all' 9 0 'pickup_all')
+	Start-Sleep -Milliseconds 300
+	$inv = (Invoke-TestCmd $portA (New-InventoryCmd 's36-inv-pickup-all')).result
+	Add-Check $Result 'S36: pickup-all collects the split sticks onto the cursor' `
+		($slot9.id -eq 'minecraft:stick' -and $slot10.id -eq 'minecraft:stick' -and `
+			$inv.carried.id -eq 'minecraft:stick' -and [int]$inv.carried.count -eq 2) `
+		("slot9={0} slot10={1} carried={2}x{3}" -f $slot9.count, $slot10.count, $inv.carried.id, $inv.carried.count)
+
+	# 6) Throw the slot stack (inventory side; the entity is stage S1/S2).
+	$place = Invoke-TestCmd $portA (New-ContainerClickCmd 's36-place-sticks' 9 0 'pick')
+	Start-Sleep -Milliseconds 150
+	$throw = Invoke-TestCmd $portA (New-ContainerClickCmd 's36-throw' 9 1 'throw')
+	Start-Sleep -Milliseconds 300
+	$inv = (Invoke-TestCmd $portA (New-InventoryCmd 's36-inv-throw')).result
+	Add-Check $Result 'S36: throwing clears the clicked slot' ([bool](Get-S40SlotStack $inv 9).empty) `
+		("slot9={0}" -f (Get-S40SlotStack $inv 9).id)
+	Add-Check $Result 'S36: the last click commands were accepted' `
+		([bool]$place.ok -and [bool]$throw.ok) `
+		("place={0} throw={1}" -f $place.error, $throw.error)
+
+	$close = (Invoke-TestCmd $portA (New-ContainerCloseCmd 's36-close')).result
+	Add-Check $Result 'S36: container_close leaves the screen' ([string]$close.screen -eq 'none') `
+		("screen={0}" -f $close.screen)
+
+	Start-Sleep -Seconds 1
+	$files = @(Get-NewTraceFiles $traceDir $watermark)
+	$aTrace = Select-TraceByPattern $files 'minecraft:container_click'
+	if (-not $aTrace) {
+		Add-Check $Result 'S36: the client trace is available' $false ("files={0}" -f $files.Count)
+		return
+	}
+	$names = @('minecraft:container_click', 'minecraft:container_set_slot', 'minecraft:container_set_content', 'minecraft:container_close')
+	$wire = @(Get-S40WireRows $aTrace.FullName $names)
+	$setSlots = @($wire | Where-Object { $_.name -eq 'minecraft:container_set_slot' -and $_.dir -eq 'clientbound' })
+	$decoded = @($setSlots | ForEach-Object {
+		$bytes = ConvertFrom-TraceB64 $_.b64
+		$state = ConvertFrom-TraceVarInt $bytes 1
+		$slot = ([int]$bytes[$state.next] -shl 8) -bor [int]$bytes[$state.next + 1]
+		[PSCustomObject]@{ ms = $_.ms; state = [int]$state.value; slot = $slot; hex = $_.hex }
+	})
+	$resultRows = @($decoded | Where-Object { $_.slot -eq 0 })
+	Add-Check $Result 'S36: the server answers only the two result-slot changes' `
+		($decoded.Count -eq 2 -and $resultRows.Count -eq 2) `
+		("set_slot={0} result_rows={1} rows={2}" -f $decoded.Count, $resultRows.Count, (($decoded | ForEach-Object { "slot$($_.slot)/state$($_.state)" }) -join ','))
+	Add-Check $Result 'S36: the result-slot state ids advance one per craft step' `
+		($resultRows.Count -ge 2 -and [int]$resultRows[0].state -eq 2 -and [int]$resultRows[1].state -eq 3) `
+		("states={0}" -f (($resultRows | ForEach-Object { $_.state }) -join ','))
+	Add-Check $Result 'S36: every click is a serverbound container_click' `
+		(@($wire | Where-Object { $_.name -eq 'minecraft:container_click' -and $_.dir -eq 'serverbound' }).Count -ge 12) `
+		("clicks={0}" -f @($wire | Where-Object { $_.name -eq 'minecraft:container_click' -and $_.dir -eq 'serverbound' }).Count)
+
+	$document = [PSCustomObject]@{
+		generated = (Get-Date).ToString('o')
+		scenario  = 's36'
+		source    = $aTrace.Name
+		player    = $nickA
+		setSlots  = @($decoded)
+		wire      = @($wire)
+	}
+	$path = Write-S40Artifact 's36' $document
+	Add-Info $Result 'S36 artifact' $path
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's36-off' 'disconnect')
+	Start-Sleep -Seconds 2
 }
 
 # --- S27b (Step 34a): the sky-light shape of the world ----------------------
@@ -7869,6 +8104,8 @@ try {
 			's32' { Invoke-S32 $cfg $result }
 			's33' { Invoke-S33 $cfg $result }
 			's34' { Invoke-S34 $cfg $result }
+			's35' { Invoke-S35 $cfg $result }
+			's36' { Invoke-S36 $cfg $result }
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}
 		Stop-ClientByName $cfg.playerA

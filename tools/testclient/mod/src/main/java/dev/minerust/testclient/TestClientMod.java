@@ -35,6 +35,7 @@ public class TestClientMod implements ClientModInitializer {
 		new TeleportCommand(minecraft).register(dispatcher);
 		new ShapeReportCommand(minecraft).register(dispatcher);
 		new HardnessReportCommand(minecraft).register(dispatcher);
+		new ItemReportCommand(minecraft).register(dispatcher);
 		new LightCommand(minecraft).register(dispatcher);
 		new LightPropsCommand(minecraft).register(dispatcher);
 		// Шаг 38b: the client's world clock (S29).

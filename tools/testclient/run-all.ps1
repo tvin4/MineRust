@@ -1,4 +1,4 @@
-# run-all.ps1 - one entry point for the MineRust test layers (Шаг 36e).
+﻿# run-all.ps1 - one entry point for the MineRust test layers (РЁР°Рі 36e).
 #
 #   -Quick : no GUI. L0 (cargo fmt/clippy/test), scenario schema warnings,
 #            offline schema:2 parity, golden hit/miss for the recorded
@@ -8,7 +8,7 @@
 #            tears the project processes down.
 #
 # Writes <RunDir>\summary-all.json, summary-all.md and summary-all.junit.xml.
-# SOURCE: docs/TESTING-PLAN.md F8, docs/TESTING.md §6.
+# SOURCE: docs/TESTING-PLAN.md F8, docs/TESTING.md В§6.
 
 [CmdletBinding()]
 param(
@@ -34,7 +34,7 @@ $script:repoRoot = $repo
 if (-not $Quick -and -not $Full) { $Quick = $true }
 if (-not $RunDir) {
 	# -Resume without an explicit -RunDir continues the newest run that has a
-	# state file; otherwise start a fresh timestamped directory (Шаг 37f).
+	# state file; otherwise start a fresh timestamped directory (РЁР°Рі 37f).
 	if ($Resume) {
 		$latest = Get-ChildItem "$env:MINERUST_DATA\autotests\run-all" -Directory -ErrorAction SilentlyContinue |
 			Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'run-all-state.json') } |
@@ -49,7 +49,7 @@ $script:statePath = Join-Path $RunDir 'run-all-state.json'
 $script:steps = [System.Collections.ArrayList]@()
 
 # Resume state: step name -> status, loaded from the run directory so a failed
-# -Full run can continue without repeating passed steps (Шаг 37f).
+# -Full run can continue without repeating passed steps (РЁР°Рі 37f).
 $script:done = @{}
 if ($Resume -and (Test-Path -LiteralPath $script:statePath)) {
 	$state = Get-Content -LiteralPath $script:statePath -Raw | ConvertFrom-Json
@@ -78,7 +78,7 @@ function Test-StepDone {
 function Add-StepResult {
 	param([string]$Name, [string]$Status, [string]$Reason, [int]$DurationMs)
 	# A resumed run preloads the previous summary; replace a step by name so it
-	# is not reported twice (Шаг 37f).
+	# is not reported twice (РЁР°Рі 37f).
 	foreach ($old in @($script:steps | Where-Object { $_.name -eq $Name })) { $script:steps.Remove($old) | Out-Null }
 	$script:steps.Add([PSCustomObject]@{
 			name = $Name; status = $Status; reason = $Reason; durationMs = $DurationMs
@@ -183,12 +183,12 @@ function Write-Summaries {
 
 $exit = 0
 if ($DryRun) {
-	# Шаг 37f: print the plan and the preconditions without running anything.
+	# РЁР°Рі 37f: print the plan and the preconditions without running anything.
 	$planned = if ($Full) {
 		$ids = if ($Scenarios.Count -gt 0) { $Scenarios } else {
-			@('s1', 's1b', 's2', 's3', 's5', 's7', 's9', 's10', 's11', 's12', 's14', 's19', 's20', 's13', 's15', 's16a', 's16b', 's17', 's18', 's21-l2', 's21-time', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29')
+			@('s1', 's1b', 's2', 's3', 's5', 's7', 's9', 's10', 's11', 's12', 's14', 's19', 's20', 's13', 's15', 's16a', 's16b', 's17', 's18', 's21-l2', 's21-time', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29', 's36')
 		}
-		@('L0 cargo fmt/clippy/test', 'build release server/parity', 'golden hit audit', 'bot replay', 'survival vanilla traces s30-s34') + ($ids | ForEach-Object { "scenario $_" })
+		@('L0 cargo fmt/clippy/test', 'build release server/parity', 'golden hit audit', 'bot replay', 'survival vanilla traces s30-s35') + ($ids | ForEach-Object { "scenario $_" })
 	} else {
 		@('L0 cargo fmt/clippy/test', 'scenario schema warnings', 'schema:2 parity s27b/s26b', 'golden hit audit')
 	}
@@ -261,7 +261,7 @@ try {
 			$reason = if ($g.hit) { "golden hit $($g.key.Substring(0,12))" } else { "golden miss (needs a live run); key $($g.key.Substring(0,12))" }
 			Add-StepResult "golden $($g.id)" $status $reason 0
 		}
-		# Bot replay: find the recorded vanilla traces ourselves (Шаг 38a.3).
+		# Bot replay: find the recorded vanilla traces ourselves (РЁР°Рі 38a.3).
 		$replayRoot = "$env:MINERUST_DATA\autotests"
 		$findTrace = {
 			param([string]$Needle)
@@ -280,7 +280,7 @@ try {
 			Add-StepResult 'bot replay' 'SKIP' 'no recorded vanilla s26b/s22 trace under $env:MINERUST_DATA\autotests' 0
 		}
 		$ids = if ($Scenarios.Count -gt 0) { $Scenarios } else {
-			@('s1', 's1b', 's2', 's3', 's5', 's7', 's9', 's10', 's11', 's12', 's14', 's19', 's20', 's13', 's15', 's16a', 's16b', 's17', 's18', 's21-l2', 's21-time', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29')
+			@('s1', 's1b', 's2', 's3', 's5', 's7', 's9', 's10', 's11', 's12', 's14', 's19', 's20', 's13', 's15', 's16a', 's16b', 's17', 's18', 's21-l2', 's21-time', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29', 's36')
 		}
 		# Step 40b: the survival core is collected on the vanilla stand, not on
 		# ours (the implementation is the next step). This is the recording run
@@ -292,7 +292,7 @@ try {
 			New-Item -ItemType Directory -Path $vanillaRun -Force | Out-Null
 			Invoke-Step 'survival vanilla traces s30-s34' 'powershell' @(
 				'-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner,
-				'-Target', 'vanilla', '-Scenarios', 's30,s31,s32,s33,s34',
+				'-Target', 'vanilla', '-Scenarios', 's30,s31,s32,s33,s34,s35',
 				'-RunDir', $vanillaRun) | Out-Null
 		}
 		$known = @(Get-ScenarioObjects -ScenarioDir (Join-Path $here 'scenarios') |
@@ -324,6 +324,11 @@ try {
 				's22' { @('-OursOps', 'TpA', '-VanillaOpsLevel', '2', '-VanillaOpsPlayer', 'TpA') }
 				's24-tab' { @('-OursOps', 'TabA', '-VanillaOpsLevel', '2', '-VanillaOpsPlayer', 'TabA') }
 				's29' { @('-OursOps', 'ClockA') }
+				's36' {
+					@('-OursOps', 'BagOurs',
+						'-ItemsReport', "$env:MINERUST_DATA\reports\items.json",
+						'-RecipesReport', "$env:MINERUST_DATA\reports\recipes.json")
+				}
 				's7' { $gameMode = 0; @() }
 				's12' { $gameMode = 0; @('-HardnessReport', "$env:MINERUST_DATA\reports\hardness.json") }
 				's14' { $gameMode = 0; @('-HardnessReport', "$env:MINERUST_DATA\reports\hardness.json") }
