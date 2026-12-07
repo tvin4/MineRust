@@ -762,3 +762,34 @@ golden — `E:\MineRust-data\golden\step40`. Полные таблицы пак�
 после пролома падает и умирает (peaceful не спасает от урона падения), и
 дальнейшие ключи атаки игнорируются.
 
+## 17. Данные для S3: items.json и recipes.json (Шаг 41)
+
+Два отчёта вне репозитория, оба нужны серверу для кликов:
+
+- `reports/items.json` — `max_stack_size` и `max_damage` по каждому предмету;
+  пишет сценарий `s35` командой мода `items_report` (публичный item API:
+  `Item.getDefaultMaxStackSize`, `ItemStack.getMaxDamage`). В `run-all -Full`
+  входит в записывающий шаг.
+- `reports/recipes.json` — рецепты и item-теги из data-pack серверного jar;
+  `tools/generate-recipes.ps1` кладёт `data/minecraft/recipe/*.json` и
+  `data/minecraft/tags/item/*.json` в один JSON (сырой текст рецептов, чтобы не
+  терять регистр ключей). Сервер берёт из него только 2×2 (shaped ≤2×2,
+  shapeless ≤4 ингредиента).
+
+Сервер читает пути из `items_report`/`recipes_report` (необязательные). Без
+`items_report` клики игнорируются (неверный лимит стека испортил бы инвентарь);
+без `recipes_report` слот результата пуст.
+
+## 18. S3 на нашем сервере: сценарий s36 (Шаг 41)
+
+`scenarios/s36-ours-inventory.json`, только `-Target ours`. Клиент входит в
+creative (`-OursGameMode 1`), фикстура ставится реальным
+`set_creative_mode_slot` (мод-команда `creative`), затем `/gamemode survival`
+(клиент — op, `-OursOps BagOurs`), потому что 2×2-сетка есть только в
+survival `InventoryScreen`; экран creative её не имеет.
+
+Сценарий повторяет клики s31 и проверяет состояние инвентаря после каждого
+шага, а также провод: ровно **два** `container_set_slot` слота 0 (state 2 и 3)
+и 12 serverbound `container_click`. `run-all -Full` добавляет s36 в список
+сценариев нашего сервера и передаёт `-ItemsReport`/`-RecipesReport`.
+

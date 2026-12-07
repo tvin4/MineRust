@@ -710,3 +710,15 @@ Bot replay сам ищет ванильные трейсы (`s26b.*vanilla`, `va
 на stdout), `Set-VanillaGamerule` терпит ответ «already set to» и повторяет
 запись/чтение до двух раз. В s30–s33 пол на y=199 — `bedrock` (иначе игрок
 падает и умирает после пролома).
+
+### Шаг 41: данные S3 и сценарий s36
+
+- `s35` (vanilla) — мод-команда `items_report` пишет
+  `reports/items.json` (max stack size, max damage).
+- `tools/generate-recipes.ps1` — рецепты и item-теги из data-pack серверного
+  jar в `reports/recipes.json`.
+- `s36` (ours) — клики s31 на нашем сервере: creative-фикстура, `/gamemode
+  survival` (op), затем 12 кликов; проверяются состояние после каждого шага и
+  ровно два `container_set_slot` слота 0 (state 2/3). В `run-all -Full`.
+- Новые ключи конфига нашего сервера: `items_report`, `recipes_report`
+  (run-scenario: `-ItemsReport`, `-RecipesReport`).

@@ -393,3 +393,39 @@ golden и «что не установлено» — `docs/STEP40-VANILLA-TRACES
 `run-scenario -Target vanilla -Scenarios s30,s31,s32,s33,s34` — все 5 сценариев
 без упавших проверок (`summary.json`). Записывающий шаг добавлен в
 `run-all -Full`. Пуш `main` (fast-forward).
+
+## Шаг 41: ядро выживания, S3 — инвентарь и клики (7.12.2026)
+
+**41a — реализовано.** Протокол: `ContainerClick` (sb 18) и `ContainerClose`
+(sb 19); 26.3 шлёт **hashed** предсказания (`HashedStack`: item+count+хэш
+компонентов), не ItemStack — разбор и байтовые тесты на 12 кликах s31.
+Сервер: окно 0 (46 слотов), `state_id`, серверный курсор, режимы
+PICKUP/QUICK_MOVE/SWAP/THROW/PICKUP_ALL, крафт 2×2 из `reports/recipes.json`
+(shaped со сдвигом + shapeless, теги), `container_close` возвращает сетку,
+ответы `container_set_slot`/`container_set_content`; результат крафта
+отправляется отдельным пакетом при изменении сетки (как `InventorySlotsChanged`
+в трейсе). Новые данные: `reports/items.json` (сценарий `s35`, мод
+`items_report`) и `reports/recipes.json` (`tools/generate-recipes.ps1` из
+data-pack серверного jar). Конфиг: `items_report`, `recipes_report`.
+
+**41a.9 — сценарий.** `s36` (`-Target ours`): creative-фикстура, `/gamemode
+survival` (op), клики s31; проверено состояние после каждого шага и ровно два
+`container_set_slot` слота 0 (state 2/3). В `run-all -Full`.
+
+**41b.** S33: окна голода/регенерации/смерти привязаны к `gameTime`
+(мод `time`), не к секундам. Обновлены `SURVIVAL-PLAN`, `MECHANICS`, `TESTING`,
+`DECISIONS`, `STEP40-VANILLA-TRACES` (разбор `add_entity`).
+
+**Не сделано (долги, явно):** 41a.8 — сохранение всех 46 слотов с
+компонентами (playerdata всё ещё только хотбар, без компонентов); `CLONE` и
+`QUICK_CRAFT`; выброс/подбор как сущности (S1/S2); дополнения 41-а/б/в
+(наблюдатель `take_item_entity`, физика по тикам, слияние/время жизни) — они
+относятся к S1/S2 и будут сняты перед кодом этих этапов. Найден долг:
+`protocol::AddEntity` пишет `data` до поворотов и не имеет `movement`, а 26.3
+пишет movement (3×i16), затем повороты, затем data (нужен отдельный шаг).
+
+### Gate/итог шага 41
+
+`cargo fmt`, `cargo clippy --workspace`, `cargo test --workspace` — 0.
+`s36` на нашем сервере — 15/15 PASS (включая байтовые ответы). Полный
+`run-all -Full` — см. отчёт шага.

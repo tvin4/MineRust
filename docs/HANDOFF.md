@@ -1,18 +1,18 @@
 # HANDOFF (state for the next session)
 
-**Текущий этап: Шаг 40 (7.12.2026) — расширение Fabric-мода и ванильные данные
-ядра выживания (38d).** Сделано: 40a — команды мода `container_open/close/click`,
-`use_item`, `drop`, `respawn`, `inventory`, `items`, `vitals` (реальные
-клиентские пути, `gradle build --offline` — SUCCESS); 40b — записывающие
-сценарии `s30`–`s34` прогнаны на ванили, таблицы 1–6 и golden —
-`docs/STEP40-VANILLA-TRACES.md`, `E:\MineRust-data\golden\step40`; 40c —
-`docs/SURVIVAL-PLAN.md` (факты, этапы S1–S6, стоимость) и `docs/M6-PLAN.md`;
-40d — Debug World: не размещены **два** состояния (`air`, `cave_air`), не четыре
-(исправлено в `docs/TESTING.md` §13). Записывающий шаг добавлен в
-`run-all -Full` («survival vanilla traces s30-s34»). **Реализация сервера не
-начата.** Gate 40: fmt/clippy/test — 0; `run-scenario -Scenarios s30,s31,s32,s33,s34`
-— все 5 сценариев без упавших проверок. Записи — `docs/PROGRESS.md` «Шаг 40».
-Предыдущий шаг 39 (README/аудит/гигиена) закрыт там же.
+**Текущий этап: Шаг 41 (7.12.2026) — ядро выживания, этап 1 (S3): инвентарь и
+клики.** Сделано: протокол `container_click`/`container_close` (26.3 hashed
+предсказания), серверная модель окна 0 (46 слотов, state_id, курсор), режимы
+pickup/quick_move/swap/throw/pickup_all, крафт 2×2 из данных
+(`reports/recipes.json`), ответы по трейсу, `container_close`; данные S3 —
+`items.json` (сценарий `s35`) и `recipes.json` (`tools/generate-recipes.ps1`);
+сценарий `s36` на нашем сервере (run-all -Full) — 15/15 PASS, включая два
+`container_set_slot` слота 0 (state 2/3). S33: окна голода/смерти — по тикам.
+**Не сделано:** сохранение всех 46 слотов с компонентами (playerdata — хотбар
+без компонентов), CLONE/QUICK_CRAFT, дополнения 41-а/б/в (наблюдатель, физика
+по тикам, слияние/время жизни) — это S1/S2; `AddEntity` в protocol не
+соответствует 26.3 (movement/порядок) — отдельный долг. Gate: fmt/clippy/test
+— 0. Записи — `docs/PROGRESS.md` «Шаг 41».
 
 **Одна команда для владельца (полный живой прогон):**
 
