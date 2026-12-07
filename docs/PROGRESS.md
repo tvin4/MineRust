@@ -341,3 +341,55 @@ CI: последние прогоны зелёные (два красных бы
 упал под параллельной нагрузкой, отдельно и при повторе — PASS; флейк).
 Гигиена — OK. Коммиты: `.gitignore`, hygiene, `publish=false`, аудит, README,
 README.ru. Force-push/историю не трогал.
+
+## Шаг 40: расширение мода и ванильные данные ядра выживания (7.12.2026)
+
+**Шаг 40a — команды мода (сделано).** Новые файлы
+`InventoryCommands.java`, `ItemStacks.java`, `SurvivalReadCommands.java`; в
+`TestClientMod`/`CommandDispatcher`/`Json` добавлена регистрация и JSON-хелперы.
+Команды: `container_open` (реальный `InventoryScreen`), `container_close`,
+`container_click` (slot/button/mode через `MultiPlayerGameMode.handleContainerInput`),
+`use_item N` (еда), `drop` (Q/Ctrl+Q через `dropItem`), `respawn`
+(`LocalPlayer.respawn()` → `client_command` PERFORM_RESPAWN), `inventory`
+(слоты 0..45, курсор), `items` (сущности-предметы вокруг), `vitals`
+(health/food/saturation/dead/gameMode/pos). Сборка `gradle build --offline` —
+SUCCESS. Сигнатуры 26.3 сверены по Loom named jar (`ContainerInput`,
+`handleContainerInput`, `dropItem`, `AbstractContainerMenu`).
+
+**Шаг 40b — ванильные данные 38d (сделано).** Записывающие сценарии
+`s30`–`s34` прогнаны на ванильном стенде; таблицы 1–6 (id, имя, поля, hex),
+golden и «что не установлено» — `docs/STEP40-VANILLA-TRACES.md`. Итоги
+подтверждены живой трассой: ItemStack 26.3 = count,item,компоненты; режимы
+`ContainerInput` 0/1/2/4/6; action 0/2/3/4/5; формула времени копания (шесть
+случаев); `set_health` = f32,VarInt,f32; респавн `client_command` 0 →
+`respawn`; `game_event` 3 = смена режима. `pickup_all` требует пустой слот и
+непустой курсор; `set_cursor_item` в клиентских путях инвентаря не приходил.
+
+**Стенд (сделано по ходу).** Чтение stdout ванильного сервера переведено на
+`logs\latest.log` (PowerShell-событие `Add-Content` могло замолчать под
+конкуренцией за файл — геймрулы «не принимались»); `Set-VanillaGamerule` терпит
+«already set to» и делает до двух попыток; `-Scenarios` принимает список через
+запятую; пол сценариев s30–s33 — `bedrock` на y=199 (иначе падение и смерть).
+
+**Шаг 40c — план (сделано).** `docs/SURVIVAL-PLAN.md` переписан по фактам:
+статус 38d закрыт, подтверждённые поля/пакеты по этапам S1–S6, стоимость
+относительно шага 24, сценарии в run-all, открытые вопросы. `docs/M6-PLAN.md`:
+порядок «ядро выживания → генерация → структуры → мобы» сохранён, долги 2–3
+ссылаются на данные 40.
+
+**Шаг 40d — Debug World (сделано).** Повторный разбор полной сетки
+(`debug_world_dump`, 2500 чанков) показал: неразмещённых состояний **два** —
+`minecraft:air` (0) и `minecraft:cave_air` (18650). Арифметика
+`35723 − 35719 = 4` ошибочна: два состояния barrier (14380 `waterlogged=true`,
+14381 `waterlogged=false`) размещены как образцы в (151,261)/(151,263) и входят
+в 35721 непустую ячейку. Исправлено в `docs/TESTING.md` §13 и `docs/M6-PLAN.md`.
+Вопрос владельцу — в отчёте.
+
+**Реализация сервера не начата** — это следующий этап (S1+S2 или S3).
+
+### Gate/итог шага 40
+
+`cargo fmt`, `cargo clippy --workspace`, `cargo test --workspace` — 0.
+`run-scenario -Target vanilla -Scenarios s30,s31,s32,s33,s34` — все 5 сценариев
+без упавших проверок (`summary.json`). Записывающий шаг добавлен в
+`run-all -Full`. Пуш `main` (fast-forward).

@@ -682,3 +682,31 @@ Bot replay сам ищет ванильные трейсы (`s26b.*vanilla`, `va
 
 Мод-команда `time` отдаёт `{gameTime, dayTime}` клиента; S29 проверяет по ней
 рост времени, `/time set|add`, рестарт и `advance_time=false`.
+
+## Ядро выживания: мод-команды и запись данных (Шаг 40)
+
+Мод (Шаг 40a) получил команды для реальных клиентских путей выживания:
+
+| команда | args | что делает |
+|---|---|---|
+| `container_open` | — | открывает настоящий `InventoryScreen` (как клавиша E) |
+| `container_close` | — | закрывает экран (`container_close`) |
+| `container_click` | `slot`, `button`, `mode` | `MultiPlayerGameMode.handleContainerInput`; `mode` ∈ pick/quick_move/swap/throw/clone/quick_craft/pickup_all |
+| `use_item` | `ms` | удерживает «использовать» (еда); таймаут поднимается в `CommandDispatcher` |
+| `drop` | `all` | Q / Ctrl+Q через `dropItem` |
+| `respawn` | — | `LocalPlayer.respawn()` → serverbound `client_command` (PERFORM_RESPAWN) |
+| `inventory` | — | слоты 0..45, курсорный стек, компоненты |
+| `items` | `radius` | сущности-предметы вокруг (id, тип, поза, движение, стек) |
+| `vitals` | — | health/food/saturation/dead/gameMode/pos |
+
+Запись ванильных данных — сценарии `scenarios/s30-drop-pickup.json` …
+`s34-gamemode.json`; в `run-all -Full` это шаг «survival vanilla traces s30-s34».
+Список сценариев передаётся **через запятую** (`-Scenarios s30,s31,s32,s33,s34`):
+`powershell -File` не разворачивает `[string[]]` из нескольких значений, и
+`run-scenario.ps1` делит строку сам. Артефакты — `mcproxy\s<NN>-samples.json`;
+таблицы — `docs/STEP40-VANILLA-TRACES.md`.
+
+Стенд: ванильный лог читается из `logs\latest.log` (а не через PowerShell-событие
+на stdout), `Set-VanillaGamerule` терпит ответ «already set to» и повторяет
+запись/чтение до двух раз. В s30–s33 пол на y=199 — `bedrock` (иначе игрок
+падает и умирает после пролома).

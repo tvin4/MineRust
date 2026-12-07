@@ -1,93 +1,110 @@
 # План ядра выживания (M5.5): дроп, подбор, инвентарь, инструменты, урон, смерть, голод
 
-Шаг 38e. **Только план, код не писался.** Порядок проекта (решение владельца):
-**ядро выживания → генерация мира (M6) → структуры → мобы.**
+Порядок проекта (решение владельца): **ядро выживания → генерация мира (M6) →
+структуры → мобы.** Ядро выживания идёт раньше M6.
 
-Источник фактов — ванильные трейсы и `reports/packets.json`; поля пакетов,
-помеченные здесь, — **[гипотеза]**, пока их не подтвердит сбор 38d (в этом
-шаге данные 38d **не собраны**, см. отчёт). Имена пакетов — из
-`reports/packets.json` [данные].
+Статус: **38d собрано шагом 40** (2026-12-07). Ванильные данные — в
+`docs/STEP40-VANILLA-TRACES.md` (таблицы 1–6, id/поля/hex, golden в
+`E:\MineRust-data\golden\step40`). Реализация сервера **не начата**; этот файл —
+план, обновлённый по фактам 40b.
+
+Источники истины по порядку: (1) `reports/packets.json` (id пакетов 26.3),
+(2) ванильные трейсы s30–s34, (3) `blocks.json`/`registries.json`/`hardness.json`.
+Всё, что не подтверждено 1–2, помечено `[гипотеза]`.
 
 ## Что уже есть в проекте
 
 - `net::game::Inventory` (hotbar + контейнер, creative-слоты, `set_carried_item`,
-  `set_creative_mode_slot`), `playerdata` (NBT инвентаря).
+  `set_creative_mode_slot`), `playerdata` (NBT инвентаря и health).
 - `ChunkStore`/`set_block` (ломание/установка, палитры, свет), `dig` (таймер
   копания, стадии `block_destruction`, `hardness.json`).
-- `net::game::entities` (список сущностей для трекинга, `add_entity`/
-  `remove_entities`/`move_entity` уже шлются для игроков).
+- `net::game::entities` (трекинг сущностей для игроков: `add_entity`/
+  `remove_entities`/`move_entity`).
 - `protocol` кодеки: `add_entity`, `remove_entities`, `set_entity_data`,
-  `set_entity_motion`, `move_entity_*`, `take_item_entity`, `damage_event`,
-  `set_health`, `entity_event`, `container_*`, `client_command`, `player_action`.
+  `set_entity_motion`, `move_entity_*`, `set_health`, `entity_event`,
+  `container_set_content`/`container_set_slot`, `player_action`,
+  `set_creative_mode_slot`, `set_held_slot`, `game_event`, `respawn`.
+  **Кодеков `container_click` (serverbound), `use_item`, `client_command`
+  (respawn) и `set_cursor_item` нет** — их надо добавить.
+
+## Подтверждённые факты 26.3 (шаг 40b)
+
+- ItemStack на проводе: **count, затем item-id**, затем компоненты (`00 00` =
+  нет). Компонент прочности — `minecraft:damage` (в `/give`:
+  `wooden_pickaxe[minecraft:damage=N]`).
+- `container_click` режимы (`ContainerInput` ordinal): 0 PICKUP, 1 QUICK_MOVE,
+  2 SWAP, 4 THROW, 6 PICKUP_ALL; `pickup_all` требует пустой слот под курсором
+  и непустой курсор.
+- `player_action` action: 0 start, 2 abort, 3 stop, 4 drop-all, 5 drop-one.
+- Формула времени копания подтверждена шестью случаями (рука 7.5 с; дерево
+  1.125; камень 0.5625; железо 0.375; алмаз 0.28125 на камне hardness 1.5).
+- `set_health`: f32 health, VarInt food, f32 saturation.
+- Респавн: serverbound `client_command` action 0 → clientbound `respawn`.
+- `game_event` event 3 = смена режима, f32 = ordinal.
+- `set_cursor_item`/`container_set_data` в клиентских путях инвентаря не
+  приходили (курсор ведёт клиент).
 
 ## Этапы (каждый — отдельный шаг с gate и сценарием в run-all)
 
 ### S1. Сущности-предметы и дроп при ломании
-- **Пакеты (трейс 38d.1):** `add_entity` (item: тип entity, id, uuid, позиция,
-  velocity), `set_entity_data` (ItemStack: count, item id, компоненты),
-  `move_entity_*`/`set_entity_motion` (физика падения/притяжения),
-  `remove_entities` (подбор/despawn).
-- **Что есть:** `entities` (трекинг), `Inventory`, `ChunkStore`.
-- **С нуля:** сущность-предмет (id, stack, позиция, скорость, возраст),
-  физика (гравитация/трение/слияние), таблица дропа по блоку (данные из
-  отчёта — что выпадает), время жизни.
+- **Пакеты (данные s30):** `add_entity` (type `minecraft:item`, позиция, UUID),
+  `set_entity_data` (стек), `set_entity_motion` (физика), `remove_entities`
+  (подбор/despawn), `level_event`+`block_changed_ack` вокруг ломания.
+- **Что есть:** `entities`, `Inventory`, `ChunkStore`, `dig`.
+- **С нуля:** сущность-предмет (id, стек, позиция, скорость, возраст), физика
+  (гравитация/трение/слияние), таблица дропа по блоку (данные из отчёта),
+  время жизни.
 - **Тесты:** L0 (ItemStack кодек, физика — юнит), L1 (in-process: сломал →
-  предмет появился/упал), L2 (трейс A/B совпадает с ванилью), L3 (клиент видит
-  предмет).
-- **Сценарий run-all:** новый `s30-drop` (golden: A ломает землю/камень/
-  листву/траву, B видит предметы).
+  предмет появился/упал), L2 (трейс A/B совпадает с ванилью), L3 (клиент видит).
+- **Сценарий run-all:** `s30` (уже пишущий на ванили; на нашем — сравнение).
 - **Оценка `[гипотеза]`:** 10–16 шагов (как шаг 24 ×3).
 
 ### S2. Подбор предметов
-- **Пакеты (38d.2):** `take_item_entity` (serverbound: entity id),
-  `remove_entities`, обновление инвентаря (`container_set_slot`/
-  `set_player_inventory`), звук (`sound_entity`), слияние стеков, полный
-  инвентарь, задержка/радиус подбора.
+- **Пакеты (данные s30):** сервер сам шлёт `remove_entities` и обновление
+  инвентаря (`container_set_slot`/`container_set_content`); звук.
 - **Что есть:** `Inventory`, `entities`.
 - **С нуля:** правило подбора (радиус/задержка/слияние), ответы инвентаря,
-  `player_action` DROP (выброс).
-- **Тесты/сценарий:** `s30-drop` (продолжение), `s31-pickup`.
+  выброс (уже виден: `player_action` 4/5 на клиенте — наш сервер должен
+  обрабатывать).
+- **Тесты/сценарий:** `s30` (продолжение), новый pickup на нашем.
 - **Оценка `[гипотеза]`:** 6–10 шагов.
 
 ### S3. Инвентарь и клики
-- **Пакеты (38d.3):** `container_click` (serverbound: slot, button, mode,
-  state id), `container_set_slot`, `container_set_content`, `container_close`,
-  крафт 2×2 (результат), `set_creative_mode_slot` (есть).
+- **Пакеты (данные s31):** serverbound `container_click` (window, state, slot,
+  button, mode, changed+carried), `container_close`; clientbound
+  `container_set_content`/`container_set_slot`; `set_creative_mode_slot` (есть).
 - **Что есть:** `Inventory`, creative-слоты.
-- **С нуля:** контейнер-клики (перемещение, shift, drop, режимы), state_id,
-  крафт 2×2 (рецепты — данные), открытие/закрытие.
-- **Тесты/сценарий:** `s32-inventory`.
+- **С нуля:** обработка кликов (все режимы), state_id, крафт 2×2 (рецепты —
+  данные), открытие/закрытие окна.
+- **Тесты/сценарий:** `s31` (уже пишущий на ванили).
 - **Оценка `[гипотеза]`:** 10–16 шагов.
 
 ### S4. Инструменты и скорость копания
-- **Пакеты (38d.4):** `block_destruction` (стадии 0..9), время старт→финиш,
-  повреждение инструмента (`container_set_slot`/damage-компонент), `/give`
-  (формат команды + реестр компонентов).
+- **Пакеты (данные s32):** `player_action` start/finish, `level_event`,
+  `block_changed_ack`, `container_set_slot` (износ).
 - **Что есть:** `dig` (таймер, стадии), `hardness.json`, `toolRequired`.
-- **С нуля:** скорость по инструменту/блоку, износ (durability), компоненты
-  ItemStack, `/give`.
-- **Тесты/сценарий:** `s33-tools` (время копания по инструментам на камне/
-  земле/дереве/листве).
+- **С нуля:** скорость по инструменту/блоку (формула подтверждена), износ
+  (durability) и компонент `minecraft:damage`, `/give`.
+- **Тесты/сценарий:** `s32` (уже пишущий).
 - **Оценка `[гипотеза]`:** 8–12 шагов.
 
 ### S5. Урон, смерть, респавн
-- **Пакеты (38d.5):** `damage_event` (тип, источник, позиция), `set_health`,
-  `entity_event` (анимация урона), `player_combat_kill` (или из
-  `packets.json`), `client_command` (respawn serverbound), `respawn`/
-  `player_position`, `game_event`, keepInventory/immediate_respawn.
+- **Пакеты (данные s33):** `set_health`, `entity_event` (урон), `add_entity`
+  (дропы), `remove_entities`, serverbound `client_command` (respawn),
+  clientbound `respawn`, `player_info_update`, `game_event`.
 - **Что есть:** `set_health`, `playerdata` (health).
-- **С нуля:** урон (падение/удар/окружение), смерть/экран, респавн, инвентарь
-  после смерти.
-- **Тесты/сценарий:** `s34-damage`, `s35-death-respawn`.
+- **С нуля:** урон (падение/удар/окружение), смерть/экран, дропы при
+  `keep_inventory=false`, респавн, позиция спавна.
+- **Тесты/сценарий:** `s33` (уже пишущий).
 - **Оценка `[гипотеза]`:** 10–16 шагов.
 
 ### S6. Голод, регенерация, еда
-- **Пакеты (38d.5/6):** `set_health` с food/saturation, шаги регенерации,
-  `use_item` (еда) и финиш.
+- **Пакеты (данные s33):** `set_health` с food/saturation, шаги регенерации,
+  serverbound `use_item` (еда) и финиш.
 - **Что есть:** `playerdata` (food/saturation), `use_item`.
-- **С нуля:** голод (расход/насыщение), регенерация, еда (восстановление,
-  время поедания).
-- **Тесты/сценарий:** `s36-hunger`.
+- **С нуля:** голод (расход/насыщение; сорбция saturation раньше food),
+  регенерация (`natural_health_regeneration`), еда (восстановление, время).
+- **Тесты/сценарий:** `s33` (продолжение).
 - **Оценка `[гипотеза]`:** 6–10 шагов.
 
 ## Порядок и зависимости
@@ -99,20 +116,32 @@
 5. S6 (голод/еда) — после S5 (health).
 
 **Итого `[гипотеза]`: 50–80 шагов** (S1–S6), крупнее M5, меньше M6.
+Стоимость относительно шага 24: S1 — примерно ×3 шага 24 (сущности + физика +
+дроп), S3 — ×2 (клики/крафт), S4/S5/S6 — по 1–1.5 шага 24. Данные 38d
+собраны, поэтому оценки можно уточнять по факту, а не по вики.
+
+## Сценарии в run-all
+
+- Записывающий шаг `survival vanilla traces s30-s34` (ванильный стенд) —
+  источник данных; запускается в `-Full` до сценариев на нашем сервере.
+- После реализации каждый Sx получает сценарий на **нашем** сервере с
+  сравнением с golden `s<NN>-samples.json` (parity по ключевым пакетам).
 
 ## Риски
 
-- Физика предметов и порядок пакетов — только по трейсу 38d; без него поля
-  `[гипотеза]`.
-- ItemStack с компонентами (26.3) — новый формат; нужен реестр компонентов.
+- Порядок полей ItemStack (count,item) и компоненты — новый формат; нужен
+  реестр компонентов.
 - Крафт 2×2 — рецепты из данных; объём зависит от набора рецептов в критерии.
 - Смерть/респавн затрагивает playerdata и join — риск для существующих тестов.
+- Подбор/дропы шлются сервером как `add_entity`/`remove_entities`; трекинг
+  сущностей сейчас рассчитан на игроков.
 
 ## Вопросы владельцу
 
 1. Объём крафта: только 2×2 или верстак 3×3 в критерий?
 2. Рецепты — все из данных или подмножество для тестов?
-3. Мобы/спавн — после M6 (порядок подтверждён), или мобы-предметы (опыт)
-   нужны раньше?
-4. `keepInventory`/`immediate_respawn` — оба режима в критерий?
-5. Собирать 38d полностью (6 групп) следующим шагом, или начать с S1+S2?
+3. `keepInventory`/`immediate_respawn` — оба режима в критерий?
+4. Debug World: подтвердить, что неразмещённых состояний **два** (air, cave_air),
+   а не четыре; см. `docs/STEP40-VANILLA-TRACES.md`, раздел «Что НЕ установлено».
+5. Начинать реализацию с S1+S2 (предметы) или S3 (инвентарь) — что важнее для
+   следующего видимого результата?

@@ -1685,3 +1685,34 @@ block light на `block_update`). Тесты: `light_recalc_is_on_by_default_and
   `net::game::clock::WorldClock`, join `set_time` (2 часа, rate 1.0/0.0),
   периодика каждые 20 тиков, `/time set`, конфиг `advance_time`,
   `clock{game_time,day_time}` в `world.json` (S29 — 4/4 PASS).
+
+## Ядро выживания: ванильные данные 26.3 (Шаг 40b)
+
+Снято записывающими сценариями S30–S34 (полные таблицы —
+`docs/STEP40-VANILLA-TRACES.md`; golden `E:\MineRust-data\golden\step40`).
+
+- **ItemStack 26.3:** порядок полей — **count VarInt, item-id VarInt**, затем
+  компоненты (`00 00` = нет). Подтверждено `set_creative_mode_slot`
+  (`00 26 01 f4 07 00 00` = slot 38, count 1, diamond 1012). Компонент
+  прочности — `minecraft:damage` (`/give item[minecraft:damage=N]`).
+- **`container_click` (18 S→C):** window VarInt, state VarInt, slot i16 BE,
+  button byte, mode VarInt, changed slots (i16+item), carried. Режимы: 0 PICKUP,
+  1 QUICK_MOVE, 2 SWAP, 4 THROW, 6 PICKUP_ALL. `pickup_all` требует пустой слот
+  под курсором и непустой курсор. `set_cursor_item`/`container_set_data` в этих
+  путях не приходили — курсор ведёт клиент.
+- **`player_action` (41 S→C):** action 0 start, 2 abort, 3 stop, 4 drop-all,
+  5 drop-one; `packed position` 8 Б, face byte, sequence VarInt.
+- **Копание:** рука на камне (hardness 1.5) 7.5 с; дерево 1.125; камень 0.5625;
+  железо 0.375; алмаз 0.28125. Износ 1 за блок; `damage=58` при durability 59 →
+  предмет ломается. Смена блока подтверждается `block_changed_ack`, финал —
+  `level_event` (частицы/звук).
+- **`set_health` (106 C→S... clientbound):** f32 health, VarInt food, f32
+  saturation (`41a000001440a00000` = 20.0/20/5.0). Голод тратит saturation
+  раньше food; еда — serverbound `use_item` (67).
+- **Смерть/респавн:** дропы — `add_entity` типа `minecraft:item` (72);
+  serverbound `client_command` (12) action 0 → clientbound `respawn` (84).
+- **Режимы:** `game_event` (39) event 3, `f32` = ordinal (0 survival, 1 creative,
+  2 adventure, 3 spectator); `player_abilities` (65) — flags u8, flySpeed f32,
+  walkSpeed f32.
+- **Debug World:** не размещены **два** состояния — `minecraft:air` (0) и
+  `minecraft:cave_air` (18650); barrier (14380/14381) размещён как образцы.

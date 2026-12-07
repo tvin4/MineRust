@@ -1,20 +1,18 @@
 # HANDOFF (state for the next session)
 
-**Текущий этап: Шаг 39 (6.12.2026) — страница GitHub, аудит файлов и истории,
-гигиена, README.** Сделано: 39a аудит (нет отслеживаемых бинарников, данных
-Mojang или локальных конфигов; крупнейший файл 430 КБ; секретов нет; в истории
-только `graphify-out/` ~23 МБ — **решено не чистить**, `docs/REPO-AUDIT.md`);
-39b `tools/check-repo-hygiene.ps1` (+ тест, allowlist, `run-all -Quick/-Full`,
-CI); 39c `README.md` (EN) + `README.ru.md`; 39d LICENSE MIT совпадает с
-`Cargo.toml`, крейты `publish = false`; 39e About/темы через `gh`; 39f ссылки
-README проверены, чистый клон собирается `cargo build --release --offline`.
-39-доп: `PROGRESS.md` разделён — актуальные шаги 37–39 в `docs/PROGRESS.md`,
-шаги 1–36 в `docs/archive/PROGRESS-{1-15,16-25,26-36}.md`; личные пути убраны
-(`$env:MINERUST_DATA` / `$env:APPDATA`, см. `tools/testclient/README.md`);
-Dependabot включён; CI зелёный. **Историю/force-push не трогал.** 38d (сбор
-данных выживания) — по-прежнему блокер (`docs/PROGRESS.md`). Gate 39:
-fmt/clippy/test — 0, hygiene — OK. Записи — `docs/PROGRESS.md` «Шаг 39»,
-`docs/REPO-AUDIT.md`, `README.md`, `README.ru.md`.
+**Текущий этап: Шаг 40 (7.12.2026) — расширение Fabric-мода и ванильные данные
+ядра выживания (38d).** Сделано: 40a — команды мода `container_open/close/click`,
+`use_item`, `drop`, `respawn`, `inventory`, `items`, `vitals` (реальные
+клиентские пути, `gradle build --offline` — SUCCESS); 40b — записывающие
+сценарии `s30`–`s34` прогнаны на ванили, таблицы 1–6 и golden —
+`docs/STEP40-VANILLA-TRACES.md`, `E:\MineRust-data\golden\step40`; 40c —
+`docs/SURVIVAL-PLAN.md` (факты, этапы S1–S6, стоимость) и `docs/M6-PLAN.md`;
+40d — Debug World: не размещены **два** состояния (`air`, `cave_air`), не четыре
+(исправлено в `docs/TESTING.md` §13). Записывающий шаг добавлен в
+`run-all -Full` («survival vanilla traces s30-s34»). **Реализация сервера не
+начата.** Gate 40: fmt/clippy/test — 0; `run-scenario -Scenarios s30,s31,s32,s33,s34`
+— все 5 сценариев без упавших проверок. Записи — `docs/PROGRESS.md` «Шаг 40».
+Предыдущий шаг 39 (README/аудит/гигиена) закрыт там же.
 
 **Одна команда для владельца (полный живой прогон):**
 
