@@ -364,9 +364,9 @@ cargo test --workspace -- --ignored
   сетки** — наблюдаемое поведение в s31. `verified (trace s31)`.
 - **`pickup_all` требует пустой слот и непустой курсор** — согласуется с s31
   (клик #10: курсор 1, слот 9 пуст, собран слот 10). `verified (trace s31)`.
-- **THROW button 1 очищает слот** — s31 клик #12. `verified (trace s31)`.
-  **THROW button 0 = один предмет — `unverified, derived from disassembly`**
-  (в трейсах нет button 0); в коде помечено комментарием.
+- **THROW button 1 очищает слот, button 0 снимает ровно один предмет** —
+  s31 (после шага 43b.3 в сценарий добавлен клик button 0: сущность `stick×1`,
+  в слоте остался 1). `verified (trace s31)`.
 - **2×2-крафт** — из s31 + `reports/recipes.json` (данные data-pack).
   `verified (trace + data)`.
 

@@ -441,9 +441,9 @@ impl Inventory {
     fn throw(&mut self, slot: i16, button: i8) {
         // The inventory side of a throw (drop and pickup are stage S1/S2).
         // TODO(S1/S2): spawn the item entity; this step only removes the stack.
-        // button 1 clears the whole stack: verified by the S31 throw click
-        // (click #12, slot 9 -> empty). button 0 = one item is
-        // `unverified, derived from disassembly`; confirm with a record in 42c.
+        // Both buttons are verified by the S31 records (step 43b.3): button 0
+        // drops exactly one item (slot 9 keeps 1), button 1 clears the stack
+        // (slot 9 empty).
         let take = |stack: &mut ItemStack| {
             if stack.is_empty() {
                 return;

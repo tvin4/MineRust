@@ -6834,17 +6834,29 @@ function Invoke-S31 {
 			$invAll.carried.id -eq 'minecraft:stick' -and [int]$invAll.carried.count -eq 2) `
 		("slot9={0} slot10={1} carried={2}x{3}" -f $slot9.count, $slot10.count, $invAll.carried.id, $invAll.carried.count)
 
-	# Put the cursor stack down, then throw the whole slot stack (26.3
-	# ContainerInput.THROW: button 0 drops one, button 1 drops the stack).
+	# Put the cursor stack down, then verify BOTH throw buttons by record:
+	# button 0 drops one item, button 1 drops the stack (step 43b.3).
 	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's31-place-sticks' 9 0 'pick')
 	Start-Sleep -Milliseconds 200
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's31-throw-one' 9 0 'throw')
+	Start-Sleep -Milliseconds 500
+	$invOne = (Invoke-TestCmd $portA (New-InventoryCmd 's31-inv-throw-one')).result
+	$itemsOne = (Invoke-TestCmd $portA (New-ItemsCmd 's31-items-throw-one' 8)).result
+	$oneEntities = @($itemsOne.items | Where-Object { $_.stack.id -eq 'minecraft:stick' })
+	$slotAfterOne = Get-S40SlotStack $invOne 9
+	Add-Check $Result 'S31: throw button 0 drops exactly one item' `
+		($oneEntities.Count -ge 1 -and [int]$oneEntities[0].stack.count -eq 1 -and `
+			[int]$slotAfterOne.count -eq 1) `
+		("entities={0} counts={1} slot9={2}" -f $oneEntities.Count, `
+			(($oneEntities | ForEach-Object { $_.stack.count }) -join ','), $slotAfterOne.count)
+
+	# The one remaining stick is thrown as a stack (button 1).
 	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's31-throw' 9 1 'throw')
-	Start-Sleep -Milliseconds 600
-	$items = (Invoke-TestCmd $portA (New-ItemsCmd 's31-items' 8)).result
-	$stickItems = @($items.items | Where-Object { $_.stack.id -eq 'minecraft:stick' })
-	Add-Check $Result 'S31: throw drops the stack as an item entity' `
-		($stickItems.Count -ge 1 -and [int]$stickItems[0].stack.count -eq 2) `
-		("entities={0} counts={1}" -f $stickItems.Count, (($stickItems | ForEach-Object { $_.stack.count }) -join ','))
+	Start-Sleep -Milliseconds 500
+	$invAfter = (Invoke-TestCmd $portA (New-InventoryCmd 's31-inv-throw')).result
+	$slotAfterAll = Get-S40SlotStack $invAfter 9
+	Add-Check $Result 'S31: throw button 1 clears the slot' ([bool]$slotAfterAll.empty) `
+		("slot9={0}" -f $slotAfterAll.id)
 
 	$close = (Invoke-TestCmd $portA (New-ContainerCloseCmd 's31-close')).result
 	Add-Check $Result 'S31: container_close leaves the screen' ([string]$close.screen -eq 'none') `
