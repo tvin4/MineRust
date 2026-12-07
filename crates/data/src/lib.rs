@@ -19,9 +19,11 @@ mod blocks;
 mod collision;
 mod error;
 mod hardness;
+mod items;
 mod light;
 mod load;
 mod packets;
+mod recipes;
 mod registry_ids;
 mod tags;
 
@@ -37,9 +39,11 @@ pub use blocks::{BlockStates, Properties};
 pub use collision::CollisionShapes;
 pub use error::DataError;
 pub use hardness::BlockHardness;
+pub use items::{ItemInfo, ItemStats};
 pub use light::LightProps;
 pub use load::{load_from_jar, load_from_zip, SYNCHRONIZED_REGISTRIES};
 pub use packets::{load_packets_report, packets_from_json, PacketIds};
+pub use recipes::{CraftingRecipe, Ingredient, Kind, Recipes, Shaped, Shapeless};
 pub use registry_ids::{load_registries_report, registries_from_json, RegistryIds};
 
 use std::collections::BTreeMap;

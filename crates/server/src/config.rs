@@ -169,6 +169,22 @@ pub struct ServerConfig {
     /// keeps trusting the client about when a block is broken.
     #[serde(default)]
     pub hardness_report: Option<String>,
+    /// Optional path to an item stats report (`reports/items.json`, Шаг 41).
+    ///
+    /// It maps every item to its max stack size and max damage. The container
+    /// click rules need the stack size (64/16/1) and durability; without the
+    /// report the server uses 64 and no damage. Generated from the user's own
+    /// game copy by the test client's `items_report` command.
+    #[serde(default)]
+    pub items_report: Option<String>,
+    /// Optional path to a recipe report (`reports/recipes.json`, Шаг 41).
+    ///
+    /// It carries the vanilla recipe and item-tag data; the server keeps the
+    /// recipes that fit the player's 2×2 grid. Generated from the user's own
+    /// server jar by `tools/generate-recipes.ps1`; without it the crafting
+    /// result stays empty.
+    #[serde(default)]
+    pub recipes_report: Option<String>,
     /// Optional path to a block-light properties report
     /// (`reports/lightprops.json`, Шаг 32c).
     ///
@@ -415,6 +431,20 @@ impl ServerConfig {
             .is_some_and(|path| path.trim().is_empty())
         {
             return Err(ConfigError::Invalid("hardness_report is empty".to_owned()));
+        }
+        if self
+            .items_report
+            .as_deref()
+            .is_some_and(|path| path.trim().is_empty())
+        {
+            return Err(ConfigError::Invalid("items_report is empty".to_owned()));
+        }
+        if self
+            .recipes_report
+            .as_deref()
+            .is_some_and(|path| path.trim().is_empty())
+        {
+            return Err(ConfigError::Invalid("recipes_report is empty".to_owned()));
         }
         if self
             .light_report

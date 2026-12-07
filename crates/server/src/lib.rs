@@ -226,6 +226,49 @@ fn load_hardness(config: &ServerConfig) -> Result<Option<Arc<BlockHardness>>, Ru
     Ok(Some(Arc::new(hardness)))
 }
 
+/// Loads the item stats report (Шаг 41): max stack size and durability.
+///
+/// Optional: without it the click rules use vanilla's default stack size 64
+/// and no damage. The game thread refuses container clicks when the report is
+/// missing, because a wrong merge cap would corrupt the inventory; the warning
+/// names the setting and the command that writes the file.
+fn load_items(config: &ServerConfig) -> Result<Option<Arc<data::ItemInfo>>, RunError> {
+    let Some(path) = config.items_report.as_deref() else {
+        tracing::warn!(
+            "no items_report: container clicks are ignored; set items_report=<path>, \
+             generate the file with the test client's `items_report` command"
+        );
+        return Ok(None);
+    };
+    let items = data::ItemInfo::load(path)?;
+    tracing::info!(path, items = items.len(), "items report loaded");
+    Ok(Some(Arc::new(items)))
+}
+
+/// Loads the 2×2 crafting recipes (Шаг 41).
+///
+/// Optional: without it the crafting result slot stays empty and other clicks
+/// still work. Names are resolved through the registries report, so a recipe
+/// report without one is skipped with a warning.
+fn load_recipes(
+    config: &ServerConfig,
+    registries: Option<&data::RegistryIds>,
+) -> Result<Option<Arc<data::Recipes>>, RunError> {
+    let Some(path) = config.recipes_report.as_deref() else {
+        tracing::warn!("no recipes_report: the 2x2 crafting result stays empty");
+        return Ok(None);
+    };
+    let Some(registries) = registries else {
+        tracing::warn!(
+            "recipes_report needs registries_report: the 2x2 crafting result stays empty"
+        );
+        return Ok(None);
+    };
+    let recipes = data::Recipes::load(path, registries)?;
+    tracing::info!(path, recipes = recipes.len(), "recipe report loaded");
+    Ok(Some(Arc::new(recipes)))
+}
+
 /// Loads the block-light properties report and decides whether the store
 /// should recalculate light (Шаги 32c, 34d).
 ///
@@ -612,6 +655,8 @@ pub async fn run(config: ServerConfig, game_data: Arc<GameData>) -> Result<(), R
         "listening"
     );
     let shutdown_store = store.clone();
+    let registries = load_registries(&config)?;
+    let recipes = load_recipes(&config, registries.as_deref())?;
     let game_config = net::game::GameConfig {
         workers: config.workers,
         region_side: config.region_side,
@@ -625,7 +670,9 @@ pub async fn run(config: ServerConfig, game_data: Arc<GameData>) -> Result<(), R
             .as_ref()
             .map(|runtime| Arc::clone(runtime) as Arc<dyn net::game::WorldSave>),
         world_autosave_ticks: config.world_autosave_ticks,
-        registries: load_registries(&config)?,
+        registries,
+        items: load_items(&config)?,
+        recipes,
         ops: load_ops(&config)?,
         clock: Arc::clone(&clock),
         ..net::game::GameConfig::default()
@@ -806,6 +853,8 @@ mod tests {
             blocks_report: None,
             collision_report: None,
             hardness_report: None,
+            items_report: None,
+            recipes_report: None,
             light_report: None,
             light_recalc: false,
             light_budget_cells: config::DEFAULT_LIGHT_BUDGET_CELLS,

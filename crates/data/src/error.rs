@@ -167,6 +167,39 @@ pub enum DataError {
         source: io::Error,
     },
 
+    /// The items report file cannot be read.
+    #[error("cannot read items report {path}: {source}")]
+    ItemsReportRead {
+        /// Path of the report file.
+        path: String,
+        /// Underlying I/O error.
+        source: io::Error,
+    },
+
+    /// The items report describes no item: it is not a report the test
+    /// client's `items_report` command wrote.
+    #[error("items report {path} contains no items")]
+    EmptyItemsReport {
+        /// Path of the report file.
+        path: String,
+    },
+
+    /// The recipe report file cannot be read.
+    #[error("cannot read recipe report {path}: {source}")]
+    RecipesReportRead {
+        /// Path of the report file.
+        path: String,
+        /// Underlying I/O error.
+        source: io::Error,
+    },
+
+    /// The recipe report describes no recipe.
+    #[error("recipe report {path} contains no recipes")]
+    EmptyRecipesReport {
+        /// Path of the report file.
+        path: String,
+    },
+
     /// The light-properties report describes no state: it is not a report
     /// the test client's `lightprops` command wrote.
     #[error("light report {path} contains no block states")]
