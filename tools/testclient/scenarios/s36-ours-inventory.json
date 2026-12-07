@@ -1,4 +1,5 @@
 {
+  "tags": ["inventory"],
   "id": "s36",
   "title": "S36 ours: container clicks, 2x2 craft, swap, pickup-all, throw",
   "playerA": "BagOurs",

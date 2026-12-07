@@ -1,4 +1,5 @@
 {
+  "tags": ["pose", "dig"],
   "id": "s7",
   "title": "observer joins while A holds sneak or sprint (vanilla facts only)",
   "playerA": "Alice",

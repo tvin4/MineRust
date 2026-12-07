@@ -1,4 +1,5 @@
 {
+  "tags": ["pose"],
   "id": "s1b",
   "title": "observer joins while A is already standing and turned (stage 10, encoder A)",
   "playerA": "Alice",

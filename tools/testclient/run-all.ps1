@@ -13,14 +13,24 @@
 [CmdletBinding()]
 param(
 	[switch]$Quick,
+	[switch]$Standard,
 	[switch]$Full,
 	[switch]$Resume,
 	[switch]$DryRun,
 	[string]$RunDir = '',
 	[string[]]$Scenarios = @(),
+	[string[]]$Tags = @(),
 	[int]$TimeoutSec = 3600,
 	[switch]$SkipCargo
 )
+# Step 42e levels: -Quick (no GUI), -Standard (fast live subset, ~25 min) and
+# -Full (every scenario). Standard reuses the live path with a fixed scenario
+# list, so L0/build/golden/replay still run.
+$standardIds = @('s1', 's1b', 's3', 's7', 's12', 's14', 's17', 's21-l2', 's21-time', 's24-tab', 's29', 's36')
+if ($Standard) {
+	$Full = $true
+	if ($Scenarios.Count -eq 0) { $Scenarios = $standardIds }
+}
 if (-not $env:MINERUST_DATA) { $env:MINERUST_DATA = 'E:\MineRust-data' }
 
 $ErrorActionPreference = 'Stop'
@@ -30,6 +40,18 @@ $repo = 'E:\projects\MineRust'
 . (Join-Path $here 'golden.ps1')
 . (Join-Path $here 'unified.ps1')
 $script:repoRoot = $repo
+
+# -Tags: run the scenarios whose schema:2 `tags` contain any requested tag.
+if ($Tags.Count -gt 0 -and $Scenarios.Count -eq 0) {
+	$Full = $true
+	$Scenarios = @(Get-ScenarioObjects -ScenarioDir (Join-Path $here 'scenarios') |
+		Where-Object { $_.Cfg } |
+		Where-Object {
+			$scenarioTags = @($_.Cfg.tags)
+			@($scenarioTags | Where-Object { $Tags -contains [string]$_ }).Count -gt 0
+		} | ForEach-Object { [string]$_.Cfg.id })
+	if ($Scenarios.Count -eq 0) { Write-Host ("run-all: no scenario carries tag(s) {0}" -f ($Tags -join ',')) }
+}
 
 if (-not $Quick -and -not $Full) { $Quick = $true }
 if (-not $RunDir) {
