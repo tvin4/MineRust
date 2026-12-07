@@ -19,12 +19,13 @@ use data::{GameData, PacketIds};
 use protocol::{
     decode_frame, BlockChangedAck, BlockDestruction, BlockUpdate, ChatCommand, ChatCommandSigned,
     ChatMessage, ChunkBatchReceived, ClientInformation, CommandSuggestion, CommandSuggestions,
-    ConfirmTeleportation, ContainerSetContent, ContainerSetSlot, DisconnectPlay, GameEvent,
-    ItemStack, KeepAlive, LevelEvent, PacketReader, PickItemFromBlock, PlayerAbilities,
-    PlayerAction, PlayerChat, PlayerCommand, PlayerInfoGameMode, PlayerInput, Position,
-    ProtocolState, Punch, SetCarriedItem, SetCreativeModeSlot, SetHeldSlot, SetTime, StatusInfo,
-    SynchronizePlayerPosition, SystemChat, UseItemOn, MAX_STRING_CHARS, MOVE_PLAYER_POS,
-    MOVE_PLAYER_POS_ROT, MOVE_PLAYER_ROT, MOVE_PLAYER_STATUS_ONLY, PLAY_PLUGIN_MESSAGE,
+    ConfirmTeleportation, ContainerClick, ContainerClose, ContainerSetContent, ContainerSetSlot,
+    DisconnectPlay, GameEvent, KeepAlive, LevelEvent, PacketReader, PickItemFromBlock,
+    PlayerAbilities, PlayerAction, PlayerChat, PlayerCommand, PlayerInfoGameMode, PlayerInput,
+    Position, ProtocolState, Punch, SetCarriedItem, SetCreativeModeSlot, SetHeldSlot, SetTime,
+    StatusInfo, SynchronizePlayerPosition, SystemChat, UseItemOn, MAX_STRING_CHARS,
+    MOVE_PLAYER_POS, MOVE_PLAYER_POS_ROT, MOVE_PLAYER_ROT, MOVE_PLAYER_STATUS_ONLY,
+    PLAY_PLUGIN_MESSAGE,
 };
 use std::sync::Arc;
 
@@ -532,12 +533,12 @@ where
                     }
                     // The whole player inventory (Шаг 24a): window 0, the
                     // 46-slot menu and an empty cursor.
-                    Some(ServerMessage::ContainerSetContent { state_id, items }) => {
+                    Some(ServerMessage::ContainerSetContent { state_id, items, carried }) => {
                         let packet = ContainerSetContent {
                             window: 0,
                             state_id,
                             items,
-                            carried: ItemStack::empty(),
+                            carried,
                         };
                         write_tracked(
                             &mut writer,
@@ -971,6 +972,30 @@ where
                             .await
                         {
                             warn!(%err, "the game thread is gone, hotbar selection dropped");
+                        }
+                    }
+                    id if id == ids.id(ContainerClick::KEY) => {
+                        let packet = ContainerClick::decode_payload(&mut payload)?;
+                        payload.ensure_empty()?;
+                        if let Err(err) = game
+                            .send(ToGame::ContainerClick {
+                                id: player_id,
+                                click: packet,
+                            })
+                            .await
+                        {
+                            warn!(%err, "the game thread is gone, container click dropped");
+                        }
+                    }
+                    id if id == ids.id(ContainerClose::KEY) => {
+                        let packet = ContainerClose::decode_payload(&mut payload)?;
+                        payload.ensure_empty()?;
+                        let _ = packet;
+                        if let Err(err) = game
+                            .send(ToGame::ContainerClose { id: player_id })
+                            .await
+                        {
+                            warn!(%err, "the game thread is gone, container close dropped");
                         }
                     }
                     id if id == ids.id(PickItemFromBlock::KEY) => {

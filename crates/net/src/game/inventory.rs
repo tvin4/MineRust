@@ -17,10 +17,10 @@
 //! this module never inspects them. A stack with components is not written to
 //! the player file (Шаг 24d debt: the NBT form of a component is not modelled).
 
-use protocol::ItemStack;
+use protocol::{ContainerClick, HashedStack, ItemStack};
 use tracing::debug;
 
-use data::RegistryIds;
+use data::{ItemInfo, Recipes, RegistryIds};
 use playerdata::SavedItem;
 
 /// Slots of the player-inventory menu.
@@ -55,6 +55,46 @@ pub struct Inventory {
     slots: Vec<ItemStack>,
     selected: i32,
     state_id: i32,
+    /// The stack held on the cursor. The server keeps it but, per the S31
+    /// trace, sends no `set_cursor_item` in these paths.
+    cursor: ItemStack,
+    /// The slots as the client last saw them. A click packet carries the
+    /// client's hashed predictions; before applying the click the predicted
+    /// slots are copied here, so the answer only carries the slots the server
+    /// changed and the client did not predict (step 40b's S31 trace sent a
+    /// single result-slot update per craft).
+    remote: Vec<ItemStack>,
+}
+
+/// Crafting result slot of the player menu.
+pub const RESULT_SLOT: i16 = 0;
+/// First crafting-grid slot of the player menu.
+pub const GRID_START: i16 = 1;
+/// Last crafting-grid slot of the player menu.
+pub const GRID_END: i16 = 4;
+
+/// What one container click changed, in the order the answers must be sent.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ClickOutcome {
+    /// Nothing changed on the server and no state update is due.
+    Unchanged,
+    /// The named slots changed: `container_set_slot` each, with the new state.
+    Synced {
+        /// New window state id.
+        state_id: i32,
+        /// Changed slots with their new stacks.
+        slots: Vec<(i16, ItemStack)>,
+    },
+    /// The client's state id did not match (or too much changed): resend the
+    /// whole window and the cursor.
+    Resync {
+        /// Window state id to echo.
+        state_id: i32,
+        /// All menu slots.
+        slots: Vec<ItemStack>,
+        /// The carried stack.
+        cursor: ItemStack,
+    },
 }
 
 impl Default for Inventory {
@@ -64,13 +104,496 @@ impl Default for Inventory {
 }
 
 impl Inventory {
+    /// The stack held on the cursor (server model).
+    pub fn cursor(&self) -> &ItemStack {
+        &self.cursor
+    }
+
+    /// Applies one serverbound `container_click` and returns the answer to
+    /// send (Шаг 41). Vanilla's shape: if the client's state id matches, the
+    /// predicted slots are marked as seen, the click is applied, the crafting
+    /// result is recomputed, and only the slots that still differ are sent
+    /// (a single result-slot update for a craft, as the S31 trace shows).
+    pub fn click(
+        &mut self,
+        click: &ContainerClick,
+        items: &ItemInfo,
+        recipes: Option<&Recipes>,
+    ) -> ClickOutcome {
+        if click.window != 0 {
+            return ClickOutcome::Unchanged;
+        }
+        if click.state_id != self.state_id {
+            return ClickOutcome::Resync {
+                state_id: self.state_id,
+                slots: self.slots.clone(),
+                cursor: self.cursor.clone(),
+            };
+        }
+        for (slot, hashed) in &click.changed {
+            if (0..SLOT_COUNT as i16).contains(slot) {
+                if let Some(remote) = self.remote.get_mut(usize::from(*slot as u16)) {
+                    *remote = hashed_stack(*hashed);
+                }
+            }
+        }
+        let grid_before: [ItemStack; 4] = [
+            self.slots[usize::from(GRID_START as u16)].clone(),
+            self.slots[usize::from(GRID_START as u16) + 1].clone(),
+            self.slots[usize::from(GRID_START as u16) + 2].clone(),
+            self.slots[usize::from(GRID_START as u16) + 3].clone(),
+        ];
+        match click.mode {
+            ContainerClick::MODE_PICKUP => self.pickup(click.slot, click.button, items, recipes),
+            ContainerClick::MODE_QUICK_MOVE => self.quick_move(click.slot, items, recipes),
+            ContainerClick::MODE_SWAP => self.swap_with_hotbar(click.slot, click.button),
+            ContainerClick::MODE_THROW => self.throw(click.slot, click.button),
+            ContainerClick::MODE_PICKUP_ALL => self.pickup_all(click.slot, items),
+            // CLONE (creative) and QUICK_CRAFT (drag painting) are not in the
+            // S31 trace; they are debts for a later step, not guessed.
+            _ => {}
+        }
+        // Vanilla `InventoryMenu.slotsChanged` runs whenever the grid changed
+        // and sends the result slot on its own (incrementing the state id),
+        // even if the result value did not change. The S31 trace shows exactly
+        // that: one result-slot update after the craft, none for the clicks
+        // that only moved stacks.
+        let grid_changed = (0..4).any(|index| {
+            let slot = usize::from(GRID_START as u16) + index;
+            !same_stack(&self.slots[slot], &grid_before[index])
+        });
+        let force_result = if recipes.is_some() && grid_changed {
+            self.refresh_result(recipes);
+            true
+        } else {
+            false
+        };
+        self.broadcast(force_result)
+    }
+
+    /// Recomputes the crafting result slot from the 2×2 grid.
+    fn refresh_result(&mut self, recipes: Option<&Recipes>) {
+        let Some(recipes) = recipes else {
+            return;
+        };
+        let grid = [
+            slot_item(&self.slots, GRID_START),
+            slot_item(&self.slots, GRID_START + 1),
+            slot_item(&self.slots, GRID_START + 2),
+            slot_item(&self.slots, GRID_START + 3),
+        ];
+        let next = match recipes.matching(&grid) {
+            Some(recipe) => ItemStack::new(recipe.result_item, recipe.result_count),
+            None => ItemStack::empty(),
+        };
+        self.slots[usize::from(RESULT_SLOT as u16)] = next;
+    }
+
+    fn pickup(&mut self, slot: i16, button: i8, items: &ItemInfo, recipes: Option<&Recipes>) {
+        let Some(index) = self.slot_index(slot) else {
+            return;
+        };
+        if slot == RESULT_SLOT {
+            self.take_result(button, items, recipes);
+            return;
+        }
+        let stack = self.slots[index].clone();
+        if self.cursor.is_empty() {
+            if stack.is_empty() {
+                return;
+            }
+            if button == 0 {
+                self.slots[index] = ItemStack::empty();
+                self.cursor = stack;
+            } else {
+                let take = (stack.count + 1) / 2;
+                self.slots[index].count = stack.count - take;
+                if self.slots[index].count <= 0 {
+                    self.slots[index] = ItemStack::empty();
+                }
+                self.cursor = with_count(&stack, take);
+            }
+            return;
+        }
+        if stack.is_empty() {
+            if button == 0 {
+                self.slots[index] = self.cursor.clone();
+                self.cursor = ItemStack::empty();
+            } else {
+                self.slots[index] = with_count(&self.cursor, 1);
+                self.cursor.count -= 1;
+                if self.cursor.count <= 0 {
+                    self.cursor = ItemStack::empty();
+                }
+            }
+            return;
+        }
+        if same_stack(&self.cursor, &stack) {
+            let max = items.max_stack(self.cursor.item);
+            if button == 0 {
+                let room = max - stack.count;
+                let moved = room.min(self.cursor.count);
+                if moved > 0 {
+                    self.slots[index].count += moved;
+                    self.cursor.count -= moved;
+                    if self.cursor.count <= 0 {
+                        self.cursor = ItemStack::empty();
+                    }
+                }
+            } else if stack.count < max {
+                self.slots[index].count += 1;
+                self.cursor.count -= 1;
+                if self.cursor.count <= 0 {
+                    self.cursor = ItemStack::empty();
+                }
+            }
+            return;
+        }
+        if button == 0 {
+            self.slots[index] = self.cursor.clone();
+            self.cursor = stack;
+        }
+    }
+
+    /// Takes the crafting result: the whole result goes to the cursor (or a
+    /// matching cursor stack) and one ingredient is consumed from each grid
+    /// slot. `[гипотеза]`: the traced 2×2 recipes craft one result per take.
+    fn take_result(&mut self, _button: i8, items: &ItemInfo, recipes: Option<&Recipes>) {
+        let result = self.slots[usize::from(RESULT_SLOT as u16)].clone();
+        if result.is_empty() {
+            return;
+        }
+        if !self.cursor.is_empty() && !same_stack(&self.cursor, &result) {
+            return;
+        }
+        let max = items.max_stack(result.item);
+        if self.cursor.count + result.count > max {
+            return;
+        }
+        self.cursor = with_count(&result, self.cursor.count + result.count);
+        self.consume_grid();
+        self.refresh_result(recipes);
+    }
+
+    fn consume_grid(&mut self) {
+        for slot in GRID_START..=GRID_END {
+            let index = usize::from(slot as u16);
+            if self.slots[index].is_empty() {
+                continue;
+            }
+            self.slots[index].count -= 1;
+            if self.slots[index].count <= 0 {
+                self.slots[index] = ItemStack::empty();
+            }
+        }
+    }
+
+    /// Closes the player inventory window: the crafting grid goes back to the
+    /// main inventory and hotbar (as vanilla `InventoryMenu.removed` does).
+    /// Items that do not fit stay in the grid instead of being lost; the S31
+    /// trace closed an empty grid, so the full-inventory case is a debt.
+    /// The player inventory has no input slot and no answer is sent on close.
+    pub fn close_grid(&mut self, items: &ItemInfo) {
+        for slot in GRID_START..=GRID_END {
+            let index = usize::from(slot as u16);
+            if self.slots[index].is_empty() {
+                continue;
+            }
+            let stack = self.slots[index].clone();
+            let leftover = self.move_into(&stack, MAIN_START, HOTBAR_END, false, items);
+            self.slots[index] = leftover.unwrap_or_else(ItemStack::empty);
+        }
+        self.slots[usize::from(RESULT_SLOT as u16)] = ItemStack::empty();
+        self.remote = self.slots.clone();
+    }
+
+    fn quick_move(&mut self, slot: i16, items: &ItemInfo, recipes: Option<&Recipes>) {
+        let Some(index) = self.slot_index(slot) else {
+            return;
+        };
+        if slot == RESULT_SLOT {
+            // Vanilla `InventoryMenu.quickMoveStack`: the result goes to
+            // `9..45` scanned backwards, so the hotbar's last empty slot wins
+            // (the S31 trace put the planks into menu slot 44). Craft until the
+            // grid empties or nothing more fits.
+            for _ in 0..64 {
+                self.refresh_result(recipes);
+                let result = self.slots[usize::from(RESULT_SLOT as u16)].clone();
+                if result.is_empty() {
+                    break;
+                }
+                if !self.move_from(index, MAIN_START, HOTBAR_END, true, items) {
+                    break;
+                }
+                self.consume_grid();
+            }
+            return;
+        }
+        if (GRID_START..=GRID_END).contains(&slot) {
+            self.move_from(index, MAIN_START, HOTBAR_END, false, items);
+            return;
+        }
+        if (MAIN_START..=MAIN_END).contains(&slot) {
+            self.move_from(index, HOTBAR_START, HOTBAR_END, false, items);
+            return;
+        }
+        if (HOTBAR_START..=HOTBAR_END).contains(&slot) {
+            self.move_from(index, MAIN_START, MAIN_END, false, items);
+        }
+    }
+
+    /// Moves as much of the stack at `index` as fits into `start..=end`;
+    /// returns whether anything moved.
+    fn move_from(
+        &mut self,
+        index: usize,
+        start: i16,
+        end: i16,
+        reverse: bool,
+        items: &ItemInfo,
+    ) -> bool {
+        let stack = self.slots[index].clone();
+        if stack.is_empty() {
+            return false;
+        }
+        let leftover = self.move_into(&stack, start, end, reverse, items);
+        match leftover {
+            None => {
+                self.slots[index] = ItemStack::empty();
+                true
+            }
+            Some(left) => {
+                let moved = left.count != stack.count;
+                self.slots[index] = left;
+                moved
+            }
+        }
+    }
+
+    /// Merges `stack` into matching slots then empty slots in `start..=end`
+    /// (scanned backwards when `reverse`). Returns the remainder, or `None`
+    /// when everything was placed.
+    fn move_into(
+        &mut self,
+        stack: &ItemStack,
+        start: i16,
+        end: i16,
+        reverse: bool,
+        items: &ItemInfo,
+    ) -> Option<ItemStack> {
+        let max = items.max_stack(stack.item);
+        let mut remaining = stack.count;
+        let mut order: Vec<i16> = (start..=end).collect();
+        if reverse {
+            order.reverse();
+        }
+        for slot in &order {
+            if remaining <= 0 {
+                break;
+            }
+            let index = usize::from(*slot as u16);
+            let target = &mut self.slots[index];
+            if target.is_empty() || !same_stack(target, stack) {
+                continue;
+            }
+            let room = max - target.count;
+            let moved = room.min(remaining);
+            target.count += moved;
+            remaining -= moved;
+        }
+        for slot in &order {
+            if remaining <= 0 {
+                break;
+            }
+            let index = usize::from(*slot as u16);
+            if !self.slots[index].is_empty() {
+                continue;
+            }
+            let moved = remaining.min(max);
+            self.slots[index] = with_count(stack, moved);
+            remaining -= moved;
+        }
+        if remaining <= 0 {
+            None
+        } else {
+            Some(with_count(stack, remaining))
+        }
+    }
+
+    fn swap_with_hotbar(&mut self, slot: i16, button: i8) {
+        if (0..HOTBAR_SLOTS as i8).contains(&button) {
+            let hotbar = HOTBAR_START + i16::from(button);
+            let Some(index) = self.slot_index(slot) else {
+                return;
+            };
+            let Some(hotbar_index) = self.slot_index(hotbar) else {
+                return;
+            };
+            if index == hotbar_index {
+                return;
+            }
+            self.slots.swap(index, hotbar_index);
+        } else if slot == ContainerClick::OUTSIDE_SLOT {
+            // Swapping with the cursor is not traced; debt.
+        }
+    }
+
+    fn throw(&mut self, slot: i16, button: i8) {
+        // The inventory side of a throw (drop and pickup are stage S1/S2).
+        // TODO(S1/S2): spawn the item entity; this step only removes the stack.
+        let take = |stack: &mut ItemStack| {
+            if stack.is_empty() {
+                return;
+            }
+            if button == 0 {
+                stack.count -= 1;
+                if stack.count <= 0 {
+                    *stack = ItemStack::empty();
+                }
+            } else {
+                *stack = ItemStack::empty();
+            }
+        };
+        if self.cursor.is_empty() {
+            if let Some(index) = self.slot_index(slot) {
+                take(&mut self.slots[index]);
+            }
+        } else {
+            take(&mut self.cursor);
+        }
+    }
+
+    fn pickup_all(&mut self, slot: i16, items: &ItemInfo) {
+        if self.cursor.is_empty() {
+            return;
+        }
+        let Some(index) = self.slot_index(slot) else {
+            return;
+        };
+        if !self.slots[index].is_empty() {
+            return;
+        }
+        let max = items.max_stack(self.cursor.item);
+        for other in 0..SLOT_COUNT {
+            if self.cursor.count >= max {
+                break;
+            }
+            if other == index {
+                continue;
+            }
+            let stack = &self.slots[other];
+            if stack.is_empty() || !same_stack(stack, &self.cursor) {
+                continue;
+            }
+            let moved = (max - self.cursor.count).min(stack.count);
+            self.cursor.count += moved;
+            self.slots[other].count -= moved;
+            if self.slots[other].count <= 0 {
+                self.slots[other] = ItemStack::empty();
+            }
+        }
+    }
+
+    fn slot_index(&self, slot: i16) -> Option<usize> {
+        if (0..SLOT_COUNT as i16).contains(&slot) {
+            Some(usize::from(slot as u16))
+        } else {
+            None
+        }
+    }
+
+    /// Compares the model with the client's last-seen slots and builds the
+    /// answer.
+    fn broadcast(&mut self, force_result_slot: bool) -> ClickOutcome {
+        let mut changed: Vec<(i16, ItemStack)> = Vec::new();
+        for slot in 0..SLOT_COUNT {
+            let slot_id = slot as i16;
+            if force_result_slot && slot_id == RESULT_SLOT {
+                continue;
+            }
+            if !same_stack(&self.slots[slot], &self.remote[slot]) {
+                changed.push((slot_id, self.slots[slot].clone()));
+            }
+        }
+        if changed.is_empty() && !force_result_slot {
+            return ClickOutcome::Unchanged;
+        }
+        if changed.len() > SLOT_COUNT / 2 {
+            self.remote = self.slots.clone();
+            return ClickOutcome::Resync {
+                state_id: self.state_id,
+                slots: self.slots.clone(),
+                cursor: self.cursor.clone(),
+            };
+        }
+        self.state_id = self.state_id.wrapping_add(1);
+        let state_id = self.state_id;
+        let mut sent = Vec::new();
+        if force_result_slot {
+            let result = self.slots[usize::from(RESULT_SLOT as u16)].clone();
+            self.remote[usize::from(RESULT_SLOT as u16)] = result.clone();
+            sent.push((RESULT_SLOT, result));
+        }
+        for (slot, stack) in changed {
+            self.remote[usize::from(slot as u16)] = stack.clone();
+            sent.push((slot, stack));
+        }
+        ClickOutcome::Synced {
+            state_id,
+            slots: sent,
+        }
+    }
+}
+
+/// Whether two stacks are the same item with the same components.
+pub fn same_stack(a: &ItemStack, b: &ItemStack) -> bool {
+    (a.is_empty() && b.is_empty())
+        || (!a.is_empty() && !b.is_empty() && a.item == b.item && a.components == b.components)
+}
+
+/// A copy of `stack` with a different count; empty at zero.
+fn with_count(stack: &ItemStack, count: i32) -> ItemStack {
+    if count <= 0 {
+        return ItemStack::empty();
+    }
+    ItemStack {
+        count,
+        item: stack.item,
+        components: stack.components.clone(),
+    }
+}
+
+/// The item id of a menu slot, or `None` when empty.
+fn slot_item(slots: &[ItemStack], slot: i16) -> Option<i32> {
+    let index = usize::from(slot as u16);
+    slots
+        .get(index)
+        .filter(|stack| !stack.is_empty())
+        .map(|stack| stack.item)
+}
+
+/// The client's hashed prediction as a component-free stack (only used for
+/// the remote comparison; a damaged tool loses its components here and will
+/// be re-sent, which is safe).
+fn hashed_stack(hashed: HashedStack) -> ItemStack {
+    if hashed.is_empty() {
+        ItemStack::empty()
+    } else {
+        ItemStack::new(hashed.item, hashed.count)
+    }
+}
+
+impl Inventory {
     /// An empty inventory: all 46 slots air, slot 0 selected and the window
     /// state id `1` (the value the join `container_set_content` carries).
     pub fn empty() -> Self {
+        let slots = vec![ItemStack::empty(); SLOT_COUNT];
         Self {
-            slots: vec![ItemStack::empty(); SLOT_COUNT],
+            remote: slots.clone(),
+            slots,
             selected: 0,
             state_id: 1,
+            cursor: ItemStack::empty(),
         }
     }
 
@@ -103,6 +626,7 @@ impl Inventory {
                 *target = ItemStack::new(id, item.count);
             }
         }
+        inventory.remote = inventory.slots.clone();
         inventory
     }
 
@@ -154,11 +678,17 @@ impl Inventory {
         if !(0..SLOT_COUNT as i16).contains(&slot) {
             return false;
         }
-        if let Some(target) = self.slots.get_mut(usize::from(slot as u16)) {
-            *target = stack;
-            return true;
+        let index = usize::from(slot as u16);
+        if index >= self.slots.len() {
+            return false;
         }
-        false
+        // The client already has this stack (it sent it), and the trace has no
+        // clientbound answer, so the remote copy moves with the model.
+        self.slots[index] = stack.clone();
+        if let Some(remote) = self.remote.get_mut(index) {
+            *remote = stack;
+        }
+        true
     }
 
     /// The creative pick of one item (S17): select a hotbar slot that already
@@ -186,6 +716,9 @@ impl Inventory {
             .unwrap_or(HOTBAR_START + self.selected as i16);
         let index = usize::from(slot as u16);
         self.slots[index] = stack;
+        if let Some(remote) = self.remote.get_mut(index) {
+            *remote = self.slots[index].clone();
+        }
         if (HOTBAR_START..=HOTBAR_END).contains(&slot) {
             self.selected = i32::from(slot - HOTBAR_START);
         }
@@ -263,10 +796,13 @@ mod tests {
         data::registries_from_json(
             r#"{"minecraft:item": {"entries": {
                 "minecraft:stone": {"protocol_id": 1},
+                "minecraft:ender_pearl": {"protocol_id": 20},
                 "minecraft:dirt": {"protocol_id": 55},
                 "minecraft:oak_planks": {"protocol_id": 63},
+                "minecraft:oak_log": {"protocol_id": 163},
                 "minecraft:glass": {"protocol_id": 231},
-                "minecraft:oak_stairs": {"protocol_id": 515}
+                "minecraft:oak_stairs": {"protocol_id": 515},
+                "minecraft:stick": {"protocol_id": 1060}
             }}}"#,
         )
         .expect("valid registries report")
@@ -427,5 +963,380 @@ mod tests {
         inventory.set_creative(36, stack);
         assert!(inventory.saved_hotbar(Some(&items)).is_empty());
         assert_eq!(hotbar(&inventory).len(), 9);
+    }
+
+    fn item_info() -> ItemInfo {
+        ItemInfo::parse(
+            r#"{"entries": {
+                "minecraft:stone": {"id": 1, "max_stack": 64, "max_damage": 0},
+                "minecraft:ender_pearl": {"id": 20, "max_stack": 16, "max_damage": 0},
+                "minecraft:oak_planks": {"id": 63, "max_stack": 64, "max_damage": 0},
+                "minecraft:oak_log": {"id": 163, "max_stack": 64, "max_damage": 0},
+                "minecraft:stick": {"id": 1060, "max_stack": 64, "max_damage": 0}
+            }}"#,
+            "test".to_owned(),
+        )
+        .expect("valid items report")
+    }
+
+    fn recipes() -> Recipes {
+        Recipes::parse(
+            r####"{
+              "tags": {"minecraft:oak_logs": {"values": ["minecraft:oak_log"]}},
+              "recipes": {
+                "minecraft:oak_planks": {
+                  "type": "minecraft:crafting_shapeless",
+                  "ingredients": ["#minecraft:oak_logs"],
+                  "result": {"count": 4, "id": "minecraft:oak_planks"}
+                }
+              }
+            }"####,
+            "test".to_owned(),
+            &registries(),
+        )
+        .expect("valid recipe report")
+    }
+
+    fn hs(item: i32, count: i32) -> HashedStack {
+        HashedStack { item, count }
+    }
+
+    fn click(
+        state: i32,
+        slot: i16,
+        button: i8,
+        mode: i32,
+        changed: &[(i16, HashedStack)],
+        carried: HashedStack,
+    ) -> ContainerClick {
+        ContainerClick {
+            window: 0,
+            state_id: state,
+            slot,
+            button,
+            mode,
+            changed: changed.to_vec(),
+            carried,
+        }
+    }
+
+    #[test]
+    fn pickup_and_place_move_the_stack_through_the_cursor() {
+        let items = item_info();
+        let mut inventory = Inventory::empty();
+        inventory.set_creative(36, ItemStack::new(1, 64));
+        let state = inventory.state_id();
+        inventory.click(
+            &click(
+                state,
+                36,
+                0,
+                ContainerClick::MODE_PICKUP,
+                &[],
+                HashedStack::EMPTY,
+            ),
+            &items,
+            None,
+        );
+        assert!(inventory.stack(36).expect("slot").is_empty());
+        assert_eq!(inventory.cursor().item, 1);
+        assert_eq!(inventory.cursor().count, 64);
+        let state = inventory.state_id();
+        inventory.click(
+            &click(
+                state,
+                9,
+                0,
+                ContainerClick::MODE_PICKUP,
+                &[],
+                HashedStack::EMPTY,
+            ),
+            &items,
+            None,
+        );
+        assert!(inventory.cursor().is_empty());
+        assert_eq!(inventory.stack(9).expect("slot").count, 64);
+    }
+
+    #[test]
+    fn right_click_splits_a_stack_and_places_one() {
+        let items = item_info();
+        let mut inventory = Inventory::empty();
+        inventory.set_creative(36, ItemStack::new(1, 64));
+        let state = inventory.state_id();
+        inventory.click(
+            &click(
+                state,
+                36,
+                1,
+                ContainerClick::MODE_PICKUP,
+                &[],
+                HashedStack::EMPTY,
+            ),
+            &items,
+            None,
+        );
+        assert_eq!(inventory.cursor().count, 32);
+        assert_eq!(inventory.stack(36).expect("slot").count, 32);
+        let state = inventory.state_id();
+        inventory.click(
+            &click(
+                state,
+                9,
+                1,
+                ContainerClick::MODE_PICKUP,
+                &[],
+                HashedStack::EMPTY,
+            ),
+            &items,
+            None,
+        );
+        assert_eq!(inventory.stack(9).expect("slot").count, 1);
+        assert_eq!(inventory.cursor().count, 31);
+    }
+
+    #[test]
+    fn quick_move_respects_the_stack_cap_and_the_target_region() {
+        let items = item_info();
+        let mut inventory = Inventory::empty();
+        // A full main stack of pearls and a hotbar stack with room for six.
+        inventory.set_creative(9, ItemStack::new(20, 10));
+        inventory.set_creative(36, ItemStack::new(20, 4));
+        let state = inventory.state_id();
+        inventory.click(
+            &click(
+                state,
+                9,
+                0,
+                ContainerClick::MODE_QUICK_MOVE,
+                &[],
+                HashedStack::EMPTY,
+            ),
+            &items,
+            None,
+        );
+        assert_eq!(inventory.stack(36).expect("slot").count, 14, "4 + 10");
+        assert!(inventory.stack(9).expect("slot").is_empty());
+    }
+
+    #[test]
+    fn swapping_with_a_hotbar_key_swaps_the_slots() {
+        let items = item_info();
+        let mut inventory = Inventory::empty();
+        inventory.set_creative(9, ItemStack::new(63, 4));
+        inventory.set_creative(41, ItemStack::new(1, 1));
+        let state = inventory.state_id();
+        inventory.click(
+            &click(
+                state,
+                9,
+                5,
+                ContainerClick::MODE_SWAP,
+                &[],
+                HashedStack::EMPTY,
+            ),
+            &items,
+            None,
+        );
+        assert_eq!(inventory.stack(41).expect("hotbar").item, 63);
+        assert_eq!(inventory.stack(9).expect("main").item, 1);
+    }
+
+    #[test]
+    fn throwing_removes_one_or_the_whole_stack_from_the_inventory() {
+        // The item entity itself is stage S1/S2; this checks the inventory side.
+        let items = item_info();
+        let mut inventory = Inventory::empty();
+        inventory.set_creative(36, ItemStack::new(1, 10));
+        let state = inventory.state_id();
+        inventory.click(
+            &click(
+                state,
+                36,
+                0,
+                ContainerClick::MODE_THROW,
+                &[],
+                HashedStack::EMPTY,
+            ),
+            &items,
+            None,
+        );
+        assert_eq!(inventory.stack(36).expect("slot").count, 9);
+        let state = inventory.state_id();
+        inventory.click(
+            &click(
+                state,
+                36,
+                1,
+                ContainerClick::MODE_THROW,
+                &[],
+                HashedStack::EMPTY,
+            ),
+            &items,
+            None,
+        );
+        assert!(inventory.stack(36).expect("slot").is_empty());
+    }
+
+    #[test]
+    fn pickup_all_collects_matching_stacks_onto_the_cursor() {
+        let items = item_info();
+        let mut inventory = Inventory::empty();
+        inventory.set_creative(9, ItemStack::new(1060, 1));
+        inventory.set_creative(10, ItemStack::new(1060, 1));
+        let state = inventory.state_id();
+        // Cursor gets one stick, then the double click collects the other.
+        inventory.click(
+            &click(
+                state,
+                9,
+                0,
+                ContainerClick::MODE_PICKUP,
+                &[],
+                HashedStack::EMPTY,
+            ),
+            &items,
+            None,
+        );
+        let state = inventory.state_id();
+        inventory.click(
+            &click(
+                state,
+                9,
+                0,
+                ContainerClick::MODE_PICKUP_ALL,
+                &[],
+                HashedStack::EMPTY,
+            ),
+            &items,
+            None,
+        );
+        assert_eq!(inventory.cursor().item, 1060);
+        assert_eq!(inventory.cursor().count, 2);
+        assert!(inventory.stack(10).expect("slot").is_empty());
+    }
+
+    #[test]
+    fn a_stale_state_id_resyncs_the_whole_window() {
+        let items = item_info();
+        let mut inventory = Inventory::empty();
+        inventory.set_creative(36, ItemStack::new(1, 5));
+        let outcome = inventory.click(
+            &click(
+                9999,
+                36,
+                0,
+                ContainerClick::MODE_PICKUP,
+                &[],
+                HashedStack::EMPTY,
+            ),
+            &items,
+            None,
+        );
+        match outcome {
+            ClickOutcome::Resync {
+                slots, state_id, ..
+            } => {
+                assert_eq!(state_id, inventory.state_id());
+                assert_eq!(slots.len(), SLOT_COUNT);
+                assert_eq!(slots[36].count, 5, "the model did not change");
+            }
+            other => panic!("expected a resync, got {other:?}"),
+        }
+    }
+
+    /// The S31 click sequence, with the client's own hashed predictions: the
+    /// only answers are the two result-slot updates (`planks x4` after the log
+    /// enters the grid, empty after the quick-move crafts it away). This is the
+    /// server side of the traced `container_set_slot` rows.
+    #[test]
+    fn the_s31_craft_sequence_sends_only_the_result_slot() {
+        let items = item_info();
+        let recipes = recipes();
+        let mut inventory = Inventory::empty();
+        inventory.set_creative(36, ItemStack::new(163, 4));
+
+        let state = inventory.state_id();
+        // #1 pick the four logs: the client predicts an empty slot 36.
+        let first = inventory.click(
+            &click(
+                state,
+                36,
+                0,
+                ContainerClick::MODE_PICKUP,
+                &[(36, HashedStack::EMPTY)],
+                hs(163, 4),
+            ),
+            &items,
+            Some(&recipes),
+        );
+        assert_eq!(first, ClickOutcome::Unchanged);
+
+        // #2 place one log into the 2x2 slot 1: the result slot is announced.
+        let second = inventory.click(
+            &click(
+                state,
+                1,
+                1,
+                ContainerClick::MODE_PICKUP,
+                &[(1, hs(163, 1))],
+                hs(163, 3),
+            ),
+            &items,
+            Some(&recipes),
+        );
+        let ClickOutcome::Synced { state_id, slots } = second else {
+            panic!("the craft must send the result slot, got {second:?}");
+        };
+        assert_eq!(state_id, state + 1);
+        assert_eq!(slots.len(), 1);
+        assert_eq!(slots[0].0, RESULT_SLOT);
+        assert_eq!(slots[0].1.item, 63);
+        assert_eq!(slots[0].1.count, 4);
+
+        // #3 put the three logs back into slot 36: nothing to answer.
+        let state = inventory.state_id();
+        let third = inventory.click(
+            &click(
+                state,
+                36,
+                0,
+                ContainerClick::MODE_PICKUP,
+                &[(36, hs(163, 3))],
+                HashedStack::EMPTY,
+            ),
+            &items,
+            Some(&recipes),
+        );
+        assert_eq!(third, ClickOutcome::Unchanged);
+
+        // #4 quick-move the result: the planks land in slot 44 (backwards
+        // scan), the grid empties and the result slot is announced empty.
+        let fourth = inventory.click(
+            &click(
+                state,
+                RESULT_SLOT,
+                0,
+                ContainerClick::MODE_QUICK_MOVE,
+                &[
+                    (0, HashedStack::EMPTY),
+                    (1, HashedStack::EMPTY),
+                    (44, hs(63, 4)),
+                ],
+                HashedStack::EMPTY,
+            ),
+            &items,
+            Some(&recipes),
+        );
+        let ClickOutcome::Synced { state_id, slots } = fourth else {
+            panic!("the quick-move must announce the result slot, got {fourth:?}");
+        };
+        assert_eq!(state_id, state + 1);
+        assert_eq!(slots.len(), 1);
+        assert_eq!(slots[0].0, RESULT_SLOT);
+        assert!(slots[0].1.is_empty());
+        assert_eq!(inventory.stack(44).expect("hotbar").item, 63);
+        assert_eq!(inventory.stack(44).expect("hotbar").count, 4);
+        assert!(inventory.stack(1).expect("grid").is_empty());
     }
 }

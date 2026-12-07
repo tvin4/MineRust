@@ -66,6 +66,18 @@ pub enum ToGame {
         /// Hotbar slot (`0..=8`).
         slot: i16,
     },
+    /// A player clicked a slot in the player inventory window (Шаг 41).
+    ContainerClick {
+        /// Player that clicked.
+        id: PlayerId,
+        /// The decoded click (window, state, slot, button, mode, predictions).
+        click: protocol::ContainerClick,
+    },
+    /// A player closed the player inventory window (Шаг 41).
+    ContainerClose {
+        /// Player that closed.
+        id: PlayerId,
+    },
     /// Creative "pick block" (Шаг 24a): the block, not its state.
     PickItem {
         /// Player that picked.
@@ -259,13 +271,15 @@ pub enum ServerMessage {
         /// Hotbar slot (`0..=8`).
         slot: i32,
     },
-    /// The whole player-inventory window (Шаг 24a): `container_set_content`
-    /// with window `0`, 46 slots and the empty cursor.
+    /// The whole player-inventory window (Шаг 24a/41): `container_set_content`
+    /// with window `0`, 46 slots and the carried stack.
     ContainerSetContent {
         /// Window state id (the join carries `1`).
         state_id: i32,
         /// Every menu slot, in menu order.
         items: Vec<ItemStack>,
+        /// The stack held on the cursor.
+        carried: ItemStack,
     },
     /// One player-inventory slot changed (Шаг 24a): `container_set_slot`,
     /// the answer to a creative pick that added an item.

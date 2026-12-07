@@ -70,7 +70,7 @@ pub use entities::{
     STANDING_HEIGHT,
 };
 pub use grid::{chunk_of_position, RegionGrid, CHUNK_SIZE};
-pub use inventory::Inventory;
+pub use inventory::{ClickOutcome, Inventory};
 pub use messages::{
     BlockAction, BlockPlacement, KickFlag, KickReason, MoveKind, MoveSlot, MoveState,
     PlayerConnection, PlayerId, PlayerJoin, ServerMessage, ToGame,
@@ -246,6 +246,13 @@ pub struct GameConfig {
     /// creative inventory and the block→item name rule of a pick. `None`
     /// leaves the inventory empty of items and saves no hotbar.
     pub registries: Option<Arc<data::RegistryIds>>,
+    /// Item stack sizes and durability (Шаг 41), read from the optional
+    /// `items_report`. `None` keeps vanilla's default stack size 64; container
+    /// clicks are ignored without it because the merge cap would be wrong.
+    pub items: Option<Arc<data::ItemInfo>>,
+    /// 2×2 crafting recipes (Шаг 41), read from the optional `recipes_report`.
+    /// `None` leaves the crafting result empty (clicks still work).
+    pub recipes: Option<Arc<data::Recipes>>,
     /// Operator UUIDs (Шаг 25b): every listed player joins with operator
     /// level [`OP_LEVEL`], the other connections with 0. The server resolves
     /// the configured names to offline UUIDs at startup; the level itself is
@@ -282,6 +289,8 @@ impl Default for GameConfig {
             worldsave: None,
             world_autosave_ticks: 0,
             registries: None,
+            items: None,
+            recipes: None,
             ops: Vec::new(),
         }
     }
@@ -893,7 +902,14 @@ fn apply<W: std::io::Write>(
             // `container_set_content` (seq 294).
             if let Some((held, state_id, items)) = announcement {
                 scheduler.deliver(id, ServerMessage::SetHeldSlot { slot: held });
-                scheduler.deliver(id, ServerMessage::ContainerSetContent { state_id, items });
+                scheduler.deliver(
+                    id,
+                    ServerMessage::ContainerSetContent {
+                        state_id,
+                        items,
+                        carried: protocol::ItemStack::empty(),
+                    },
+                );
             }
             // Шаг 25a: the others see the join line before the tab entry and
             // the spawn of this player, as the S20 vanilla trace does.
@@ -971,6 +987,72 @@ fn apply<W: std::io::Write>(
                 if !player.inventory_mut().select(slot) {
                     warn!(player = id, slot, "hotbar slot outside 0..=8");
                 }
+            }
+        }
+        ToGame::ContainerClick { id, click } => {
+            let Some(items) = config.items.as_deref() else {
+                warn!(player = id, "no items_report: container clicks are ignored");
+                return;
+            };
+            let recipes = config.recipes.as_deref();
+            let outcome = match scheduler.player_mut(id) {
+                Some(player) => player.inventory_mut().click(&click, items, recipes),
+                None => {
+                    warn!(
+                        player = id,
+                        "container click for a player that is not in a region"
+                    );
+                    return;
+                }
+            };
+            replay.record(
+                tick,
+                scheduler.region_of(id),
+                id,
+                "container_click",
+                serde_json::json!({
+                    "slot": click.slot,
+                    "button": click.button,
+                    "mode": click.mode,
+                    "state_id": click.state_id,
+                }),
+            );
+            match outcome {
+                ClickOutcome::Unchanged => {}
+                ClickOutcome::Synced { state_id, slots } => {
+                    for (slot, item) in slots {
+                        scheduler.deliver(
+                            id,
+                            ServerMessage::ContainerSetSlot {
+                                state_id,
+                                slot,
+                                item,
+                            },
+                        );
+                    }
+                }
+                ClickOutcome::Resync {
+                    state_id,
+                    slots,
+                    cursor,
+                } => {
+                    scheduler.deliver(
+                        id,
+                        ServerMessage::ContainerSetContent {
+                            state_id,
+                            items: slots,
+                            carried: cursor,
+                        },
+                    );
+                }
+            }
+        }
+        ToGame::ContainerClose { id } => {
+            let Some(items) = config.items.as_deref() else {
+                return;
+            };
+            if let Some(player) = scheduler.player_mut(id) {
+                player.inventory_mut().close_grid(items);
             }
         }
         ToGame::PickItem { id, position } => placing::pick(
