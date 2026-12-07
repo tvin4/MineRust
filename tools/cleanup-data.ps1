@@ -87,6 +87,9 @@ function Get-ClassAPlan {
 	# cache. Release binaries stay so run-all works until the next rebuild.
 	& $add (Join-Path $RepoRoot 'target\debug') 'cargo debug target'
 	& $add (Join-Path $RepoRoot 'tools\testclient\mod\build') 'mod build'
+	# .opencode/node_modules is ignored by .opencode/.gitignore and is
+	# reproducible with a package install (the plugin sources are tracked).
+	& $add (Join-Path $RepoRoot '.opencode\node_modules') 'opencode node_modules'
 	& $add (Join-Path $DataRoot 'tmp') 'scratch tmp'
 
 	# Stale worlds: keep the newest $Keep.
@@ -116,12 +119,56 @@ function Get-ClassAPlan {
 }
 
 function Get-ClassBPlan {
+	# Policy (owner, step 45a): keep the newest $Keep entries per scenario
+	# token, anything whose name appears in the docs/problems/README, and
+	# everything under run-all (the tool's own retention handles that). The
+	# rest of autotests/* plus the raw traces (*.jsonl, *.log) is proposed for
+	# deletion. .py/.md helpers under traces are never touched.
+	$ref = ''
+	$refFiles = @(
+		(Join-Path $RepoRoot 'README.md'), (Join-Path $RepoRoot 'README.ru.md'),
+		(Join-Path $RepoRoot 'problems.md'), (Join-Path $RepoRoot 'AGENTS.md'),
+		(Join-Path $RepoRoot 'ARCHITECTURE.md'), (Join-Path $RepoRoot 'docs\TESTING.md'),
+		(Join-Path $RepoRoot 'docs\PROGRESS.md'), (Join-Path $RepoRoot 'docs\SOURCES.md'),
+		(Join-Path $RepoRoot 'docs\STEP40-VANILLA-TRACES.md'),
+		(Join-Path $RepoRoot 'tools\testclient\README.md'))
+	foreach ($f in $refFiles) { if (Test-Path -LiteralPath $f) { $ref += [IO.File]::ReadAllText($f) } }
+
 	$plan = New-Object System.Collections.Generic.List[object]
-	# Research data: run-all outputs, raw traces, my step-* run dirs. Proposed
-	# only; never deleted by -Apply (needs the owner's word).
-	foreach ($dir in Get-ChildItem -LiteralPath $DataRoot -Directory -Force -ErrorAction SilentlyContinue |
-			Where-Object { $_.Name -match '^(autotests|traces|step\d|live-repro.*|world-window-p\d|world-v2-run[AB]|testclient-natives|gradle-home|gradle-dist)$' }) {
-		$plan.Add([PSCustomObject]@{ path = $dir.FullName; label = 'research data'; bytes = (Get-DirBytes $dir.FullName) })
+	$candidates = New-Object System.Collections.Generic.List[object]
+	$autotests = Join-Path $DataRoot 'autotests'
+	if (Test-Path -LiteralPath $autotests) {
+		Get-ChildItem -LiteralPath $autotests -Directory -Force -ErrorAction SilentlyContinue |
+			Where-Object { $_.Name -ne 'run-all' -and $_.Name -ne 'summaries' } | ForEach-Object { $candidates.Add($_) }
+	}
+	$traces = Join-Path $DataRoot 'traces'
+	if (Test-Path -LiteralPath $traces) {
+		Get-ChildItem -LiteralPath $traces -File -Force -ErrorAction SilentlyContinue |
+			Where-Object { $_.Extension -in '.jsonl', '.log' } | ForEach-Object { $candidates.Add($_) }
+	}
+	$groups = @{}
+	foreach ($item in $candidates) {
+		$match = [regex]::Match($item.Name, 's\d{1,2}[a-z]?')
+		$token = if ($match.Success) { $match.Value } else { 'other' }
+		if (-not $groups.ContainsKey($token)) { $groups[$token] = New-Object System.Collections.Generic.List[object] }
+		$groups[$token].Add($item)
+	}
+	foreach ($token in $groups.Keys) {
+		$sorted = @($groups[$token] | Sort-Object LastWriteTime -Descending)
+		for ($i = 0; $i -lt $sorted.Count; $i++) {
+			$item = $sorted[$i]
+			$bytes = if ($item.PSIsContainer) { Get-DirBytes $item.FullName } else { [long]$item.Length }
+			$referenced = $ref.Contains($item.Name)
+			$recent = $i -lt $Keep
+			$reason = if ($referenced) { 'referenced' } elseif ($recent) { "recent ($i+1/$Keep)" } else { 'old' }
+			$plan.Add([PSCustomObject]@{
+					path   = $item.FullName
+					label  = "class B $token"
+					bytes  = $bytes
+					action = if ($referenced -or $recent) { 'keep' } else { 'delete' }
+					reason = $reason
+				})
+		}
 	}
 	return $plan
 }
@@ -198,25 +245,34 @@ $totalA = 0L
 foreach ($entry in $classA | Sort-Object bytes -Descending) { Write-Host ("{0}  {1}  [{2}]" -f (Format-MB $entry.bytes), $entry.path, $entry.label); $totalA += $entry.bytes }
 Write-Host ("class A total: {0}" -f (Format-MB $totalA))
 Write-Host ''
-Write-Host '=== class B plan (research data; proposed only) ==='
+Write-Host '=== class B plan (policy: newest N per scenario + referenced + run-all) ==='
 $classB = Get-ClassBPlan
-$totalB = 0L
-foreach ($entry in $classB | Sort-Object bytes -Descending) { Write-Host ("{0}  {1}  [{2}]" -f (Format-MB $entry.bytes), $entry.path, $entry.label); $totalB += $entry.bytes }
-Write-Host ("class B total: {0}" -f (Format-MB $totalB))
+$bDelete = @($classB | Where-Object { $_.action -eq 'delete' })
+$bKeep = @($classB | Where-Object { $_.action -eq 'keep' })
+$bDeleteBytes = ($bDelete | Measure-Object bytes -Sum).Sum
+if ($null -eq $bDeleteBytes) { $bDeleteBytes = 0 }
+Write-Host ("B: {0} delete, {1} keep; deletable {2}" -f $bDelete.Count, $bKeep.Count, (Format-MB ([long]$bDeleteBytes)))
+Write-Host '--- top 10 class B delete by size ---'
+$bDelete | Sort-Object bytes -Descending | Select-Object -First 10 |
+	ForEach-Object { Write-Host ("{0}  {1}  [{2}]" -f (Format-MB $_.bytes), $_.path, $_.reason) }
+Write-Host '--- class B kept by links (referenced in docs) ---'
+$bKeep | Where-Object { $_.reason -eq 'referenced' } | Sort-Object bytes -Descending |
+	ForEach-Object { Write-Host ("{0}  {1}" -f (Format-MB $_.bytes), $_.path) }
 
 if (-not $Apply) {
 	Write-Host ''
-	Write-Host 'report only: nothing was deleted. Use -Apply -Class A for the class A plan.'
+	Write-Host 'report only: nothing was deleted. Use -Apply -Class A|-Class B for the plan.'
 	return
 }
 
 # --- apply ------------------------------------------------------------------
 
-if ($Class -ne 'A') { throw 'cleanup: only class A is deletable; class B needs the owner''s decision' }
+if ($Class -notin @('A', 'B')) { throw 'cleanup: only class A and B are deletable; class C is never touched' }
 Assert-NoProjectProcesses
+$planToDelete = if ($Class -eq 'A') { $classA } else { $bDelete }
 $logPath = Join-Path $DataRoot ("cleanup-{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
 $freed = 0L
-foreach ($entry in $classA | Sort-Object bytes -Descending) {
+foreach ($entry in $planToDelete | Sort-Object bytes -Descending) {
 	$safe = Assert-SafePath $entry.path
 	if ($WhatIf) {
 		Write-Host ("what-if: would remove {0}" -f $safe)

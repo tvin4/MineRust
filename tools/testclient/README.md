@@ -742,8 +742,11 @@ Bot replay сам ищет ванильные трейсы (`s26b.*vanilla`, `va
 ### Шаг 44: диск, тайминг-тесты
 
 - `tools/cleanup-data.ps1` — измерение и уборка (`-Report` по умолчанию,
-  `-Apply -Class A`, `-WhatIf`, `-Keep N`); `tools/test-cleanup-data.ps1` —
-  проверка защиты путей. Политика хранения и классы A/B/C — в `AGENTS.md`.
+  `-Apply -Class A`, `-Apply -Class B`, `-WhatIf`, `-Keep N`);
+  `tools/test-cleanup-data.ps1` — проверка защиты путей. Политика хранения и
+  классы A/B/C — в `AGENTS.md`. Класс B: последние N записей на сценарий, всё,
+  на что есть ссылки в docs/problems/README, и `run-all`; перед удалением
+  печатаются топ-10 и «оставлено по ссылкам».
 - `run-all` после прогона держит 3 последних run-каталога (сводки — в
   `summaries\`), удаляет сырые трассы зелёных сценариев, оставляет 2 последних
   `world.stale-*`. Профиль debug/test = `line-tables-only`, `incremental=false`.
