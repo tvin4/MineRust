@@ -1,4 +1,4 @@
-﻿# run-all.ps1 - one entry point for the MineRust test layers (РЁР°Рі 36e).
+# run-all.ps1 - one entry point for the MineRust test layers (РЁР°Рі 36e).
 #
 #   -Quick : no GUI. L0 (cargo fmt/clippy/test), scenario schema warnings,
 #            offline schema:2 parity, golden hit/miss for the recorded
@@ -203,6 +203,55 @@ function Write-Summaries {
 	return $failed
 }
 
+# Step 44.0.6: keep the last $Retention run-all directories (their summaries
+# are copied to <base>\summaries), delete the raw proxy traces of scenarios
+# that passed (failed ones keep theirs; golden copies live outside), and keep
+# the two newest world.stale-* worlds. Always inside the data root.
+function Invoke-RunAllRetention {
+	param([int]$Retention = 3)
+	$base = Join-Path $env:MINERUST_DATA 'autotests\run-all'
+	if (-not (Test-Path -LiteralPath $base)) { return }
+	$summaries = Join-Path $base 'summaries'
+	New-Item -ItemType Directory -Path $summaries -Force | Out-Null
+	$dirs = @(Get-ChildItem -LiteralPath $base -Directory -Force -ErrorAction SilentlyContinue |
+		Where-Object { $_.Name -ne 'summaries' } | Sort-Object LastWriteTime -Descending)
+	$removed = 0
+	for ($i = $Retention; $i -lt $dirs.Count; $i++) {
+		$dir = $dirs[$i]
+		foreach ($name in 'summary-all.json', 'summary-all.md', 'summary-all.junit.xml') {
+			$src = Join-Path $dir.FullName $name
+			if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $summaries ($dir.Name + '-' + $name)) -Force }
+		}
+		Remove-Item -LiteralPath $dir.FullName -Recurse -Force -ErrorAction SilentlyContinue
+		$removed++
+	}
+	# Raw traces of green scenarios in the run that just finished.
+	$green = 0
+	$scenariosDir = Join-Path $RunDir 'scenarios'
+	if (Test-Path -LiteralPath $scenariosDir) {
+		foreach ($child in Get-ChildItem -LiteralPath $scenariosDir -Directory -Force -ErrorAction SilentlyContinue) {
+			$summaryPath = Join-Path $child.FullName 'summary.json'
+			if (-not (Test-Path -LiteralPath $summaryPath)) { continue }
+			$failed = $false
+			try { $failed = [bool]((Get-Content -LiteralPath $summaryPath -Raw | ConvertFrom-Json).scenarios[0].failed) } catch { $failed = $true }
+			if ($failed) { continue }
+			$proxyDir = Join-Path $child.FullName 'mcproxy'
+			if (Test-Path -LiteralPath $proxyDir) {
+				Get-ChildItem -LiteralPath $proxyDir -Filter '*.jsonl' -File -ErrorAction SilentlyContinue |
+					Remove-Item -Force -ErrorAction SilentlyContinue
+				$green++
+			}
+		}
+	}
+	# Old stale worlds: keep the two newest.
+	$stale = @(Get-ChildItem -LiteralPath $env:MINERUST_DATA -Directory -Filter 'world.stale-*' -Force -ErrorAction SilentlyContinue |
+		Sort-Object Name -Descending)
+	if ($stale.Count -gt 2) {
+		foreach ($dir in $stale[2..($stale.Count - 1)]) { Remove-Item -LiteralPath $dir.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+	}
+	Write-Host ("retention: removed {0} old run dir(s), cleaned traces of {1} green scenario(s)" -f $removed, $green)
+}
+
 $exit = 0
 if ($DryRun) {
 	# РЁР°Рі 37f: print the plan and the preconditions without running anything.
@@ -210,7 +259,7 @@ if ($DryRun) {
 		$ids = if ($Scenarios.Count -gt 0) { $Scenarios } else {
 			@('s1', 's1b', 's2', 's3', 's5', 's7', 's9', 's10', 's11', 's12', 's14', 's19', 's20', 's13', 's15', 's16a', 's16b', 's17', 's18', 's21-l2', 's21-time', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29', 's36')
 		}
-		@('L0 cargo fmt/clippy/test', 'build release server/parity', 'golden hit audit', 'bot replay', 'survival vanilla traces s30-s35') + ($ids | ForEach-Object { "scenario $_" })
+		@('L0 cargo fmt/clippy/test', 'L0 timing tests', 'build release server/parity', 'golden hit audit', 'bot replay', 'survival vanilla traces s30-s35') + ($ids | ForEach-Object { "scenario $_" })
 	} else {
 		@('L0 cargo fmt/clippy/test', 'scenario schema warnings', 'schema:2 parity s27b/s26b', 'golden hit audit')
 	}
@@ -235,6 +284,7 @@ if ($DryRun) {
 try {
 	if ($Quick) {
 		Invoke-Step 'repo hygiene' 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path (Split-Path -Parent $here) 'check-repo-hygiene.ps1')) | Out-Null
+		Invoke-Step 'cleanup path protection' 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path (Split-Path -Parent $here) 'test-cleanup-data.ps1')) | Out-Null
 		if (-not $SkipCargo) {
 			Invoke-Step 'L0 cargo fmt' 'cargo' @('fmt', '--all', '--check') | Out-Null
 			Invoke-Step 'L0 cargo clippy' 'cargo' @('clippy', '--workspace', '--all-targets', '--', '-D', 'warnings') | Out-Null
@@ -267,10 +317,17 @@ try {
 	}
 	if ($Full) {
 		Invoke-Step 'repo hygiene' 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path (Split-Path -Parent $here) 'check-repo-hygiene.ps1')) | Out-Null
+		Invoke-Step 'cleanup path protection' 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path (Split-Path -Parent $here) 'test-cleanup-data.ps1')) | Out-Null
 		if (-not $SkipCargo) {
 			Invoke-Step 'L0 cargo fmt' 'cargo' @('fmt', '--all', '--check') | Out-Null
 			Invoke-Step 'L0 cargo clippy' 'cargo' @('clippy', '--workspace', '--all-targets', '--', '-D', 'warnings') | Out-Null
 			Invoke-Step 'L0 cargo test' 'cargo' @('test', '--workspace') | Out-Null
+			# Step 44a: the timing-sensitive tests run sequentially, after the
+			# parallel suite, without retries; their result is not ignored.
+			Invoke-Step 'L0 timing tests' 'cargo' @(
+				'test', '--workspace', '--', '--test-threads=1', '--ignored',
+				'the_first_flush', 'the_thread_stops', 'a_two_bot_smoke_paced',
+				'a_final_flush_times_out') | Out-Null
 			# The live scenarios refuse stale binaries (Assert-RunnerBinaries), so
 			# build the release server and proxy once before any scenario. These
 			# steps always run: a resume must not skip a rebuild after a source
@@ -382,6 +439,7 @@ try {
 } finally {
 	Stop-ProjectProcesses
 	$exit = Write-Summaries
+	if (-not $DryRun) { Invoke-RunAllRetention }
 }
 exit $exit
 

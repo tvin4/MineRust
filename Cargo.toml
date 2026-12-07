@@ -23,3 +23,15 @@ getrandom = "0.3"
 md5 = "0.7"
 sha2 = "0.10"
 flate2 = "1"
+
+# Step 44.0: the debug/test profile keeps only line tables. The default full
+# debuginfo made target/debug 118 GB (80+ test binaries + incremental), which
+# is disk pressure with no debugging benefit for this project; backtraces keep
+# file/line and function names. Release is unchanged.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.test]
+debug = "line-tables-only"
+incremental = false

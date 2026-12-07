@@ -15,6 +15,33 @@
 
 ## Записи
 
+### 2026-12-08 · шаг 44.0 · тест уборки падал из-за вложенного powershell и пути
+
+- **Контекст:** `tools/test-cleanup-data.ps1` в run-all.
+- **Боль 1:** переменная `$script` в тесте конфликтовала с областью `$script:`;
+  вложенный `powershell -File $script` запускался как интерактивный (баннер,
+  exit `-196608`).
+- **Боль 2:** run-all ссылался на `tools\testclient\test-cleanup-data.ps1`, а
+  файл — в `tools\`; `powershell -File` с несуществующим путём открывает
+  интерактивную сессию и возвращает мусорный код.
+- **Как решил:** self-test выполняется **в процессе** (`& $cleanupScript
+  -SelfTest`, результат через `$global:CleanupSelfTestOk`), путь в run-all —
+  `(Split-Path -Parent $here)` как у hygiene.
+- **Идея:** не запускать вложенный powershell ради теста маленького скрипта; и
+  проверять, что `-File <path>` указывает на существующий файл (иначе сессия
+  «повисает» и код нечитаем).
+
+### 2026-12-08 · шаг 44.0 · 116 ГБ в target — это полный debuginfo
+
+- **Контекст:** E:\projects\MineRust 116+ ГБ, E:\MineRust-data 45+ ГБ.
+- **Измерение:** `target\debug` = 117 959 МБ (incremental 52 670 + deps 63 586),
+  release 852 МБ; `autotests` 36.5 ГБ, `traces` 4 ГБ.
+- **Как решил:** `[profile.dev]`/`[profile.test]` = `line-tables-only`,
+  `incremental=false`; класс A убран (`target\debug`, `tmp`, mod build, логи
+  клиентов) — освобождено ~116 ГБ, `target\debug` стал 2.3 ГБ, сборка ~90 с.
+- **Идея:** мерить размер по профилям, а не только сумму; debuginfo — главный
+  источник «раздувания» тестовых бинарников.
+
 ### 2026-12-07 · шаг 43 · два тайминг-теста падают под нагрузкой run-all
 
 - **Контекст:** `run-all -Standard`, шаг `L0 cargo test`; параллельно идут

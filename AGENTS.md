@@ -89,3 +89,19 @@ Rules:
 - If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
+
+## Диск и данные (Шаг 44.0)
+
+- Любой скрипт, создающий файлы в `$env:MINERUST_DATA` (или в репозитории),
+  **обязан объявлять политику хранения** в своём комментарии/README: что
+  удаляется, что остаётся, retention.
+- Каждый шаг заканчивается **одной строкой замера** размера репозитория и
+  данных в отчёте (например: `repo 3.4 ГБ, data 61 ГБ`).
+- Уборка: `tools/cleanup-data.ps1` (`-Report` по умолчанию, `-Apply -Class A`),
+  `tools/test-cleanup-data.ps1` (защита путей). Классы: A — воссоздаётся
+  (`target/debug`, `tools/testclient/mod/build`, `tmp`, старые `world.stale-*`
+  кроме 2, логи/скриншоты клиентов); B — исследовательские данные (автотесты,
+  traces) только с решения владельца; C — никогда (`world-template-v3`,
+  server.jar, рабочие миры, players, golden, reports, server.toml, docs, .git).
+- Профиль сборки: `[profile.dev]`/`[profile.test]` = `debug="line-tables-only"`,
+  `incremental=false` (полный debuginfo давал 118 ГБ `target/debug`).

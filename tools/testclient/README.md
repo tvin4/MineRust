@@ -738,3 +738,14 @@ Bot replay сам ищет ванильные трейсы (`s26b.*vanilla`, `va
   (`versions/<ver>/server-<ver>.jar`), `items_report` — **ваш** клиент; отчёты
   лежат в `$env:MINERUST_DATA\reports` и в Git не попадают (это проверяет
   hygiene).
+
+### Шаг 44: диск, тайминг-тесты
+
+- `tools/cleanup-data.ps1` — измерение и уборка (`-Report` по умолчанию,
+  `-Apply -Class A`, `-WhatIf`, `-Keep N`); `tools/test-cleanup-data.ps1` —
+  проверка защиты путей. Политика хранения и классы A/B/C — в `AGENTS.md`.
+- `run-all` после прогона держит 3 последних run-каталога (сводки — в
+  `summaries\`), удаляет сырые трассы зелёных сценариев, оставляет 2 последних
+  `world.stale-*`. Профиль debug/test = `line-tables-only`, `incremental=false`.
+- Тайминг-тесты (`#[ignore = "timing"]`) идут отдельным шагом `L0 timing tests`
+  последовательно после основной сюиты.
