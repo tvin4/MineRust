@@ -34,4 +34,25 @@ final class Json {
 				? args.get(name).getAsLong()
 				: fallback;
 	}
+
+	/** Reads an optional number member as a double. */
+	static double optDouble(JsonObject args, String name, double fallback) {
+		return args.has(name) && args.get(name).isJsonPrimitive() && args.get(name).getAsJsonPrimitive().isNumber()
+				? args.get(name).getAsDouble()
+				: fallback;
+	}
+
+	/** Reads an optional boolean member with a default. */
+	static boolean optBool(JsonObject args, String name, boolean fallback) {
+		return args.has(name) && args.get(name).isJsonPrimitive()
+				? args.get(name).getAsBoolean()
+				: fallback;
+	}
+
+	/** Reads an optional string member with a default. */
+	static String optString(JsonObject args, String name, String fallback) {
+		return args.has(name) && args.get(name).isJsonPrimitive()
+				? args.get(name).getAsString()
+				: fallback;
+	}
 }

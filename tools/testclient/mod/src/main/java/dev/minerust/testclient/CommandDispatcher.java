@@ -84,11 +84,12 @@ final class CommandDispatcher {
 		Task task = new Task(request);
 		tasks.add(task);
 		long timeout = HANDLER_TIMEOUT_MS;
-		// A wait command answers after its own duration: lift the socket
+		// wait and use_item answer after their own duration: lift the socket
 		// wait above it automatically so the caller does not need
 		// timeout_ms.
-		if ("wait".equals(request.has("cmd") && request.get("cmd").isJsonPrimitive()
-				? request.get("cmd").getAsString() : null)
+		String command = request.has("cmd") && request.get("cmd").isJsonPrimitive()
+				? request.get("cmd").getAsString() : null;
+		if (("wait".equals(command) || "use_item".equals(command))
 				&& request.has("args") && request.get("args").isJsonObject()) {
 			JsonObject waitArgs = request.getAsJsonObject("args");
 			if (waitArgs.has("ms") && waitArgs.get("ms").isJsonPrimitive()

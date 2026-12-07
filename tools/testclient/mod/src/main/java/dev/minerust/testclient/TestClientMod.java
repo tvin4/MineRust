@@ -39,6 +39,9 @@ public class TestClientMod implements ClientModInitializer {
 		new LightPropsCommand(minecraft).register(dispatcher);
 		// Шаг 38b: the client's world clock (S29).
 		new TimeCommand(minecraft).register(dispatcher);
+		// Шаг 40a: inventory clicks, item use/drop and survival snapshots.
+		new InventoryCommands(minecraft, ticks).register(dispatcher);
+		new SurvivalReadCommands(minecraft).register(dispatcher);
 		// Шаг 17b: diagnostic-only manual start/stop dig (never used by
 		// scenarios); measures when the vanilla server accepts a finish.
 		new DigPacketCommand(minecraft, ticks).register(dispatcher);
