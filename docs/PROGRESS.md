@@ -509,3 +509,31 @@ button 0: снят ровно один предмет (сущность `stick×
 инвентаря, A/B-данные предметов (а–е), прототип оракула и каталог. Причина —
 объём; шаг предложено разбить, чтобы 43c (данные) шёл отдельно перед S1/S2
 (Шаг 44).
+
+## Шаг 44: диск, тайминг-тесты, перезапуск, данные предметов (8.12.2026)
+
+**44.0 — диск (сделано).** Измерение: `target\debug` = 117 959 МБ (incremental
+52 670 + deps 63 586), release 852 МБ; данные: autotests 36.5 ГБ, traces 4 ГБ,
+testclient-natives 1.5 ГБ, tmp 1.2 ГБ, клиенты 468 МБ, gradle-home/dist 0.7 ГБ,
+миры/stale ~0.5 ГБ. Причина 116 ГБ — полный debuginfo у тестовых бинарников +
+incremental. Инструмент `tools/cleanup-data.ps1` (`-Report`/`-Apply -Class A`/
+`-WhatIf`/`-Keep`, защита путей) + `tools/test-cleanup-data.ps1`. Класс A
+выполнен: `target\debug`, `tmp`, mod build, логи/скриншоты клиентов —
+**освобождено ~116 ГБ** (свободно 105.7 → 212.6 ГБ). Профиль: `[profile.dev]`/
+`[profile.test]` = `line-tables-only`, `incremental=false`; `target\debug`
+2 315 МБ, полная отладочная сборка ~90 с. Автоуборка run-all: retention 3
+последних run-каталога (сводки сохраняются в `summaries\`), сырые трассы
+зелёных сценариев удаляются, `world.stale-*` — 2 последних; база run-all
+8561 → 586 МБ. Класс B (autotests/traces) — только отчёт, ждём решения.
+
+**44a — тайминг-тесты (сделано).** `#[ignore = "timing"]` на
+`the_first_flush_is_nine_then_the_vanilla_paced_tail`,
+`the_thread_stops_on_request_within_the_timeout`,
+`a_two_bot_smoke_paced_run_keeps_its_deadlines`,
+`a_final_flush_times_out_while_the_queue_stays_full`; отдельный шаг run-all
+`L0 timing tests` (`cargo test --workspace -- --test-threads=1 --ignored …`)
+после основной, без повторов. `-Quick` зелёный (PASS=8 FAIL=0).
+
+**44b / 44c / 44d — не выполнялись в этом проходе.** Живой restart инвентаря,
+данные предметов (в),(д),(а),(б),(г),(е), бюджет ресурсов. Причина — объём;
+следующий проход: 44b, затем 44c (в),(д) и т.д., Шаг 45 — оракул/каталог.

@@ -814,7 +814,6 @@ BE), `pitch/yaw/head u8`, `data VarInt`. Нулевые образцы (47/48 Б
 Масштаб i16 по этим записям не установлен (`unverified`, опыт 43c-б).
 
 ## 21. Уровни `run-all` (Шаг 42e)
-
 - `-Quick` — L0, schema warnings, schema:2 parity, golden hit, hygiene (без GUI).
 - `-Standard` — живой быстрый набор (`s1,s12,s17,s21-time,s27a,s29,s36`:
   поза, копание, установка, команды, свет, часы, S3), цель ≤ 25 мин; запускает
@@ -824,4 +823,25 @@ BE), `pitch/yaw/head u8`, `data VarInt`. Нулевые образцы (47/48 Б
 - `-Tags` — фильтр по `tags` из JSON сценариев (schema:2), например
   `-Tags pose` или `-Tags dig,place`; включает живой путь.
 Время каждого шага уже пишется в `summary-all.md` (колонка `ms`).
+
+## 22. Тайминг-тесты (Шаг 44a)
+
+Тесты, проверяющие реальные сроки, помечены `#[ignore = "timing"]` и идут
+**последовательно** отдельным шагом run-all `L0 timing tests`
+(`cargo test --workspace -- --test-threads=1 --ignored the_first_flush
+the_thread_stops a_two_bot_smoke_paced a_final_flush_times_out`), после основной
+параллельной сюиты, без повторов. Остальные тесты параллельны. Список:
+`the_first_flush_is_nine_then_the_vanilla_paced_tail`,
+`the_thread_stops_on_request_within_the_timeout`,
+`a_two_bot_smoke_paced_run_keeps_its_deadlines`,
+`a_final_flush_times_out_while_the_queue_stays_full`.
+
+## 23. Диск и данные (Шаг 44.0)
+
+`tools/cleanup-data.ps1` (`-Report` по умолчанию; `-Apply -Class A`; `-WhatIf`;
+`-Keep N`) и `tools/test-cleanup-data.ps1` (защита путей). Классы A/B/C — в
+`AGENTS.md`. Профиль сборки `[profile.dev]`/`[profile.test]` =
+`line-tables-only`, `incremental=false` (`target\debug` 118 ГБ → 2.3 ГБ).
+Автоуборка run-all: держит 3 последних run-каталога (сводки — в `summaries\`),
+удаляет сырые трассы зелёных сценариев, `world.stale-*` — 2 последних.
 

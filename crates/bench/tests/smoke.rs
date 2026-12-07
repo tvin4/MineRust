@@ -38,6 +38,7 @@ fn a_two_bot_smoke_capacity_run_completes() {
 /// The paced engine survives a second of real 20 TPS pacing too (the smoke
 /// budget stays ~1 s total across both tests).
 #[test]
+#[ignore = "timing"]
 fn a_two_bot_smoke_paced_run_keeps_its_deadlines() {
     let spec = BenchSpec {
         workers: 2,

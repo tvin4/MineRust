@@ -967,6 +967,7 @@ async fn the_pace_answer_keeps_the_connection_open() {
 /// Real time: the speed of the waits (immediate behind the answer, one
 /// tick before the last flush) is the very thing under test.
 #[tokio::test]
+#[ignore = "timing"]
 async fn the_first_flush_is_nine_then_the_vanilla_paced_tail() {
     let ids = Arc::new(PacketIds::compiled());
     // Twenty chunks around the empty world's cache centre (0, 0): the
