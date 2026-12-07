@@ -1,24 +1,30 @@
 # HANDOFF (state for the next session)
 
-**Текущий этап: Шаг 41 (7.12.2026) — ядро выживания, этап 1 (S3): инвентарь и
-клики.** Сделано: протокол `container_click`/`container_close` (26.3 hashed
-предсказания), серверная модель окна 0 (46 слотов, state_id, курсор), режимы
-pickup/quick_move/swap/throw/pickup_all, крафт 2×2 из данных
-(`reports/recipes.json`), ответы по трейсу, `container_close`; данные S3 —
-`items.json` (сценарий `s35`) и `recipes.json` (`tools/generate-recipes.ps1`);
-сценарий `s36` на нашем сервере (run-all -Full) — 15/15 PASS, включая два
-`container_set_slot` слота 0 (state 2/3). S33: окна голода/смерти — по тикам.
-**Не сделано:** сохранение всех 46 слотов с компонентами (playerdata — хотбар
-без компонентов), CLONE/QUICK_CRAFT, дополнения 41-а/б/в (наблюдатель, физика
-по тикам, слияние/время жизни) — это S1/S2; `AddEntity` в protocol не
-соответствует 26.3 (movement/порядок) — отдельный долг. Gate: fmt/clippy/test
-— 0. Записи — `docs/PROGRESS.md` «Шаг 41».
+**Текущий этап: Шаг 42 (7.12.2026) — провенанс, сохранение инвентаря,
+`add_entity` по байтам, уровни прогона.** Сделано: 42.0 — запрет `javap -c`/
+декомпиляторов в `AGENTS.md`, аудит источников в `docs/SOURCES.md`, комментарии
+ванильных методов заменены описанием поведения; 42a — player NBT сохраняет все
+слоты (хотбар 0..8, main 9..35, броня 100..103, оффхенд -106), damage в
+`components`, неизвестные компоненты hex в `minerust_raw_components`, старая
+запись и неизвестные ключи не теряются, unit-тесты; 42b — `add_entity`
+подтверждён 4 записями (`id,uuid,type,xyz,data,pitch,yaw,head,tail`), кодек
+верен, 52/53-байтовые варианты `unverified`; 42e — `run-all -Standard` и
+`-Tags` (schema:2). **Не сделано:** живой restart-сценарий 42a.3, 42c (A/B
+подбор/физика/summon/close/CLONE+QUICK_CRAFT), 42d, 42f-раздел README. Причина
+— объём; шаг предложено разбить. Gate: fmt/clippy/test — 0. Записи —
+`docs/PROGRESS.md` «Шаг 42».
 
 **Одна команда для владельца (полный живой прогон):**
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/testclient/run-all.ps1 -Full -Resume
 ```
+
+**Уровни прогона (Шаг 42e).** `-Quick` (~10 мин, без GUI), `-Standard`
+(~25 мин, быстрый живой набор), `-Full` (всё). `-Tags pose|dig|place|commands|inventory|clock`
+фильтрует по `tags` сценариев (schema:2). Правило: после каждого шага —
+`-Standard`; `-Full` — перед закрытием этапа и по запросу владельца.
+`-Tags` тоже включает живой путь; время шагов — в `summary-all.md`.
 
 `-Resume` продолжит после сбоя с места остановки (состояние —
 `<RunDir>\run-all-state.json`). Перед запуском: закрыть свои Minecraft-клиенты

@@ -339,3 +339,50 @@ cargo test --workspace -- --ignored
 бы мало нового — status/login-трейсы без чанков уже покрыты fixture-тестами.
 Первый шаг M3 = каркас `crates/parity` (срезы 1→2), срез 3 — сразу при
 появлении первых чанков.
+
+## Шаги 40–42: провенанс (что откуда взято)
+
+**Запрет Шага 42 (AGENTS.md):** тела методов и байт-код ванили не читаются;
+`javap` разрешён только без `-c` для публичных сигнатур, нужных компиляции мода
+и вызову публичного клиентского API.
+
+### Аудит `javap -c` (что читалось и когда)
+
+| когда | класс/метод | что смотрели | зачем |
+|---|---|---|---|
+| шаг 40 | `net.minecraft.client.multiplayer.MultiPlayerGameMode` (`isServerControlledInventory`) | фрагмент тела | понять, шлёт ли клиент `container_close` для инвентаря игрока |
+| шаг 40 | `net.minecraft.world.inventory.AbstractContainerMenu` (ветки `THROW`/`PICKUP_ALL`) | тела ветк`click` | угадать семантику кликов |
+| шаг 41 | `net.minecraft.network.protocol.game.ServerboundContainerClickPacket` (`STREAM_CODEC`), `net.minecraft.network.HashedStack` | порядок полей | разобрать пакет |
+| шаг 41 | `net.minecraft.network.protocol.game.ClientboundAddEntityPacket.write`, `net.minecraft.world.phys.Vec3` | порядок полей | разобрать `add_entity` |
+
+### Что подтверждено записями (и потому используется)
+
+- **`container_click` и `HashedStack`** — раскладка подтверждена разбором 12
+  кликов s31 (все поля, длины, значения сходятся). Источник правды — трейс;
+  сигнатуры класса только для имён. `verified (trace s31)`.
+- **state_id 4→5→6, отдельный `container_set_slot` слота 0 после изменения
+  сетки** — наблюдаемое поведение в s31. `verified (trace s31)`.
+- **`pickup_all` требует пустой слот и непустой курсор** — согласуется с s31
+  (клик #10: курсор 1, слот 9 пуст, собран слот 10). `verified (trace s31)`.
+- **THROW button 1 очищает слот** — s31 клик #12. `verified (trace s31)`.
+  **THROW button 0 = один предмет — `unverified, derived from disassembly`**
+  (в трейсах нет button 0); в коде помечено комментарием.
+- **2×2-крафт** — из s31 + `reports/recipes.json` (данные data-pack).
+  `verified (trace + data)`.
+
+### Что НЕ подтверждено и помечено
+
+- **Раскладка `add_entity`** — Шаг 42b подтвердил по 4 записям
+  (S1/S1b игрок, s30 предмет): `id, uuid, type, x/y/z, data VarInt,
+  pitch/yaw/head, tail`. `verified (records S1/S1b/s30)`. Вариант на 5 байт
+  длиннее (52/53) для type 72 — `unverified`, в коде не используется.
+- **Масштаб движения в `add_entity`** — раскладка `movement` не подтверждена
+  записями; из кода не используется, `unverified`. Для физики нужны записи
+  42c (пока не сняты).
+- **`InventoryMenu.slotsChanged`/`quickMoveStack`/`removed`** — внутренние
+  имена; в комментариях заменены описанием наблюдаемого поведения. Обратный
+  скан 9..44 для результата крафта подтверждён s31 (планки в слоте 44 при
+  пустых 38–43); в остальном `unverified`.
+- **`close` с полным инвентарём** (выброс остатка сетки) — внутреннее поведение
+  не читалось и не подтверждено; наш сервер оставляет остаток в сетке, помечено
+  долгом (42c-г снимет записью).

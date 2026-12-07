@@ -1734,8 +1734,9 @@ block light на `block_update`). Тесты: `light_recalc_is_on_by_default_and
 - **Ответы:** предсказания клиента переносятся в `remote`; после клика
   сравниваются модель и `remote`. Изменение сетки 2×2 заставляет пересчитать
   результат и отправить **отдельный** `container_set_slot` слота 0 со следующим
-  `state_id` (как `InventoryMenu.slotsChanged` в трейсе). Остальные расхождения —
-  по слоту; больше половины окна — `container_set_content` (resync).
+  `state_id` (в трейсе — отдельный `container_set_slot` слота 0 после изменения
+  сетки). Остальные расхождения — по слоту; больше половины окна —
+  `container_set_content` (resync).
 - **Крафт 2×2:** рецепты из `reports/recipes.json` (data-pack), теги
   (`#minecraft:planks`) разворачиваются в id; shaped (со сдвигом) и shapeless.
   Забор результата расходует по 1 из каждой непустой ячейки сетки; shift-клик
@@ -1748,3 +1749,16 @@ block light на `block_update`). Тесты: `light_recalc_is_on_by_default_and
   `set_creative_mode_slot`, `/gamemode survival` (op), затем клики s31; проверено
   состояние после каждого шага и ровно два `container_set_slot` слота 0
   (state 2 и 3).
+
+## Сохранение инвентаря и `add_entity` (Шаг 42)
+
+- **Player NBT `Inventory`:** хотбар `0..=8`, основной `9..=35`, броня
+  `100..=103`, оффхенд `-106`; сетка крафта/результат не хранятся. `damage` →
+  `components`, неизвестные сетевые компоненты → hex в
+  `minerust_raw_components` (читаются обратно), неизвестные ключи старой записи
+  сохраняются слиянием.
+- **`add_entity` 26.3 (4 записи):** `id VarInt`, `UUID`, `type VarInt`,
+  `x/y/z f64`, `data VarInt`, `pitch u8`, `yaw u8`, `head u8`, `tail u8`.
+  Порядок доказан позой S1b (pitch/yaw совпали с `observe`). Наш кодек ему
+  соответствует; 52/53-байтовые варианты того же type 72 (5 лишних байт)
+  `unverified`, не используются.

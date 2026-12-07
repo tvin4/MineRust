@@ -353,8 +353,8 @@ README.ru. Force-push/историю не трогал.
 (`LocalPlayer.respawn()` → `client_command` PERFORM_RESPAWN), `inventory`
 (слоты 0..45, курсор), `items` (сущности-предметы вокруг), `vitals`
 (health/food/saturation/dead/gameMode/pos). Сборка `gradle build --offline` —
-SUCCESS. Сигнатуры 26.3 сверены по Loom named jar (`ContainerInput`,
-`handleContainerInput`, `dropItem`, `AbstractContainerMenu`).
+SUCCESS. Сигнатуры 26.3 сверены по Loom named jar без `-c` (`ContainerInput`,
+`handleContainerInput`, `dropItem`, поля меню).
 
 **Шаг 40b — ванильные данные 38d (сделано).** Записывающие сценарии
 `s30`–`s34` прогнаны на ванильном стенде; таблицы 1–6 (id, имя, поля, hex),
@@ -403,8 +403,8 @@ golden и «что не установлено» — `docs/STEP40-VANILLA-TRACES
 PICKUP/QUICK_MOVE/SWAP/THROW/PICKUP_ALL, крафт 2×2 из `reports/recipes.json`
 (shaped со сдвигом + shapeless, теги), `container_close` возвращает сетку,
 ответы `container_set_slot`/`container_set_content`; результат крафта
-отправляется отдельным пакетом при изменении сетки (как `InventorySlotsChanged`
-в трейсе). Новые данные: `reports/items.json` (сценарий `s35`, мод
+отправляется отдельным пакетом при изменении сетки (наблюдение трейса s31).
+Новые данные: `reports/items.json` (сценарий `s35`, мод
 `items_report`) и `reports/recipes.json` (`tools/generate-recipes.ps1` из
 data-pack серверного jar). Конфиг: `items_report`, `recipes_report`.
 
@@ -431,3 +431,42 @@ survival` (op), клики s31; проверено состояние после
 `run-all -Full` (2026-12-07_144917): **PASS=40 FAIL=0 SKIP=0 INFO=0 FLAKY=0**,
 4078.5 с; s30–s35 (ванильные данные) и s36 — PASS. `run-all -Full` — см. отчёт
 шага.
+
+## Шаг 42: провенанс, сохранение инвентаря, AddEntity, уровни (7.12.2026)
+
+**42.0 — провенанс (сделано).** `AGENTS.md`: запрет `javap -c`/декомпиляторов/
+тел методов; `javap` без `-c` — только сигнатуры. `docs/SOURCES.md` — таблица
+того, что читалось `javap -c` в шагах 40–41, что подтверждено записями
+(`container_click`/`HashedStack` — 12 кликов s31; результат-слот/state_id;
+pickup_all; THROW button 1) и что помечено `unverified` (THROW button 0,
+раскладка `add_entity` до 42b, масштаб movement, close с полным инвентарём).
+Комментарии с внутренними именами ванили заменены описанием поведения.
+
+**42a — сохранение инвентаря (ядро сделано).** `SavedItem` расширен
+`damage`/`raw_components`; сохраняются все слоты окна 0 в нумерации player NBT
+(хотбар 0..8, main 9..35, броня 100..103, оффхенд -106; сетка не хранится).
+`damage` → `components`, неизвестные сетевые компоненты → hex в
+`minerust_raw_components`; неизвестные ключи старой записи сохраняются.
+Тесты: `playerdata` round-trip (все слоты/damage/raw/старая запись/броня/
+оффхенд), `inventory` mapping. **Живой restart-сценарий (graceful + hard kill)
+не выполнялся** — см. «Не сделано».
+
+**42b — `add_entity` (сделано, без изменения кода).** По 4 записям
+(S1/S1b игрок, s30 предмет) подтверждена раскладка `id, uuid, type, x/y/z,
+data, pitch, yaw, head, tail`; `AddEntity` верен, прежние сверки проходили не
+«по нулям». 52/53-байтовые варианты того же type 72 с 5 лишними байтами
+`unverified` и не используются. Диссертационная `movement`-раскладка удалена.
+
+**42e — уровни (код сделан, прогон см. отчёт).** `run-all -Standard` (быстрый
+набор), `-Tags` по schema:2 `tags`; теги добавлены 12 сценариям; время шагов в
+summary.
+
+**Не сделано (явно):** 42a.3 живой restart-сценарий; 42c (A/B-записи подбора,
+физики по тикам, summon/слияние/время жизни, close с полным инвентарём,
+CLONE/QUICK_CRAFT); 42d (таблица физики и план S1/S2 по данным 42c); 42f —
+README-раздел про внешние jar/reports (частично уже есть). Причина — объём
+шага; предложено разбить (см. отчёт).
+
+### Gate/итог шага 42
+
+См. отчёт шага; `-Standard` — см. сводку.

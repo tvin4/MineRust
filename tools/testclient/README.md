@@ -722,3 +722,18 @@ Bot replay сам ищет ванильные трейсы (`s26b.*vanilla`, `va
   ровно два `container_set_slot` слота 0 (state 2/3). В `run-all -Full`.
 - Новые ключи конфига нашего сервера: `items_report`, `recipes_report`
   (run-scenario: `-ItemsReport`, `-RecipesReport`).
+
+### Шаг 42: уровни прогона и гигиена данных
+
+- `run-all -Quick` — L0 + schema warnings + schema:2 parity + golden + hygiene,
+  без GUI (~10 мин).
+- `run-all -Standard` — быстрый живой набор (`s1,s1b,s3,s7,s12,s14,s17,
+  s21-l2,s21-time,s24-tab,s29,s36`), цель ≤ 25 мин; L0/build/golden/replay
+  выполняются.
+- `run-all -Full` — всё. `run-all -Tags pose` (или `dig,place,commands,
+  inventory,clock`) — фильтр по `tags` из JSON (schema:2).
+- Время каждого шага — колонка `ms` в `summary-all.md`.
+- Внешние данные: `tools/generate-recipes.ps1` читает **ваш** серверный jar
+  (`versions/<ver>/server-<ver>.jar`), `items_report` — **ваш** клиент; отчёты
+  лежат в `$env:MINERUST_DATA\reports` и в Git не попадают (это проверяет
+  hygiene).

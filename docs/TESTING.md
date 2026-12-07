@@ -793,3 +793,32 @@ survival `InventoryScreen`; экран creative её не имеет.
 и 12 serverbound `container_click`. `run-all -Full` добавляет s36 в список
 сценариев нашего сервера и передаёт `-ItemsReport`/`-RecipesReport`.
 
+## 19. Сохранение инвентаря: все слоты и компоненты (Шаг 42a)
+
+Player NBT `Inventory`: хотбар `0..=8`, основной `9..=35`, броня `100..=103`,
+оффхенд `-106`; сетка крафта не хранится. `minecraft:damage` пишется в
+`components`, неизвестные сетевые компоненты — hex в `minerust_raw_components`
+(читаются обратно, ваниль игнорирует). Неизвестные ключи записи сохраняются
+слиянием. Тесты: `playerdata` round-trip (damage/raw/старая запись/броня/
+оффхенд), `inventory` mapping/`component_facts`. Живой restart-сценарий —
+долг (отчёт 42).
+
+## 20. `add_entity` по байтам (Шаг 42b)
+
+Раскладка из записей (S1/S1b игрок, s30 предмет): `id VarInt`, `UUID`, `type
+VarInt`, `x/y/z f64`, `data VarInt`, `pitch/yaw/head u8`, `tail u8`. Порядок
+подтверждён позой S1b (`pitch=0x40`, `yaw=0x45` совпали с `observe`).
+`AddEntity` в крейте верен для этих образцов. Для type 72 встречаются также
+пакеты на 5 байт длиннее (52/53) с необъяснённым хвостом — `unverified`, в коде
+не используются; подробности и hex — `docs/STEP40-VANILLA-TRACES.md`.
+
+## 21. Уровни `run-all` (Шаг 42e)
+
+- `-Quick` — L0, schema warnings, schema:2 parity, golden hit, hygiene (без GUI).
+- `-Standard` — живой быстрый набор (`s1,s1b,s3,s7,s12,s14,s17,s21-l2,
+  s21-time,s24-tab,s29,s36`), цель ≤ 25 мин; запускает L0/build/golden/replay.
+- `-Full` — все сценарии (как раньше).
+- `-Tags` — фильтр по `tags` из JSON сценариев (schema:2), например
+  `-Tags pose` или `-Tags dig,place`; включает живой путь.
+Время каждого шага уже пишется в `summary-all.md` (колонка `ms`).
+
