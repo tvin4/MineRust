@@ -290,7 +290,7 @@ try {
 		if ($Scenarios.Count -eq 0) {
 			$vanillaRun = Join-Path $RunDir 'vanilla-survival'
 			New-Item -ItemType Directory -Path $vanillaRun -Force | Out-Null
-			Invoke-Step 'survival vanilla traces s30-s34' 'powershell' @(
+			Invoke-Step 'survival vanilla traces s30-s35' 'powershell' @(
 				'-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner,
 				'-Target', 'vanilla', '-Scenarios', 's30,s31,s32,s33,s34,s35',
 				'-RunDir', $vanillaRun) | Out-Null
@@ -362,3 +362,4 @@ try {
 	$exit = Write-Summaries
 }
 exit $exit
+

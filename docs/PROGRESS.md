@@ -428,4 +428,6 @@ survival` (op), клики s31; проверено состояние после
 
 `cargo fmt`, `cargo clippy --workspace`, `cargo test --workspace` — 0.
 `s36` на нашем сервере — 15/15 PASS (включая байтовые ответы). Полный
-`run-all -Full` — см. отчёт шага.
+`run-all -Full` (2026-12-07_144917): **PASS=40 FAIL=0 SKIP=0 INFO=0 FLAKY=0**,
+4078.5 с; s30–s35 (ванильные данные) и s36 — PASS. `run-all -Full` — см. отчёт
+шага.
