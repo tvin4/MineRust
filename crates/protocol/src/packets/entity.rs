@@ -199,7 +199,7 @@ play_packet!(SwingAnimation, 0x7B, "minecraft:swing_animation");
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::packets::test_support::{check, uuid};
+    use crate::packets::test_support::{check, hex, uuid};
     use crate::packets::PlayerInfoEntry;
 
     #[test]
@@ -251,6 +251,49 @@ mod tests {
             AddEntity::encode_payload,
             AddEntity::decode_payload,
         );
+    }
+
+    #[test]
+    fn add_entity_items_match_the_s30_records() {
+        // SOURCE: s30 vanilla trace (step 40), two item entities. The tail
+        // order (data, pitch, yaw, head, tail) matches the player records.
+        for (raw, id, uuid_hex, x, y, z, yaw) in [
+            (
+                "048c4e8adee72e488594e49f87fdd665b3484052b0936f508fbdc044800000000000c053df2bf653452a0000690000",
+                4,
+                "8c4e8adee72e488594e49f87fdd665b3",
+                74.75899870745975,
+                -41.0,
+                -79.4870582402406,
+                0x69u8,
+            ),
+            (
+                "14040e045975a040718b778d2fe580ceed484062702b104c4659bff00000000000003fec0000000000000000700000",
+                20,
+                "040e045975a040718b778d2fe580ceed",
+                147.5052567949049,
+                -1.0,
+                0.875,
+                0x70u8,
+            ),
+        ] {
+            let bytes = hex(raw);
+            let mut reader = PacketReader::new(&bytes);
+            let packet = AddEntity::decode_payload(&mut reader).expect("decodable item");
+            reader.ensure_empty().expect("the whole item add_entity");
+            assert_eq!(packet.entity_id, id);
+            assert_eq!(packet.entity_type, 72);
+            assert_eq!(packet.uuid, uuid(uuid_hex));
+            assert_eq!(packet.x, x);
+            assert_eq!(packet.y, y);
+            assert_eq!(packet.z, z);
+            assert_eq!(packet.data, 0);
+            assert_eq!(packet.pitch, 0);
+            assert_eq!(packet.yaw, yaw);
+            assert_eq!(packet.head_yaw, 0);
+            assert_eq!(packet.tail, 0);
+            assert_eq!(packet.encode_payload().expect("encodable"), bytes);
+        }
     }
 
     #[test]
