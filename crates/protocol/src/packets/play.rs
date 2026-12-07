@@ -1431,6 +1431,180 @@ impl SetCreativeModeSlot {
     }
 }
 
+/// A stack as the client hashes it in a container click (26.3
+/// `HashedStack`): the item id and count, without the component bytes.
+///
+/// SOURCE: the 26.3 `ServerboundContainerClickPacket` carries
+/// `Int2ObjectMap<HashedStack> changedSlots` and a `HashedStack carriedItem`,
+/// not full stacks: the server only needs to compare its own stack against the
+/// client's prediction. The wire form is `optional(ActualItem)`: one boolean,
+/// then `VarInt item id`, `VarInt count` and the hashed component patch
+/// (`VarInt added + (VarInt key, VarInt hash)... + VarInt removed + ...`). The
+/// S31 trace shows the empty patch as `00 00` and component-free predictions;
+/// the patch entries are skipped as VarInts (a damaged-tool click is the first
+/// case to confirm the hash width; marked `[гипотеза]` until then).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HashedStack {
+    /// Item protocol id; `0` means the empty stack.
+    pub item: i32,
+    /// Stack size; `0` means empty.
+    pub count: i32,
+}
+
+impl HashedStack {
+    /// The empty stack.
+    pub const EMPTY: Self = Self { item: 0, count: 0 };
+
+    /// Whether this prediction is the empty stack.
+    pub fn is_empty(&self) -> bool {
+        self.count <= 0
+    }
+
+    /// Decodes the optional form.
+    pub fn decode(reader: &mut PacketReader<'_>) -> Result<Self, CodecError> {
+        let present = reader.read_u8()?;
+        if present == 0 {
+            return Ok(Self::EMPTY);
+        }
+        if present != 1 {
+            return Err(CodecError::Unsupported {
+                context: "hashed stack presence flag is not a boolean",
+            });
+        }
+        let item = reader.read_varint()?;
+        let count = reader.read_varint()?;
+        let added = reader.read_varint()?;
+        if !(0..=64).contains(&added) {
+            return Err(CodecError::Unsupported {
+                context: "hashed patch added count out of range",
+            });
+        }
+        for _ in 0..added {
+            let _ = reader.read_varint()?;
+            let _ = reader.read_varint()?;
+        }
+        let removed = reader.read_varint()?;
+        if !(0..=64).contains(&removed) {
+            return Err(CodecError::Unsupported {
+                context: "hashed patch removed count out of range",
+            });
+        }
+        for _ in 0..removed {
+            let _ = reader.read_varint()?;
+        }
+        Ok(Self { item, count })
+    }
+}
+
+/// Serverbound Container Click (play id 18): one slot action in the player
+/// inventory window (Шаг 41).
+///
+/// SOURCE: the S31 vanilla trace (step 40b): `window id VarInt 0`,
+/// `state id VarInt`, `slot i16` big-endian, `button i8`, `mode VarInt`,
+/// the changed-slot map (`VarInt count`, then `slot i16, HashedStack`) and the
+/// carried `HashedStack` last. The mode values are the 26.3 `ContainerInput`
+/// ordinals (0 PICKUP, 1 QUICK_MOVE, 2 SWAP, 3 CLONE, 4 THROW, 5 QUICK_CRAFT,
+/// 6 PICKUP_ALL).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContainerClick {
+    /// Window id (`0` = the player inventory).
+    pub window: i32,
+    /// Window state id the client echoed from the last server update.
+    pub state_id: i32,
+    /// Clicked menu slot; `-999` means "outside the window".
+    pub slot: i16,
+    /// Mouse button (0 left, 1 right, hotbar key for SWAP, 0 one / 1 stack for THROW).
+    pub button: i8,
+    /// `ContainerInput` ordinal (see the struct docs).
+    pub mode: i32,
+    /// Slots the client predicts it changed, with their predicted stacks.
+    pub changed: Vec<(i16, HashedStack)>,
+    /// The client's predicted cursor stack.
+    pub carried: HashedStack,
+}
+
+impl ContainerClick {
+    /// Packet id of Container Click (play state, serverbound).
+    pub const ID: u32 = 18;
+
+    /// `ContainerInput.PICKUP`.
+    pub const MODE_PICKUP: i32 = 0;
+    /// `ContainerInput.QUICK_MOVE`.
+    pub const MODE_QUICK_MOVE: i32 = 1;
+    /// `ContainerInput.SWAP`.
+    pub const MODE_SWAP: i32 = 2;
+    /// `ContainerInput.CLONE`.
+    pub const MODE_CLONE: i32 = 3;
+    /// `ContainerInput.THROW`.
+    pub const MODE_THROW: i32 = 4;
+    /// `ContainerInput.QUICK_CRAFT`.
+    pub const MODE_QUICK_CRAFT: i32 = 5;
+    /// `ContainerInput.PICKUP_ALL`.
+    pub const MODE_PICKUP_ALL: i32 = 6;
+
+    /// Slot id a client sends for a click outside any slot.
+    pub const OUTSIDE_SLOT: i16 = -999;
+
+    /// Key that resolves the Container Click id at runtime.
+    pub const KEY: PacketKey =
+        PacketKey::serverbound(ProtocolState::Play, "minecraft:container_click", Self::ID);
+
+    /// Decodes the payload (packet id excluded).
+    pub fn decode_payload(reader: &mut PacketReader<'_>) -> Result<Self, CodecError> {
+        let window = reader.read_varint()?;
+        let state_id = reader.read_varint()?;
+        let slot = reader.read_u16()? as i16;
+        let button = reader.read_i8()?;
+        let mode = reader.read_varint()?;
+        let count = reader.read_varint()?;
+        if !(0..=128).contains(&count) {
+            return Err(CodecError::Unsupported {
+                context: "container click changed-slot count out of range",
+            });
+        }
+        let mut changed = Vec::with_capacity(count as usize);
+        for _ in 0..count {
+            let changed_slot = reader.read_u16()? as i16;
+            let item = HashedStack::decode(reader)?;
+            changed.push((changed_slot, item));
+        }
+        let carried = HashedStack::decode(reader)?;
+        Ok(Self {
+            window,
+            state_id,
+            slot,
+            button,
+            mode,
+            changed,
+            carried,
+        })
+    }
+}
+
+/// Serverbound Container Close (play id 19): the player closed the window
+/// (Шаг 41). SOURCE: the S31 trace carries `00` (window id 0) on the E key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContainerClose {
+    /// Window id that was closed.
+    pub window: i32,
+}
+
+impl ContainerClose {
+    /// Packet id of Container Close (play state, serverbound).
+    pub const ID: u32 = 19;
+
+    /// Key that resolves the Container Close id at runtime.
+    pub const KEY: PacketKey =
+        PacketKey::serverbound(ProtocolState::Play, "minecraft:container_close", Self::ID);
+
+    /// Decodes the payload (packet id excluded).
+    pub fn decode_payload(reader: &mut PacketReader<'_>) -> Result<Self, CodecError> {
+        Ok(Self {
+            window: reader.read_varint()?,
+        })
+    }
+}
+
 /// Serverbound Set Carried Item (play id 54): the selected hotbar slot.
 ///
 /// SOURCE: the S24a vanilla trace (§2/§4): `slot i16` big-endian, and no
@@ -3123,6 +3297,73 @@ mod tests {
         let mut writer = PacketWriter::new();
         stack.encode(&mut writer);
         assert_eq!(writer.into_bytes(), bytes);
+    }
+
+    /// The S31 `container_click` payloads: header, the hashed prediction map
+    /// and the carried hash. #1 picks a 4-log stack out of slot 36, #2 puts one
+    /// back into the 2x2 slot 1, #12 throws the clicked slot stack.
+    #[test]
+    fn s31_container_clicks_decode_header_and_hashed_stacks() {
+        let cases = [
+            (
+                "0004002400000100240001a301040000",
+                4,
+                36,
+                0,
+                0,
+                vec![(36, HashedStack::EMPTY)],
+                HashedStack {
+                    item: 163,
+                    count: 4,
+                },
+            ),
+            (
+                "00040001010001000101a30101000001a301030000",
+                4,
+                1,
+                1,
+                0,
+                vec![(
+                    1,
+                    HashedStack {
+                        item: 163,
+                        count: 1,
+                    },
+                )],
+                HashedStack {
+                    item: 163,
+                    count: 3,
+                },
+            ),
+            (
+                "0006000901040100090000",
+                6,
+                9,
+                1,
+                4,
+                vec![(9, HashedStack::EMPTY)],
+                HashedStack::EMPTY,
+            ),
+        ];
+        for (raw, state, slot, button, mode, changed, carried) in cases {
+            let bytes = hex(raw);
+            let mut reader = PacketReader::new(&bytes);
+            let click = ContainerClick::decode_payload(&mut reader).expect("decodable trace click");
+            reader.ensure_empty().expect("the whole click");
+            assert_eq!(click.window, 0);
+            assert_eq!(click.state_id, state);
+            assert_eq!(click.slot, slot);
+            assert_eq!(click.button, button);
+            assert_eq!(click.mode, mode);
+            assert_eq!(click.changed, changed);
+            assert_eq!(click.carried, carried);
+        }
+        let mut reader = PacketReader::new(&[0]);
+        assert_eq!(
+            ContainerClose::decode_payload(&mut reader).expect("decodable close"),
+            ContainerClose { window: 0 }
+        );
+        reader.ensure_empty().expect("one byte");
     }
 }
 
