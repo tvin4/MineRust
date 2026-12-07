@@ -382,47 +382,74 @@ fn update(map: &mut BTreeMap<String, NbtTag>, snapshot: &Snapshot, data_version:
     map.entry("XpP".to_owned()).or_insert(NbtTag::Float(0.0));
 }
 
-/// The `Inventory` list written back: the snapshot's hotbar entries plus
-/// every existing entry the server does not model (all slots above the
-/// hotbar), in slot order.
+/// The `Inventory` list written back: the snapshot's items (all modelled slots)
+/// merged with every existing entry for a slot the snapshot does not cover.
 ///
-/// Шаг 24d: only the hotbar is saved, as the plan says. Keeping the other
-/// entries byte-for-byte means a file from the vanilla server does not lose
-/// the armor or the main inventory when this server saves it.
-fn inventory_tags(existing: Option<&NbtTag>, hotbar: &[SavedItem]) -> NbtTag {
-    let mut entries: Vec<(i32, NbtTag)> = Vec::new();
+/// Шаг 42a: the hotbar, main inventory, armor and offhand are all saved; the
+/// crafting grid is not. Unknown keys of an entry the server rewrites are kept
+/// (merged), so a field this server does not model is never lost.
+fn inventory_tags(existing: Option<&NbtTag>, items: &[SavedItem]) -> NbtTag {
+    let mut entries: BTreeMap<i32, NbtTag> = BTreeMap::new();
     if let Some(NbtTag::List(list)) = existing {
         for entry in list {
-            let slot = match entry {
-                NbtTag::Compound(fields) => match fields.get("Slot") {
-                    Some(NbtTag::Byte(value)) => Some(i32::from(*value)),
-                    Some(NbtTag::Int(value)) => Some(*value),
-                    _ => None,
-                },
-                _ => None,
-            };
-            if let Some(slot) = slot {
-                if !(0..=8).contains(&slot) {
-                    entries.push((slot, entry.clone()));
+            if let NbtTag::Compound(fields) = entry {
+                if let Some(slot) = entry_slot(fields) {
+                    entries.insert(slot, entry.clone());
                 }
             }
         }
     }
-    for item in hotbar {
-        if !(0..=8).contains(&item.slot) {
-            continue;
+    for item in items {
+        let mut fields = match entries.get(&item.slot) {
+            Some(NbtTag::Compound(fields)) => fields.clone(),
+            _ => BTreeMap::new(),
+        };
+        fields.insert("count".to_owned(), NbtTag::Int(item.count));
+        fields.insert("Slot".to_owned(), slot_tag(item.slot));
+        fields.insert("id".to_owned(), NbtTag::String(item.id.clone()));
+        let mut components = match fields.get("components") {
+            Some(NbtTag::Compound(fields)) => fields.clone(),
+            _ => BTreeMap::new(),
+        };
+        if let Some(damage) = item.damage {
+            components.insert("minecraft:damage".to_owned(), NbtTag::Int(damage));
         }
-        entries.push((
-            item.slot,
-            NbtTag::Compound(BTreeMap::from([
-                ("count".to_owned(), NbtTag::Int(item.count)),
-                ("Slot".to_owned(), NbtTag::Byte(item.slot as i8)),
-                ("id".to_owned(), NbtTag::String(item.id.clone())),
-            ])),
-        ));
+        if components.is_empty() {
+            fields.remove("components");
+        } else {
+            fields.insert("components".to_owned(), NbtTag::Compound(components));
+        }
+        match &item.raw_components {
+            Some(raw) => {
+                fields.insert(
+                    "minerust_raw_components".to_owned(),
+                    NbtTag::String(raw.clone()),
+                );
+            }
+            None => {
+                fields.remove("minerust_raw_components");
+            }
+        }
+        entries.insert(item.slot, NbtTag::Compound(fields));
     }
-    entries.sort_by_key(|(slot, _)| *slot);
-    NbtTag::List(entries.into_iter().map(|(_, tag)| tag).collect())
+    NbtTag::List(entries.into_values().collect())
+}
+
+/// The `Slot` of an entry, byte or int.
+fn entry_slot(fields: &BTreeMap<String, NbtTag>) -> Option<i32> {
+    match fields.get("Slot") {
+        Some(NbtTag::Byte(value)) => Some(i32::from(*value)),
+        Some(NbtTag::Int(value)) => Some(*value),
+        _ => None,
+    }
+}
+
+/// The `Slot` NBT value: a byte when it fits, otherwise an int.
+fn slot_tag(slot: i32) -> NbtTag {
+    match i8::try_from(slot) {
+        Ok(value) => NbtTag::Byte(value),
+        Err(_) => NbtTag::Int(slot),
+    }
 }
 
 /// The four big-endian ints of the UUID, the layout the vanilla file uses.
@@ -477,10 +504,13 @@ fn validate(snapshot: &Snapshot) -> Result<(), PlayerdataError> {
         });
     }
     for item in &snapshot.inventory {
-        if !(0..=8).contains(&item.slot) {
+        if !matches!(item.slot, 0..=35 | 100..=103 | -106) {
             return Err(PlayerdataError::InvalidValue {
                 field: "Inventory",
-                detail: format!("Slot {} is outside the saved hotbar 0..=8", item.slot),
+                detail: format!(
+                    "Slot {} is outside the saved slots (0..=35 main/hotbar, 100..=103 armor, -106 offhand)",
+                    item.slot
+                ),
             });
         }
         if !(1..=99).contains(&item.count) {
@@ -542,12 +572,30 @@ fn parse_inventory(map: &BTreeMap<String, NbtTag>, uuid: Uuid) -> Vec<SavedItem>
         if count <= 0 {
             continue;
         }
-        // Only the hotbar is modelled (Шаг 24d); the other entries of the
-        // file are kept verbatim by `inventory_tags` on the next write.
-        if !(0..=8).contains(&slot) {
-            continue;
-        }
-        items.push(SavedItem { slot, count, id });
+        // Шаг 42a: every slot the server models (hotbar, main, armor, offhand)
+        // is read; the crafting grid is not stored by vanilla either.
+        let damage = fields
+            .get("components")
+            .and_then(|tag| match tag {
+                NbtTag::Compound(components) => components.get("minecraft:damage"),
+                _ => None,
+            })
+            .and_then(|tag| match tag {
+                NbtTag::Int(value) => Some(*value),
+                NbtTag::Long(value) => i32::try_from(*value).ok(),
+                _ => None,
+            });
+        let raw_components = match fields.get("minerust_raw_components") {
+            Some(NbtTag::String(value)) => Some(value.clone()),
+            _ => None,
+        };
+        items.push(SavedItem {
+            slot,
+            count,
+            id,
+            damage,
+            raw_components,
+        });
     }
     items
 }
@@ -1041,17 +1089,64 @@ mod tests {
                 slot: 0,
                 count: 64,
                 id: "minecraft:stone".to_owned(),
+                damage: None,
+                raw_components: None,
             },
             SavedItem {
                 slot: 4,
                 count: 1,
                 id: "minecraft:oak_stairs".to_owned(),
+                damage: None,
+                raw_components: None,
+            },
+            SavedItem {
+                slot: 100,
+                count: 1,
+                id: "minecraft:stone".to_owned(),
+                damage: Some(57),
+                raw_components: None,
+            },
+            SavedItem {
+                slot: -106,
+                count: 2,
+                id: "minecraft:dirt".to_owned(),
+                damage: None,
+                raw_components: Some("01030a00".to_owned()),
             },
         ];
         store.write(&snap).expect("write");
 
         let saved = store.read(uuid()).expect("read").expect("file");
-        assert_eq!(saved.inventory, snap.inventory, "the hotbar round-trips");
+        let mut got: Vec<(i32, i32, String)> = saved
+            .inventory
+            .iter()
+            .map(|item| (item.slot, item.count, item.id.clone()))
+            .collect();
+        got.sort_unstable();
+        // The seeded Slot 40 entry is not a slot this server models, so it is
+        // kept verbatim and read back too (Шаг 42a: unknown entries preserved).
+        assert_eq!(
+            got,
+            vec![
+                (-106, 2, "minecraft:dirt".to_owned()),
+                (0, 64, "minecraft:stone".to_owned()),
+                (4, 1, "minecraft:oak_stairs".to_owned()),
+                (40, 1, "minecraft:shield".to_owned()),
+                (100, 1, "minecraft:stone".to_owned()),
+            ]
+        );
+        let armor = saved
+            .inventory
+            .iter()
+            .find(|i| i.slot == 100)
+            .expect("armor");
+        assert_eq!(armor.damage, Some(57), "damage round-trips");
+        let offhand = saved
+            .inventory
+            .iter()
+            .find(|i| i.slot == -106)
+            .expect("offhand");
+        assert_eq!(offhand.raw_components.as_deref(), Some("01030a00"));
 
         // The offhand entry of the seeded file is still there.
         let raw = fs::read(&path).expect("read");
@@ -1070,12 +1165,13 @@ mod tests {
             .filter_map(|entry| match entry {
                 NbtTag::Compound(fields) => match fields.get("Slot") {
                     Some(NbtTag::Byte(value)) => Some(i32::from(*value)),
+                    Some(NbtTag::Int(value)) => Some(*value),
                     _ => None,
                 },
                 _ => None,
             })
             .collect();
-        assert_eq!(slots, vec![0, 4, 40]);
+        assert_eq!(slots, vec![-106, 0, 4, 40, 100]);
     }
 
     /// The compound fields `parse_player` reads, for tests that seed a file.

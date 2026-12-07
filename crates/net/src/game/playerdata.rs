@@ -113,7 +113,7 @@ pub fn snapshot_of(player: &Player, items: Option<&data::RegistryIds>) -> Snapsh
         food: player.food(),
         saturation: player.saturation(),
         game_mode: player.game_mode(),
-        inventory: player.inventory().saved_hotbar(items),
+        inventory: player.inventory().saved_slots(items),
     }
 }
 

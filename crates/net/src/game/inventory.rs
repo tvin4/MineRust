@@ -1,12 +1,12 @@
-//! The player inventory the game thread owns (Шаг 24a).
+//! The player inventory the game thread owns (РЁР°Рі 24a).
 //!
 //! The vanilla player inventory is a 46-slot menu (`0` crafting result,
-//! `1..=4` the 2×2 grid, `5..=8` armor, `9..=35` main, `36..=44` hotbar,
-//! `45` offhand). Шаг 24a stores every slot, because one packet
+//! `1..=4` the 2Г—2 grid, `5..=8` armor, `9..=35` main, `36..=44` hotbar,
+//! `45` offhand). РЁР°Рі 24a stores every slot, because one packet
 //! (`set_creative_mode_slot`) can name any of them, while the save writes only
-//! the hotbar (Шаг 24d).
+//! the hotbar (РЁР°Рі 24d).
 //!
-//! SOURCE: the S24a/S17 vanilla traces (`docs/BLOCK-PLACING.md` §2, §5).
+//! SOURCE: the S24a/S17 vanilla traces (`docs/BLOCK-PLACING.md` В§2, В§5).
 //! The join `container_set_content` carries 46 slots and window state id `1`;
 //! a creative pick puts the item into the first empty hotbar slot from `36`,
 //! sends `set_held_slot` first and then `container_set_slot` with the next
@@ -15,7 +15,7 @@
 //!
 //! Component bytes of a stack are kept verbatim by [`protocol::ItemStack`];
 //! this module never inspects them. A stack with components is not written to
-//! the player file (Шаг 24d debt: the NBT form of a component is not modelled).
+//! the player file (РЁР°Рі 24d debt: the NBT form of a component is not modelled).
 
 use protocol::{ContainerClick, HashedStack, ItemStack};
 use tracing::debug;
@@ -110,7 +110,7 @@ impl Inventory {
     }
 
     /// Applies one serverbound `container_click` and returns the answer to
-    /// send (Шаг 41). Vanilla's shape: if the client's state id matches, the
+    /// send (РЁР°Рі 41). Vanilla's shape: if the client's state id matches, the
     /// predicted slots are marked as seen, the click is applied, the crafting
     /// result is recomputed, and only the slots that still differ are sent
     /// (a single result-slot update for a craft, as the S31 trace shows).
@@ -153,11 +153,10 @@ impl Inventory {
             // S31 trace; they are debts for a later step, not guessed.
             _ => {}
         }
-        // Vanilla `InventoryMenu.slotsChanged` runs whenever the grid changed
-        // and sends the result slot on its own (incrementing the state id),
-        // even if the result value did not change. The S31 trace shows exactly
-        // that: one result-slot update after the craft, none for the clicks
-        // that only moved stacks.
+        // Observed in the S31 trace: whenever the 2x2 grid changed, the server
+        // sent a separate `container_set_slot` for slot 0 with the next state
+        // id, even when the result value did not change; clicks that only moved
+        // stacks sent nothing.
         let grid_changed = (0..4).any(|index| {
             let slot = usize::from(GRID_START as u16) + index;
             !same_stack(&self.slots[slot], &grid_before[index])
@@ -171,7 +170,7 @@ impl Inventory {
         self.broadcast(force_result)
     }
 
-    /// Recomputes the crafting result slot from the 2×2 grid.
+    /// Recomputes the crafting result slot from the 2Г—2 grid.
     fn refresh_result(&mut self, recipes: Option<&Recipes>) {
         let Some(recipes) = recipes else {
             return;
@@ -257,7 +256,7 @@ impl Inventory {
 
     /// Takes the crafting result: the whole result goes to the cursor (or a
     /// matching cursor stack) and one ingredient is consumed from each grid
-    /// slot. `[гипотеза]`: the traced 2×2 recipes craft one result per take.
+    /// slot. `[РіРёРїРѕС‚РµР·Р°]`: the traced 2Г—2 recipes craft one result per take.
     fn take_result(&mut self, _button: i8, items: &ItemInfo, recipes: Option<&Recipes>) {
         let result = self.slots[usize::from(RESULT_SLOT as u16)].clone();
         if result.is_empty() {
@@ -289,10 +288,11 @@ impl Inventory {
     }
 
     /// Closes the player inventory window: the crafting grid goes back to the
-    /// main inventory and hotbar (as vanilla `InventoryMenu.removed` does).
-    /// Items that do not fit stay in the grid instead of being lost; the S31
-    /// trace closed an empty grid, so the full-inventory case is a debt.
+    /// main inventory and hotbar. Items that do not fit stay in the grid
+    /// instead of being lost; the S31 trace closed an empty grid, so the
+    /// full-inventory case is `unverified` (the vanilla drop is stage S1/S2).
     /// The player inventory has no input slot and no answer is sent on close.
+    /// SOURCE: the S31 `container_close` trace (window 0, no clientbound answer).
     pub fn close_grid(&mut self, items: &ItemInfo) {
         for slot in GRID_START..=GRID_END {
             let index = usize::from(slot as u16);
@@ -312,10 +312,10 @@ impl Inventory {
             return;
         };
         if slot == RESULT_SLOT {
-            // Vanilla `InventoryMenu.quickMoveStack`: the result goes to
-            // `9..45` scanned backwards, so the hotbar's last empty slot wins
-            // (the S31 trace put the planks into menu slot 44). Craft until the
-            // grid empties or nothing more fits.
+            // Observed in the S31 trace: a quick-move of the result puts it into the
+            // highest empty slot of 9..44 (the trace put the planks into menu
+            // slot 44 with 38..43 empty), so the scan runs backwards. Craft
+            // until the grid empties or nothing more fits.
             for _ in 0..64 {
                 self.refresh_result(recipes);
                 let result = self.slots[usize::from(RESULT_SLOT as u16)].clone();
@@ -441,6 +441,9 @@ impl Inventory {
     fn throw(&mut self, slot: i16, button: i8) {
         // The inventory side of a throw (drop and pickup are stage S1/S2).
         // TODO(S1/S2): spawn the item entity; this step only removes the stack.
+        // button 1 clears the whole stack: verified by the S31 throw click
+        // (click #12, slot 9 -> empty). button 0 = one item is
+        // `unverified, derived from disassembly`; confirm with a record in 42c.
         let take = |stack: &mut ItemStack| {
             if stack.is_empty() {
                 return;
@@ -583,6 +586,98 @@ fn hashed_stack(hashed: HashedStack) -> ItemStack {
     }
 }
 
+/// Menu slot в†’ player-file slot, or `None` for the crafting grid/result
+/// (РЁР°Рі 42a: `0..=8` hotbar, `9..=35` main, `100..=103` armor, `-106` offhand).
+pub fn menu_to_file_slot(menu: i16) -> Option<i32> {
+    match menu {
+        36..=44 => Some(i32::from(menu - 36)),
+        9..=35 => Some(i32::from(menu)),
+        5..=8 => Some(100 + i32::from(menu - 5)),
+        45 => Some(-106),
+        _ => None,
+    }
+}
+
+/// Player-file slot в†’ menu slot, the inverse of [`menu_to_file_slot`].
+pub fn file_slot_to_menu(file: i32) -> Option<i16> {
+    match file {
+        0..=8 => Some(36 + file as i16),
+        9..=35 => Some(file as i16),
+        100..=103 => Some(5 + (file - 100) as i16),
+        -106 => Some(45),
+        _ => None,
+    }
+}
+
+/// `(damage, raw hex)` of a network component tail. A tail of `00 00` has no
+/// components; `01 03 <VarInt> 00` is a single `minecraft:damage`; anything
+/// else is kept raw so it is not lost (РЁР°Рі 42a).
+fn component_facts(components: &[u8]) -> (Option<i32>, Option<String>) {
+    if components.is_empty() || components == [0, 0] {
+        return (None, None);
+    }
+    if components.first() == Some(&1) && components.get(1) == Some(&3) {
+        let mut value = 0i32;
+        let mut shift = 0;
+        let mut index = 2;
+        let mut complete = false;
+        while index < components.len() && shift < 35 {
+            let byte = components[index];
+            index += 1;
+            value |= i32::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                complete = true;
+                break;
+            }
+            shift += 7;
+        }
+        if complete && index + 1 == components.len() && components[index] == 0 {
+            return (Some(value), None);
+        }
+    }
+    (None, Some(encode_hex(components)))
+}
+
+/// The network component tail of a single `minecraft:damage` (id 3).
+fn damage_components(damage: i32) -> Vec<u8> {
+    let mut bytes = vec![1, 3];
+    let mut value = damage;
+    loop {
+        let mut byte = (value as u8) & 0x7f;
+        value >>= 7;
+        if value != 0 {
+            byte |= 0x80;
+        }
+        bytes.push(byte);
+        if value == 0 {
+            break;
+        }
+    }
+    bytes.push(0);
+    bytes
+}
+
+fn encode_hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+fn decode_hex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(text.len() / 2);
+    let mut index = 0;
+    while index < text.len() {
+        out.push(u8::from_str_radix(&text[index..index + 2], 16).ok()?);
+        index += 2;
+    }
+    Some(out)
+}
+
 impl Inventory {
     /// An empty inventory: all 46 slots air, slot 0 selected and the window
     /// state id `1` (the value the join `container_set_content` carries).
@@ -597,33 +692,42 @@ impl Inventory {
         }
     }
 
-    /// Builds the inventory from the hotbar of a player file (Шаг 24d).
+    /// Builds the inventory from a player file (РЁР°Рі 24d, extended РЁР°Рі 42a).
     ///
-    /// `Slot` of the file is the player-file slot space: `0..=8` are the
-    /// hotbar menu slots `36..=44`. An item the item registry does not know
-    /// is skipped with a debug line instead of failing the join.
+    /// File slot numbering: `0..=8` hotbar в†’ menu `36..=44`, `9..=35` main в†’
+    /// menu `9..=35`, `100..=103` armor в†’ menu `5..=8`, `-106` offhand в†’ menu
+    /// `45`. The crafting grid is not restored. An item the item registry does
+    /// not know is skipped with a debug line instead of failing the join.
     pub fn from_saved(saved: &[SavedItem], items: Option<&RegistryIds>) -> Self {
         let mut inventory = Self::empty();
         let Some(items) = items else {
             if !saved.is_empty() {
-                debug!("no item registry: the saved hotbar is not restored");
+                debug!("no item registry: the saved inventory is not restored");
             }
             return inventory;
         };
         for item in saved {
-            if !(0..i32::from(HOTBAR_SLOTS)).contains(&item.slot) {
+            let Some(menu_slot) = file_slot_to_menu(item.slot) else {
                 continue;
-            }
+            };
             let Some(id) = items.entry_id(ITEM_REGISTRY, &item.id) else {
                 debug!(
                     item = %item.id,
-                    "the saved hotbar item is not in the item registry, skipped"
+                    "a saved item is not in the item registry, skipped"
                 );
                 continue;
             };
-            let slot = usize::try_from(HOTBAR_START + item.slot as i16).unwrap_or(0);
-            if let Some(target) = inventory.slots.get_mut(slot) {
-                *target = ItemStack::new(id, item.count);
+            let mut stack = ItemStack::new(id, item.count);
+            if let Some(raw) = &item.raw_components {
+                if let Some(bytes) = decode_hex(raw) {
+                    stack.components = bytes;
+                }
+            } else if let Some(damage) = item.damage {
+                stack.components = damage_components(damage);
+            }
+            let index = usize::from(menu_slot as u16);
+            if let Some(target) = inventory.slots.get_mut(index) {
+                *target = stack;
             }
         }
         inventory.remote = inventory.slots.clone();
@@ -747,40 +851,41 @@ impl Inventory {
         (start..=end).find(|slot| self.slots[usize::from(*slot as u16)].is_empty())
     }
 
-    /// The non-empty hotbar stacks, in the player-file slot space
-    /// (`0..=8`), for the save (Шаг 24d).
+    /// The non-empty stacks of every stored slot, in the player-file slot space,
+    /// for the save (РЁР°Рі 24d, extended РЁР°Рі 42a).
     ///
-    /// A stack the item registry cannot name, or one that carries components,
-    /// is skipped: the file stores an identifier and the NBT component form is
-    /// not modelled. Skipping is logged, never silent.
-    pub fn saved_hotbar(&self, items: Option<&RegistryIds>) -> Vec<SavedItem> {
+    /// The crafting grid and its result are not stored. `minecraft:damage` is
+    /// written as the vanilla `components` compound; any other component is
+    /// kept as hex under `minerust_raw_components` by [`SavedItem`], so nothing
+    /// is lost. A stack the item registry cannot name is skipped (logged).
+    pub fn saved_slots(&self, items: Option<&RegistryIds>) -> Vec<SavedItem> {
         let mut saved = Vec::new();
         let Some(items) = items else {
             return saved;
         };
-        for slot in 0..HOTBAR_SLOTS {
-            let stack = &self.slots[usize::from((HOTBAR_START + slot) as u16)];
-            if stack.is_empty() {
+        for menu_slot in 0..SLOT_COUNT as i16 {
+            let Some(file_slot) = menu_to_file_slot(menu_slot) else {
                 continue;
-            }
-            if !stack.components.is_empty() && stack.components != [0, 0] {
-                debug!(
-                    slot,
-                    "a hotbar stack with components is not saved (Шаг 24d debt)"
-                );
+            };
+            let stack = &self.slots[usize::from(menu_slot as u16)];
+            if stack.is_empty() {
                 continue;
             }
             let Some(name) = items.entry_name(ITEM_REGISTRY, stack.item) else {
                 debug!(
                     item = stack.item,
-                    slot, "a hotbar item has no registry name, not saved"
+                    slot = menu_slot,
+                    "an inventory item has no registry name, not saved"
                 );
                 continue;
             };
+            let (damage, raw_components) = component_facts(&stack.components);
             saved.push(SavedItem {
-                slot: i32::from(slot),
+                slot: file_slot,
                 count: stack.count,
                 id: name.to_owned(),
+                damage,
+                raw_components,
             });
         }
         saved
@@ -806,13 +911,6 @@ mod tests {
             }}}"#,
         )
         .expect("valid registries report")
-    }
-
-    /// The hotbar menu slots of an inventory, top to bottom.
-    fn hotbar(inventory: &Inventory) -> Vec<&ItemStack> {
-        (HOTBAR_START..=HOTBAR_END)
-            .map(|slot| &inventory.slots()[usize::from(slot as u16)])
-            .collect()
     }
 
     #[test]
@@ -907,24 +1005,44 @@ mod tests {
     }
 
     #[test]
-    fn the_saved_hotbar_maps_names_to_ids_and_back() {
+    fn the_saved_inventory_maps_all_slots_names_and_components() {
         let items = registries();
-        let inventory = Inventory::from_saved(
+        let mut inventory = Inventory::from_saved(
             &[
                 SavedItem {
                     slot: 0,
                     count: 64,
                     id: "minecraft:stone".to_owned(),
+                    damage: None,
+                    raw_components: None,
                 },
                 SavedItem {
                     slot: 4,
                     count: 1,
                     id: "minecraft:oak_stairs".to_owned(),
+                    damage: None,
+                    raw_components: None,
                 },
                 SavedItem {
                     slot: 2,
                     count: 1,
                     id: "minecraft:not_an_item".to_owned(),
+                    damage: None,
+                    raw_components: None,
+                },
+                SavedItem {
+                    slot: 100,
+                    count: 1,
+                    id: "minecraft:stone".to_owned(),
+                    damage: Some(57),
+                    raw_components: None,
+                },
+                SavedItem {
+                    slot: -106,
+                    count: 2,
+                    id: "minecraft:dirt".to_owned(),
+                    damage: None,
+                    raw_components: Some("01090100".to_owned()),
                 },
             ],
             Some(&items),
@@ -935,34 +1053,56 @@ mod tests {
             inventory.slots()[38].is_empty(),
             "the unknown id is skipped"
         );
+        assert_eq!(inventory.slots()[5].item, 1, "armor 100 -> menu 5");
+        assert_eq!(inventory.slots()[5].components, damage_components(57));
+        assert_eq!(inventory.slots()[45].item, 55, "offhand -106 -> menu 45");
+        assert_eq!(inventory.slots()[45].components, vec![1, 9, 1, 0]);
 
-        let saved = inventory.saved_hotbar(Some(&items));
+        // The save keeps the same slots and components; the crafting grid is
+        // not part of the file.
+        inventory.set_creative(1, ItemStack::new(1, 1));
+        let saved = inventory.saved_slots(Some(&items));
+        assert!(saved
+            .iter()
+            .all(|item| file_slot_to_menu(item.slot).is_some_and(|menu| !(0..=4).contains(&menu))));
+        let mut facts: Vec<(i32, i32, &str)> = saved
+            .iter()
+            .map(|item| (item.slot, item.count, item.id.as_str()))
+            .collect();
+        facts.sort_unstable();
         assert_eq!(
-            saved,
+            facts,
             vec![
-                SavedItem {
-                    slot: 0,
-                    count: 64,
-                    id: "minecraft:stone".to_owned()
-                },
-                SavedItem {
-                    slot: 4,
-                    count: 1,
-                    id: "minecraft:oak_stairs".to_owned()
-                },
+                (-106, 2, "minecraft:dirt"),
+                (0, 64, "minecraft:stone"),
+                (4, 1, "minecraft:oak_stairs"),
+                (100, 1, "minecraft:stone"),
             ]
         );
+        let armor = saved.iter().find(|item| item.slot == 100).expect("armor");
+        assert_eq!(armor.damage, Some(57));
+        let offhand = saved
+            .iter()
+            .find(|item| item.slot == -106)
+            .expect("offhand");
+        assert_eq!(offhand.raw_components.as_deref(), Some("01090100"));
     }
 
     #[test]
-    fn a_hotbar_stack_with_components_is_not_saved() {
-        let items = registries();
-        let mut inventory = Inventory::empty();
-        let mut stack = ItemStack::new(1, 1);
-        stack.components = vec![1, 0x2a, 0x05, 0];
-        inventory.set_creative(36, stack);
-        assert!(inventory.saved_hotbar(Some(&items)).is_empty());
-        assert_eq!(hotbar(&inventory).len(), 9);
+    fn the_component_tail_is_split_into_damage_and_raw_hex() {
+        assert_eq!(component_facts(&[0, 0]), (None, None));
+        assert_eq!(component_facts(&damage_components(57)), (Some(57), None));
+        // A component that is not damage is kept raw.
+        assert_eq!(
+            component_facts(&[1, 9, 1, 0]),
+            (None, Some("01090100".to_owned()))
+        );
+        assert_eq!(menu_to_file_slot(36), Some(0));
+        assert_eq!(menu_to_file_slot(5), Some(100));
+        assert_eq!(menu_to_file_slot(45), Some(-106));
+        assert_eq!(menu_to_file_slot(0), None);
+        assert_eq!(file_slot_to_menu(100), Some(5));
+        assert_eq!(file_slot_to_menu(-106), Some(45));
     }
 
     fn item_info() -> ItemInfo {

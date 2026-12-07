@@ -22,20 +22,29 @@ pub struct Pose {
     pub pitch: f32,
 }
 
-/// One stack of the saved `Inventory` list (Шаг 24d).
+/// One stack of the saved `Inventory` list (Шаг 24d, extended Шаг 42a).
 ///
-/// Vanilla stores the list as compounds `{count: int, Slot: byte, id: string}`
-/// (Шаг 24.0d read a real 26.3 file); components are not modelled and a stack
-/// that carries any is not written back (see `store::update`).
+/// Vanilla stores the list as compounds `{count: int, Slot: byte, id: string}`;
+/// Шаг 42a also reads and writes the `components` compound (`minecraft:damage`)
+/// and keeps unknown network components as hex under `minerust_raw_components`.
+/// The player-file slot numbering is `0..=8` hotbar, `9..=35` main,
+/// `100..=103` armor, `-106` offhand; the crafting grid is not stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedItem {
-    /// `Slot` byte; the player-file slot space (`0..=8` hotbar, `9..=35`
-    /// main, `36..=39` armor, `40` offhand).
+    /// `Slot` value in the player-file numbering: `0..=8` hotbar, `9..=35`
+    /// main, `100..=103` armor, `-106` offhand (Шаг 42a; the crafting grid and
+    /// its result are not stored).
     pub slot: i32,
     /// `count` int; `1..=99` is what the server writes.
     pub count: i32,
     /// `id` string, e.g. `minecraft:stone`.
     pub id: String,
+    /// `minecraft:damage` component, when the stack has one.
+    pub damage: Option<i32>,
+    /// Network component bytes the server cannot map to NBT, as lower-case
+    /// hex. Written back under `minerust_raw_components` so an unknown
+    /// component is not lost (vanilla ignores the key).
+    pub raw_components: Option<String>,
 }
 
 /// The part of an existing player file the join sequence reads.
