@@ -186,14 +186,15 @@ pub fn push_spawn(
         x: entity.position.x,
         y: entity.position.y,
         z: entity.position.z,
-        // The posed-player trace (S1b) pins the tail: the angles are the
-        // stored pose quantised to the vanilla byte angle, in the order
-        // `data`, `pitch`, `yaw`, `head yaw`, `trailing`.
+        // Zero: the player spawn is at rest, so the one-byte zero marker is
+        // written (S1/S1b records; step 43a).
+        velocity: [0, 0, 0],
+        // The posed-player trace (S1b) pins the angle order as pitch, yaw,
+        // head yaw after the velocity marker.
         pitch: pitch_byte(entity.position.pitch) as u8,
         yaw: byte_angle(entity.position.yaw),
         head_yaw: byte_angle(entity.position.head_yaw),
         data: 0,
-        tail: 0,
     };
     out.push((AddEntity::KEY, add.encode_payload()?));
 

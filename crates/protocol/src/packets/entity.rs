@@ -14,15 +14,25 @@ use crate::codec::{CodecError, PacketReader, PacketWriter, Uuid};
 
 /// Add Entity: spawns one entity in the observer's world.
 ///
-/// Observed payload: `VarInt` entity id, 16-byte UUID, `VarInt` entity type,
-/// three `f64` coordinates, then the tail: `VarInt data`, `u8 pitch`,
-/// `u8 yaw`, `u8 head yaw`, `u8 trailing`. The angle bytes are the vanilla
-/// byte angle (360/256 per unit). The tail order is verified against two
-/// vanilla player spawns whose angles match the observer's own `observe`
-/// reading (`00 2a 45 45 00` -> data 0, pitch 59.06 deg, yaw 97.03 deg,
-/// head 97.03 deg, tail 0).
-// SOURCE: vanilla test-client traces 26.3 (S1/S1b), two player spawns each
-// matched against the observer's `observe` angles.
+/// Observed payload (Шаг 43a, from the records): `VarInt` entity id, 16-byte
+/// UUID, `VarInt` entity type, three `f64` coordinates, the velocity vector,
+/// `u8 pitch`, `u8 yaw`, `u8 head yaw`, `VarInt data`.
+///
+/// The velocity is **optional in width**: a zero vector is one `0x00` byte, a
+/// non-zero vector is three big-endian `i16` (the same representation
+/// `set_entity_motion` uses for the same entity; confirmed for ids 26/23/49/37
+/// in the s30 trace). That is why the zero-velocity payloads are 5 tail bytes
+/// (`00`, three angles, `00`) while moving item spawns are 10.
+///
+/// The angle order is verified by the S1b player spawn, whose pitch/yaw match
+/// the observer's `observe` reading (`00 40 45 45 00` with zero velocity:
+/// pitch 0x40 = 90 deg, yaw 0x45 = 97.03 deg, head 0x45, data 0).
+///
+/// SOURCE: S1/S1b player spawns and s30/s33 item spawns. The zero/non-zero
+/// width rule is inferred from the two lengths; a non-zero vector whose first
+/// byte is `0x00` was not recorded, so that corner is `unverified` and the
+/// decoder prefers the zero form when both parse (documented, no guess beyond
+/// the records).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AddEntity {
     /// Entity id assigned by the server for this connection.
@@ -37,17 +47,17 @@ pub struct AddEntity {
     pub y: f64,
     /// Z coordinate.
     pub z: f64,
-    /// First angle byte; order with the other two is «не установлено».
-    /// Pitch angle byte (`u8`, 360/256 per unit); comes first in the tail.
+    /// Velocity vector: zero is one `0x00` byte on the wire, otherwise three
+    /// big-endian `i16` (the `set_entity_motion` representation).
+    pub velocity: [i16; 3],
+    /// Pitch angle byte (`u8`, 360/256 per unit).
     pub pitch: u8,
-    /// Yaw angle byte (`u8`, 360/256 per unit); comes second in the tail.
+    /// Yaw angle byte (`u8`, 360/256 per unit).
     pub yaw: u8,
-    /// Head yaw angle byte (`u8`, 360/256 per unit); comes third in the tail.
+    /// Head yaw angle byte (`u8`, 360/256 per unit).
     pub head_yaw: u8,
-    /// Metadata-ish `VarInt`; always 0 in the trace, semantics «не установлено».
+    /// Entity-specific `VarInt`; `0` in every recorded spawn.
     pub data: i32,
-    /// Fifth tail byte; always 0 in the trace, semantics «не установлено».
-    pub tail: u8,
 }
 
 impl AddEntity {
@@ -60,30 +70,86 @@ impl AddEntity {
         writer.write_f64(self.x);
         writer.write_f64(self.y);
         writer.write_f64(self.z);
-        writer.write_varint(self.data);
+        if self.velocity == [0, 0, 0] {
+            writer.write_u8(0);
+        } else {
+            for component in self.velocity {
+                writer.write_u16(component as u16);
+            }
+        }
         writer.write_u8(self.pitch);
         writer.write_u8(self.yaw);
         writer.write_u8(self.head_yaw);
-        writer.write_u8(self.tail);
+        writer.write_varint(self.data);
         Ok(writer.into_bytes())
     }
 
     /// Decodes the payload; the packet id must already be consumed.
+    ///
+    /// The velocity width is chosen from the remaining payload: the zero form
+    /// is `0x00`, the moving form is six bytes. Both are tried; a payload that
+    /// only one form consumes exactly is taken, and when both parse (the
+    /// `unverified` corner above) the zero form wins. The last `VarInt data`
+    /// closes the payload, so no trailing bytes are left.
     pub fn decode_payload(reader: &mut PacketReader<'_>) -> Result<Self, CodecError> {
+        let entity_id = reader.read_varint()?;
+        let uuid = reader.read_uuid()?;
+        let entity_type = reader.read_varint()?;
+        let x = reader.read_f64()?;
+        let y = reader.read_f64()?;
+        let z = reader.read_f64()?;
+        let remaining = reader.remaining();
+        let rest = reader.read_bytes(remaining)?.to_vec();
+        let (velocity, pitch, yaw, head_yaw, data) = decode_tail(&rest)?;
         Ok(Self {
-            entity_id: reader.read_varint()?,
-            uuid: reader.read_uuid()?,
-            entity_type: reader.read_varint()?,
-            x: reader.read_f64()?,
-            y: reader.read_f64()?,
-            z: reader.read_f64()?,
-            data: reader.read_varint()?,
-            pitch: reader.read_u8()?,
-            yaw: reader.read_u8()?,
-            head_yaw: reader.read_u8()?,
-            tail: reader.read_u8()?,
+            entity_id,
+            uuid,
+            entity_type,
+            x,
+            y,
+            z,
+            velocity,
+            pitch,
+            yaw,
+            head_yaw,
+            data,
         })
     }
+}
+
+/// Decodes the optional velocity, the three angle bytes and the trailing
+/// `VarInt data`; see [`AddEntity::decode_payload`].
+fn decode_tail(rest: &[u8]) -> Result<([i16; 3], u8, u8, u8, i32), CodecError> {
+    if let Some(decoded) = try_zero_velocity(rest) {
+        return Ok(decoded);
+    }
+    let mut tail = PacketReader::new(rest);
+    let mut velocity = [0i16; 3];
+    for component in &mut velocity {
+        *component = tail.read_u16()? as i16;
+    }
+    let pitch = tail.read_u8()?;
+    let yaw = tail.read_u8()?;
+    let head_yaw = tail.read_u8()?;
+    let data = tail.read_varint()?;
+    tail.ensure_empty()?;
+    Ok((velocity, pitch, yaw, head_yaw, data))
+}
+
+/// Tries the zero-velocity form: `0x00`, three angles, `VarInt data`.
+fn try_zero_velocity(rest: &[u8]) -> Option<([i16; 3], u8, u8, u8, i32)> {
+    if rest.first() != Some(&0) {
+        return None;
+    }
+    let mut tail = PacketReader::new(&rest[1..]);
+    let pitch = tail.read_u8().ok()?;
+    let yaw = tail.read_u8().ok()?;
+    let head_yaw = tail.read_u8().ok()?;
+    let data = tail.read_varint().ok()?;
+    if tail.remaining() != 0 {
+        return None;
+    }
+    Some(([0, 0, 0], pitch, yaw, head_yaw, data))
 }
 
 play_packet!(AddEntity, 0x01, "minecraft:add_entity");
@@ -212,11 +278,11 @@ mod tests {
                 x: 96.5,
                 y: 145.0,
                 z: -31.5,
+                velocity: [0, 0, 0],
                 pitch: 0,
                 yaw: 0,
                 head_yaw: 0,
                 data: 0,
-                tail: 0,
             },
             "4db3b03a004714337e810352c60a6c836f9f0140582000000000004062200000000000c03f8000000000000000000000",
             AddEntity::encode_payload,
@@ -226,11 +292,10 @@ mod tests {
 
     /// The S1b vanilla trace's spawn of the posed player, byte for byte.
     ///
-    /// Non-zero angle bytes pin the tail order: `data (VarInt)`, `pitch`,
-    /// `yaw`, `head yaw`, `trailing`. The values match the observer's own
-    /// `observe` reading for Alice (yaw 97.03 deg, pitch 90 deg):
-    /// `00 40 45 45 00` -> data 0, pitch 0x40 (90), yaw 0x45 (97.03),
-    /// head 0x45 (97.03), tail 0.
+    /// With zero velocity the bytes are `00` (zero vehicle), `pitch`, `yaw`,
+    /// `head yaw`, `data`; the values match the observer's own `observe`
+    /// reading for Alice (yaw 97.03 deg, pitch 90 deg):
+    /// `00 40 45 45 00`.
     #[test]
     fn add_entity_tail_order_matches_the_pose_trace() {
         check(
@@ -241,11 +306,11 @@ mod tests {
                 x: 93.30152942206422,
                 y: 126.0,
                 z: -21.75903247201455,
+                velocity: [0, 0, 0],
                 pitch: 0x40,
                 yaw: 0x45,
                 head_yaw: 0x45,
                 data: 0,
-                tail: 0,
             },
             "2e10920508d5d83eed93d292f193afe7d79f014057534c420fa30c405f800000000000c035c24ff3bbe78f0040454500",
             AddEntity::encode_payload,
@@ -255,9 +320,10 @@ mod tests {
 
     #[test]
     fn add_entity_items_match_the_s30_records() {
-        // SOURCE: s30 vanilla trace (step 40), two item entities. The tail
-        // order (data, pitch, yaw, head, tail) matches the player records.
-        for (raw, id, uuid_hex, x, y, z, yaw) in [
+        // SOURCE: s30 vanilla trace (step 40). Zero-velocity items carry the
+        // one-byte zero marker; moving items carry three i16 (the same values
+        // their set_entity_motion rows repeat).
+        for (raw, id, uuid_hex, x, y, z, velocity, yaw) in [
             (
                 "048c4e8adee72e488594e49f87fdd665b3484052b0936f508fbdc044800000000000c053df2bf653452a0000690000",
                 4,
@@ -265,6 +331,7 @@ mod tests {
                 74.75899870745975,
                 -41.0,
                 -79.4870582402406,
+                [0i16, 0, 0],
                 0x69u8,
             ),
             (
@@ -274,7 +341,28 @@ mod tests {
                 147.5052567949049,
                 -1.0,
                 0.875,
+                [0i16, 0, 0],
                 0x70u8,
+            ),
+            (
+                "1aa62bec956acb4d5c92b7cbeb30a4bf4f4840626988c203dd2bbff00000000000003fec000000000000f9ff7ffef5c100c40000",
+                26,
+                "a62bec956acb4d5c92b7cbeb30a4bf4f",
+                147.29794407610584,
+                -1.0,
+                0.875,
+                [-1537i16, 32766, -2623],
+                0xc4,
+            ),
+            (
+                "17a424c8c2f7ae4f4ea02e327099d8cf6348406347a11a512952402c00000000000040037e7a176328e3f9ff7ffeeb8100aa0000",
+                23,
+                "a424c8c2f7ae4f4ea02e327099d8cf63",
+                154.23841586925352,
+                14.0,
+                2.4367563082824844,
+                [-1537i16, 32766, -5247],
+                0xaa,
             ),
         ] {
             let bytes = hex(raw);
@@ -287,11 +375,11 @@ mod tests {
             assert_eq!(packet.x, x);
             assert_eq!(packet.y, y);
             assert_eq!(packet.z, z);
+            assert_eq!(packet.velocity, velocity);
             assert_eq!(packet.data, 0);
             assert_eq!(packet.pitch, 0);
             assert_eq!(packet.yaw, yaw);
             assert_eq!(packet.head_yaw, 0);
-            assert_eq!(packet.tail, 0);
             assert_eq!(packet.encode_payload().expect("encodable"), bytes);
         }
     }

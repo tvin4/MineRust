@@ -1757,8 +1757,9 @@ block light на `block_update`). Тесты: `light_recalc_is_on_by_default_and
   `components`, неизвестные сетевые компоненты → hex в
   `minerust_raw_components` (читаются обратно), неизвестные ключи старой записи
   сохраняются слиянием.
-- **`add_entity` 26.3 (4 записи):** `id VarInt`, `UUID`, `type VarInt`,
-  `x/y/z f64`, `data VarInt`, `pitch u8`, `yaw u8`, `head u8`, `tail u8`.
-  Порядок доказан позой S1b (pitch/yaw совпали с `observe`). Наш кодек ему
-  соответствует; 52/53-байтовые варианты того же type 72 (5 лишних байт)
-  `unverified`, не используются.
+- **`add_entity` 26.3 (6 записей):** `id VarInt`, `UUID`, `type VarInt`,
+  `x/y/z f64`, `velocity` (1 байт `0x00` при нуле, иначе 3×i16 BE),
+  `pitch/yaw/head u8`, `data VarInt`. Движущиеся предметы (52/53 Б) отличаются
+  от покоящихся (47/48 Б) ровно на 5 байт скорости. Значения velocity совпадают
+  с `set_entity_motion` тех же id; масштаб i16 по записям не установлен
+  (`unverified`, опыт 43c-б). Кодек исправлен, 6 побайтных образцов.
