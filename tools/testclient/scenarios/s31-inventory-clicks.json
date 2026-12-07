@@ -1,0 +1,14 @@
+﻿{
+  "id": "s31",
+  "title": "S31 inventory menu: open/close, pick, quick-move, swap, throw, pickup-all, 2x2 craft, creative menu",
+  "playerA": "BagA",
+  "controlPortA": 25571,
+  "settleMs": 800,
+  "baseY": 200,
+  "columnX": 100,
+  "columnZ": -50,
+  "forceload": [80, -50, 130, -10],
+  "platform": ["fill 94 199 -56 110 199 -44 minecraft:bedrock", "fill 94 200 -56 110 200 -44 minecraft:stone"],
+  "notes": "Vanilla trace collection (step 40b, topic 3). container_open is the E-key InventoryScreen; every slot action is MultiPlayerGameMode.handleContainerInput, so the wire rows are the real container_click with state id, slot, button and ContainerInput id. The case crafts one oak log in the 2x2 grid (result slot 0 -> 4 planks), quick-moves the result, swaps the planks onto hotbar key 4, splits the sticks and double-clicks (pickup_all), then throws the stack. container_close ends the screen. The creative menu is recorded by the existing handleCreativeModeItemAdd path (set_creative_mode_slot) after /gamemode creative. The 3x3 crafting table is deliberately out of scope (step 40b: 2x2 only)."
+}
+

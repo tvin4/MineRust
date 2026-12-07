@@ -1,0 +1,9 @@
+{
+  "id": "s34",
+  "title": "S34 game-mode transitions seen by the client",
+  "playerA": "ModeA",
+  "controlPortA": 25571,
+  "settleMs": 800,
+  "modes": ["creative", "survival", "adventure", "spectator", "creative"],
+  "notes": "Vanilla trace collection (step 40b, topic 6). The console runs /gamemode <mode> and after each change the mod's vitals command reads the mode the client applied. The trace is split into game_event rows (event id 3 = change game mode, the float carries the mode) and player_abilities rows, so the doc can show both the event and the ability payload. No world edits are needed; the player is left in creative at the end."
+}

@@ -188,7 +188,7 @@ if ($DryRun) {
 		$ids = if ($Scenarios.Count -gt 0) { $Scenarios } else {
 			@('s1', 's1b', 's2', 's3', 's5', 's7', 's9', 's10', 's11', 's12', 's14', 's19', 's20', 's13', 's15', 's16a', 's16b', 's17', 's18', 's21-l2', 's21-time', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29')
 		}
-		@('L0 cargo fmt/clippy/test', 'build release server/parity', 'golden hit audit', 'bot replay') + ($ids | ForEach-Object { "scenario $_" })
+		@('L0 cargo fmt/clippy/test', 'build release server/parity', 'golden hit audit', 'bot replay', 'survival vanilla traces s30-s34') + ($ids | ForEach-Object { "scenario $_" })
 	} else {
 		@('L0 cargo fmt/clippy/test', 'scenario schema warnings', 'schema:2 parity s27b/s26b', 'golden hit audit')
 	}
@@ -282,9 +282,21 @@ try {
 		$ids = if ($Scenarios.Count -gt 0) { $Scenarios } else {
 			@('s1', 's1b', 's2', 's3', 's5', 's7', 's9', 's10', 's11', 's12', 's14', 's19', 's20', 's13', 's15', 's16a', 's16b', 's17', 's18', 's21-l2', 's21-time', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29')
 		}
+		# Step 40b: the survival core is collected on the vanilla stand, not on
+		# ours (the implementation is the next step). This is the recording run
+		# whose artifacts feed docs/STEP40-VANILLA-TRACES.md; it runs before the
+		# ours scenarios and is skipped when a caller names explicit scenarios.
+		$runner = Join-Path $here 'run-scenario.ps1'
+		if ($Scenarios.Count -eq 0) {
+			$vanillaRun = Join-Path $RunDir 'vanilla-survival'
+			New-Item -ItemType Directory -Path $vanillaRun -Force | Out-Null
+			Invoke-Step 'survival vanilla traces s30-s34' 'powershell' @(
+				'-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner,
+				'-Target', 'vanilla', '-Scenarios', 's30,s31,s32,s33,s34',
+				'-RunDir', $vanillaRun) | Out-Null
+		}
 		$known = @(Get-ScenarioObjects -ScenarioDir (Join-Path $here 'scenarios') |
 			Where-Object { $_.Cfg } | ForEach-Object { [string]$_.Cfg.id })
-		$runner = Join-Path $here 'run-scenario.ps1'
 		$childRun = Join-Path $RunDir 'scenarios'
 		New-Item -ItemType Directory -Path $childRun -Force | Out-Null
 		foreach ($id in $ids) {

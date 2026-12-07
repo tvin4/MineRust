@@ -32,7 +32,8 @@ $script:ScenarioKnownFields = @(
 	'farTarget2', 'walkTarget', 'forceloadBlocks', 'geometry', 'geometryNotes',
 	'observerStand', 'requests', 'expectOutcome', 'fastLaunch', 'expectedKickText',
 	'expectedDisconnectState', 'source', 'aimBase', 'opaqueCell', 'aimOpaqueBase',
-	'standA', 'standB', 'opaqueStand', 'probes', 'layout', 'notes'
+	'standA', 'standB', 'opaqueStand', 'probes', 'layout', 'notes',
+	'stackSize', 'columnX'
 )
 
 # Fields that exist in a scenario file but are never read by the runner

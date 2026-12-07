@@ -133,6 +133,27 @@ function Read-Trace {
 	return @()
 }
 
+# Reads a trace file that the proxy may still be appending to. The plain
+# [IO.File]::ReadLines/Get-Content open the file without sharing and throw
+# "file is being used by another process" when a scenario post-processes a
+# trace while the client is still connected (step 40 hit this on every
+# container/action trace); opening with FileShare.ReadWrite keeps the live
+# proxy writer happy and only sees a torn trailing line, which the callers
+# skip. Returns the lines in order.
+function Read-TraceLines {
+	param([string]$Path)
+	$out = New-Object System.Collections.Generic.List[string]
+	if (-not (Test-Path -LiteralPath $Path)) { return $out }
+	$stream = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+	try {
+		$reader = New-Object IO.StreamReader($stream)
+		try {
+			while ($null -ne ($line = $reader.ReadLine())) { $out.Add($line) }
+		} finally { $reader.Dispose() }
+	} finally { $stream.Dispose() }
+	return $out
+}
+
 # Streams a large proxy trace line by line and returns only the rows whose
 # packet name is in `$Names` (exact match). Unlike Read-Trace it never builds a
 # whole-file JSON array, so 100+ MB traces (two clients streaming entity
@@ -143,7 +164,7 @@ function Read-TraceMatches {
 	$lookup = @{}
 	foreach ($n in $Names) { $lookup[[string]$n] = $true }
 	$out = New-Object System.Collections.ArrayList
-	foreach ($line in [IO.File]::ReadLines($Path)) {
+	foreach ($line in @(Read-TraceLines $Path)) {
 		$want = $false
 		foreach ($n in $Names) { if ($line.Contains(('"' + $n + '"'))) { $want = $true; break } }
 		if (-not $want) { continue }
@@ -517,6 +538,255 @@ function New-ScrollCmd {
 	param([string]$Id, [double]$Dy)
 	$inv = [System.Globalization.CultureInfo]::InvariantCulture
 	return '{"id":"' + $Id + '","cmd":"scroll","args":{"dy":' + ([string]::Format($inv, '{0}', $Dy)) + '}}'
+}
+
+# Шаг 40a: the survival interaction commands. Every one of these goes through
+# the client's own UI/input path (InventoryScreen, closeContainer,
+# MultiPlayerGameMode.handleContainerInput/dropItem, LocalPlayer.respawn), so
+# the mod sends the vanilla serverbound packets and the runner never builds a
+# packet by hand.
+function New-ContainerOpenCmd {
+	param([string]$Id)
+	return '{"id":"' + $Id + '","cmd":"container_open"}'
+}
+
+function New-ContainerCloseCmd {
+	param([string]$Id)
+	return '{"id":"' + $Id + '","cmd":"container_close"}'
+}
+
+function New-ContainerClickCmd {
+	param([string]$Id, [int]$Slot, [int]$Button, [string]$Mode)
+	return '{"id":"' + $Id + '","cmd":"container_click","args":{"slot":' + $Slot +
+		',"button":' + $Button + ',"mode":"' + $Mode + '"}}'
+}
+
+function New-UseItemCmd {
+	param([string]$Id, [int]$Ms = 2000)
+	return '{"id":"' + $Id + '","cmd":"use_item","args":{"ms":' + $Ms + '}}'
+}
+
+function New-DropCmd {
+	param([string]$Id, [bool]$All = $false)
+	return '{"id":"' + $Id + '","cmd":"drop","args":{"all":' + $(if ($All) { 'true' } else { 'false' }) + '}}'
+}
+
+function New-RespawnCmd {
+	param([string]$Id)
+	return '{"id":"' + $Id + '","cmd":"respawn"}'
+}
+
+function New-InventoryCmd {
+	param([string]$Id)
+	return '{"id":"' + $Id + '","cmd":"inventory"}'
+}
+
+function New-ItemsCmd {
+	param([string]$Id, [double]$Radius = 16.0)
+	$inv = [System.Globalization.CultureInfo]::InvariantCulture
+	return '{"id":"' + $Id + '","cmd":"items","args":{"radius":' + ([string]::Format($inv, '{0}', $Radius)) + '}}'
+}
+
+function New-VitalsCmd {
+	param([string]$Id)
+	return '{"id":"' + $Id + '","cmd":"vitals"}'
+}
+
+# Lower-case hex of a trace payload, for the packet tables. The base64 is what
+# the proxy wrote; the hex is the same bytes, so a table can be checked against
+# a hex dump without decoding base64 by hand.
+function ConvertTo-TraceHex {
+	param([string]$B64)
+	$bytes = ConvertFrom-TraceB64 $B64
+	if ($null -eq $bytes) { return '' }
+	return (($bytes | ForEach-Object { $_.ToString('x2') }) -join '')
+}
+
+# Step 40: the named packet rows of one proxy trace, with the fields the
+# survival packet tables need (id, name, direction, byte length, hex). The
+# payload is not decoded here; the per-packet decoders below read only the
+# fixed prefix, and the full bytes stay in `hex` for the table.
+function Get-S40WireRows {
+	param([string]$Path, [string[]]$Names)
+	$rows = @(Read-TraceMatches $Path $Names)
+	$out = New-Object System.Collections.ArrayList
+	foreach ($row in $rows) {
+		$bytes = ConvertFrom-TraceB64 $row.b64
+		$hex = ''
+		if ($null -ne $bytes) { $hex = (($bytes | ForEach-Object { $_.ToString('x2') }) -join '') }
+		$out.Add([PSCustomObject]@{
+				seq   = [int]$row.seq
+				ms    = [double]$row.read_ms
+				state = [string]$row.state
+				dir   = [string]$row.dir
+				id    = [int]$row.id
+				name  = [string]$row.name
+				len   = if ($null -ne $bytes) { $bytes.Length } else { 0 }
+				hex   = $hex
+				b64   = [string]$row.b64
+			}) | Out-Null
+	}
+	return @($out)
+}
+
+# Serverbound player_action rows, decoded from the fixed prefix (action VarInt,
+# packed position, face byte, sequence VarInt). The action values are recorded,
+# not assumed: 26.3 renumbered some of them, so the table labels them by what
+# the scenario observed.
+function Get-S40PlayerActions {
+	param([string]$Path)
+	$out = New-Object System.Collections.ArrayList
+	if (-not (Test-Path -LiteralPath $Path)) { return @() }
+	$lines = @(Read-TraceLines $Path)
+	$lineNo = 0
+	foreach ($line in $lines) {
+		$lineNo++
+		if (-not $line.Contains('minecraft:player_action')) { continue }
+		try { $row = $line | ConvertFrom-Json } catch { continue }
+		if ($row.name -ne 'minecraft:player_action') { continue }
+		$bytes = ConvertFrom-TraceB64 $row.b64
+		try {
+			$action = ConvertFrom-TraceVarInt $bytes 0
+			$pos = ConvertFrom-PackedPosition $bytes $action.next
+			$face = [int]$bytes[$action.next + 8]
+			$seq = ConvertFrom-TraceVarInt $bytes ($action.next + 9)
+			$out.Add([PSCustomObject]@{
+					line     = $lineNo
+					ms       = [double]$row.read_ms
+					action   = [int]$action.value
+					x        = $pos.x
+					y        = $pos.y
+					z        = $pos.z
+					face     = $face
+					sequence = [int]$seq.value
+					hex      = ($bytes | ForEach-Object { $_.ToString('x2') }) -join ''
+				}) | Out-Null
+		} catch {
+			$out.Add([PSCustomObject]@{
+					line = $lineNo; ms = [double]$row.read_ms; action = -1; x = 0; y = 0; z = 0
+					face = -1; sequence = -1; hex = ($bytes | ForEach-Object { $_.ToString('x2') }) -join ''
+				}) | Out-Null
+		}
+	}
+	return @($out)
+}
+
+# Serverbound container_click rows: window VarInt, state VarInt, slot i16 BE,
+# button byte, mode VarInt (26.3 ContainerInput id) and the changed-slot count.
+# The trailing changed slots and the carried stack use the item format, which
+# has a type-specific component patch; their bytes stay in `hex` and are marked
+# as not decoded in the doc.
+function Get-S40ContainerClicks {
+	param([string]$Path)
+	$out = New-Object System.Collections.ArrayList
+	if (-not (Test-Path -LiteralPath $Path)) { return @() }
+	$lines = @(Read-TraceLines $Path)
+	$lineNo = 0
+	foreach ($line in $lines) {
+		$lineNo++
+		if (-not $line.Contains('minecraft:container_click')) { continue }
+		try { $row = $line | ConvertFrom-Json } catch { continue }
+		if ($row.name -ne 'minecraft:container_click') { continue }
+		$bytes = ConvertFrom-TraceB64 $row.b64
+		$entry = [PSCustomObject]@{
+			line = $lineNo; ms = [double]$row.read_ms; window = -1; state = -1; slot = -1
+			button = -1; mode = -1; changedSlots = -1
+			hex = ($bytes | ForEach-Object { $_.ToString('x2') }) -join ''
+		}
+		try {
+			$window = ConvertFrom-TraceVarInt $bytes 0
+			$state = ConvertFrom-TraceVarInt $bytes $window.next
+			$slot = ([int]$bytes[$state.next] -shl 8) -bor [int]$bytes[$state.next + 1]
+			if ($slot -ge 0x8000) { $slot -= 0x10000 }
+			$button = [int]$bytes[$state.next + 2]
+			$mode = ConvertFrom-TraceVarInt $bytes ($state.next + 3)
+			$changed = ConvertFrom-TraceVarInt $bytes $mode.next
+			$entry | Add-Member -NotePropertyName window -NotePropertyValue ([int]$window.value) -Force
+			$entry | Add-Member -NotePropertyName state -NotePropertyValue ([int]$state.value) -Force
+			$entry | Add-Member -NotePropertyName slot -NotePropertyValue ([int]$slot) -Force
+			$entry | Add-Member -NotePropertyName button -NotePropertyValue ([int]$button) -Force
+			$entry | Add-Member -NotePropertyName mode -NotePropertyValue ([int]$mode.value) -Force
+			$entry | Add-Member -NotePropertyName changedSlots -NotePropertyValue ([int]$changed.value) -Force
+		} catch { }
+		$out.Add($entry) | Out-Null
+	}
+	return @($out)
+}
+
+# First two fields of a network item stack: VarInt item id and, for a non-zero
+# id, VarInt count. The component patch that follows is type-specific and is
+# left as raw hex (see Get-S40WireRows).
+function Read-S40ItemPrefix {
+	param([byte[]]$Bytes, [int]$Offset)
+	$id = ConvertFrom-TraceVarInt $Bytes $Offset
+	if ($id.value -eq 0) { return [PSCustomObject]@{ id = 0; count = 0; next = $id.next } }
+	$count = ConvertFrom-TraceVarInt $Bytes $id.next
+	return [PSCustomObject]@{ id = [int]$id.value; count = [int]$count.value; next = $count.next }
+}
+
+# Protocol item id -> namespaced id from the user copy's registries report. The
+# report lives outside the repository (MINERUST_DATA), so a missing report just
+# leaves the numeric ids in the table.
+function Get-S40ItemNameMap {
+	$path = Join-Path $env:MINERUST_DATA 'reports\registries.json'
+	$map = @{}
+	if (-not (Test-Path -LiteralPath $path)) { return $map }
+	$doc = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+	$item = $doc.'minecraft:item'
+	if ($null -eq $item) { return $map }
+	foreach ($entry in $item.entries.PSObject.Properties) {
+		$map[[int]$entry.Value.protocol_id] = [string]$entry.Name
+	}
+	return $map
+}
+
+# Protocol entity-type id -> namespaced id from the same registries report.
+function Get-S40EntityTypeNameMap {
+	$path = Join-Path $env:MINERUST_DATA 'reports\registries.json'
+	$map = @{}
+	if (-not (Test-Path -LiteralPath $path)) { return $map }
+	$doc = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+	$et = $doc.'minecraft:entity_type'
+	if ($null -eq $et) { return $map }
+	foreach ($entry in $et.entries.PSObject.Properties) {
+		$map[[int]$entry.Value.protocol_id] = [string]$entry.Name
+	}
+	return $map
+}
+
+# Clientbound add_entity rows: VarInt entity id, 16-byte UUID, VarInt entity
+# type. Only id and type name are decoded (the position/motion doubles stay in
+# `hex`); that is enough to prove an item entity spawned, which is what the
+# death-drop check needs. The stack/count come from the mod's own reads or from
+# set_entity_data, not from here.
+function Get-S40EntitySpawns {
+	param([string]$Path)
+	$map = Get-S40EntityTypeNameMap
+	$out = New-Object System.Collections.ArrayList
+	if (-not (Test-Path -LiteralPath $Path)) { return @() }
+	$lineNo = 0
+	foreach ($line in @(Read-TraceLines $Path)) {
+		$lineNo++
+		if (-not $line.Contains('minecraft:add_entity')) { continue }
+		try { $row = $line | ConvertFrom-Json } catch { continue }
+		if ($row.name -ne 'minecraft:add_entity' -or $row.dir -ne 'clientbound') { continue }
+		$bytes = ConvertFrom-TraceB64 $row.b64
+		$entry = [PSCustomObject]@{
+			line = $lineNo; ms = [double]$row.read_ms; entityId = -1; typeId = -1; type = ''
+			hex = ($bytes | ForEach-Object { $_.ToString('x2') }) -join ''
+		}
+		try {
+			$id = ConvertFrom-TraceVarInt $bytes 0
+			$type = ConvertFrom-TraceVarInt $bytes ($id.next + 16)
+			$name = ''
+			if ($map.ContainsKey([int]$type.value)) { $name = $map[[int]$type.value] }
+			$entry | Add-Member -NotePropertyName entityId -NotePropertyValue ([int]$id.value) -Force
+			$entry | Add-Member -NotePropertyName typeId -NotePropertyValue ([int]$type.value) -Force
+			$entry | Add-Member -NotePropertyName type -NotePropertyValue $name -Force
+		} catch { }
+		$out.Add($entry) | Out-Null
+	}
+	return @($out)
 }
 
 # Client-side teleport for our own server (no RCON, no /tp): the mod sets the

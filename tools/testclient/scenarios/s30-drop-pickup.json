@@ -1,0 +1,15 @@
+﻿{
+  "id": "s30",
+  "title": "S30 survival drops: block-break drop, Q / Ctrl+Q and pickup",
+  "playerA": "DropA",
+  "controlPortA": 25571,
+  "settleMs": 800,
+  "stackSize": 10,
+  "baseY": 200,
+  "columnX": 100,
+  "columnZ": -50,
+  "forceload": [80, -50, 130, -10],
+  "platform": ["fill 94 199 -56 110 199 -44 minecraft:bedrock", "fill 94 200 -56 110 200 -44 minecraft:stone"],
+  "notes": "Vanilla trace collection (step 40b, topics 1-2). One survival client stands on a stone platform at y=201 looking straight down at (100,200,-50). /give puts 10 stone in the hotbar; the mod's drop command asks MultiPlayerGameMode.dropItem for Q (all=false) and Ctrl+Q (all=true), then items/inventory read the item entity and the pickup. A dirt block is placed at the cell under the player and the real attack key breaks it, so the block's own drop is recorded too. Every serverbound player_action and every clientbound add_entity/set_entity_*/container_set_* row lands in s30-samples.json (id, name, direction, hex); the doc labels the drop action values from those bytes, not from memory."
+}
+

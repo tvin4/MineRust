@@ -1,0 +1,14 @@
+﻿{
+  "id": "s33",
+  "title": "S33 health, food, regeneration, death drops and respawn",
+  "playerA": "HurtA",
+  "controlPortA": 25571,
+  "settleMs": 800,
+  "baseY": 200,
+  "columnX": 100,
+  "columnZ": -50,
+  "forceload": [80, -50, 130, -10],
+  "platform": ["fill 94 199 -56 110 199 -44 minecraft:bedrock", "fill 94 200 -56 110 200 -44 minecraft:stone"],
+  "notes": "Vanilla trace collection (step 40b, topic 5). Difficulty normal, spawn_mobs=false, keep_inventory=false, natural_health_regeneration=true, immediate_respawn=false, show_death_messages=true (26.3 rule names, each set with a read-back check). The console applies /damage 6 (health/hurt), waits for natural regeneration, applies a hunger effect, then the client eats cooked beef through the use key (use_item) and the food bar/item count are read. A second /damage 100 kills the player; `items` records the keep_inventory=false drops while the death screen is up, then the mod's respawn command sends the death-screen PERFORM_RESPAWN client_command. s33-samples.json carries every set_health row (health/food/saturation), entity_event, respawn and the vitals snapshots."
+}
+

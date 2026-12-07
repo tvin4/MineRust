@@ -105,6 +105,11 @@ param(
 )
 if (-not $env:MINERUST_DATA) { $env:MINERUST_DATA = 'E:\MineRust-data' }
 
+# `powershell -File` binds one value per named switch, so a space-separated
+# scenario list lands on the positional parameters after the first id. Callers
+# (and run-all) pass a comma list instead; split it back into ids here.
+$Scenarios = @($Scenarios | ForEach-Object { [string]$_ -split ',' } | Where-Object { $_ -ne '' })
+
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $here 'scenario-lib.ps1')
@@ -546,16 +551,19 @@ function Start-Stand {
 		$startInfo.RedirectStandardError = $true
 		$script:vanillaProcess = New-Object System.Diagnostics.Process
 		$script:vanillaProcess.StartInfo = $startInfo
+		# Step 40: read the server's own logs/latest.log instead of pumping
+		# redirected stdout through a PowerShell event action. The action could
+		# stop delivering lines under file contention while the console still
+		# accepted input (the gamerule replies vanished mid-scenario three
+		# times), while log4j's file appender is part of the server. The old
+		# file is removed before start so a stale "Done (" cannot satisfy the
+		# readiness wait; stdout/stderr stay redirected and are drained so the
+		# pipes never fill.
+		$serverLog = Join-Path (Join-Path $vanillaDir 'logs') 'latest.log'
+		if (Test-Path -LiteralPath $serverLog) { Remove-Item -LiteralPath $serverLog -Force -ErrorAction SilentlyContinue }
 		if (-not $script:vanillaProcess.Start()) { throw 'could not start vanilla server' }
 		$script:vanillaPid = $script:vanillaProcess.Id
-		$script:vanillaOutputEvent = Register-ObjectEvent -InputObject $script:vanillaProcess `
-			-EventName OutputDataReceived -MessageData $vanillaLog -Action {
-				if ($EventArgs.Data) { Add-Content -LiteralPath $Event.MessageData -Value $EventArgs.Data }
-			}
-		$script:vanillaErrorEvent = Register-ObjectEvent -InputObject $script:vanillaProcess `
-			-EventName ErrorDataReceived -MessageData (Join-Path $RunDir 'vanilla-stderr.log') -Action {
-				if ($EventArgs.Data) { Add-Content -LiteralPath $Event.MessageData -Value $EventArgs.Data }
-			}
+		$script:vanillaLog = $serverLog
 		$script:vanillaProcess.BeginOutputReadLine()
 		$script:vanillaProcess.BeginErrorReadLine()
 		$script:consoleReady = $false
@@ -762,6 +770,11 @@ function Stop-Stand {
 			if (-not $script:vanillaProcess.WaitForExit(30000)) { $script:vanillaProcess.Kill() }
 		} catch { $script:vanillaProcess.Kill() }
 	}
+	if ($isVanilla -and $script:vanillaLog -and (Test-Path -LiteralPath $script:vanillaLog)) {
+		# Keep a per-run copy of the server log for the artifacts; the live
+		# file lives in the vanilla install and is reused by the next run.
+		try { Copy-Item -LiteralPath $script:vanillaLog -Destination (Join-Path $RunDir 'vanilla-stdout.log') -Force } catch { }
+	}
 	if ($script:mcproxyPid) { Stop-Process -Id $script:mcproxyPid -Force -ErrorAction SilentlyContinue }
 	if ($script:vanillaOutputEvent) { Unregister-Event -SourceIdentifier $script:vanillaOutputEvent.Name -ErrorAction SilentlyContinue }
 	if ($script:vanillaErrorEvent) { Unregister-Event -SourceIdentifier $script:vanillaErrorEvent.Name -ErrorAction SilentlyContinue }
@@ -816,16 +829,31 @@ function Set-VanillaGamerule {
 	param([string]$Name, [string]$Value)
 	if (-not $script:consoleReady) { throw 'Set-VanillaGamerule: the vanilla console is not ready' }
 	$log = if ($vanillaLog) { $vanillaLog } else { Join-Path $RunDir 'vanilla-stdout.log' }
-	$from = if (Test-Path -LiteralPath $log) { (Get-Item -LiteralPath $log).Length } else { 0 }
-	Invoke-VanillaConsole ("gamerule {0} {1}" -f $Name, $Value) | Out-Null
-	$set = Wait-LogMatch $log $from ("Game rule {0} is now set to" -f [regex]::Escape($Name)) 6
-	if (-not $set) {
-		throw "gamerule $Name $Value was not accepted (no 'now set to' reply); 26.3 rejects unknown rules"
+	# Step 40: the world template already carries some rules (random_tick_speed
+	# 0), and 26.3 answers "is already set to" instead of "is now set to" when
+	# the value does not change. Both replies are an acceptance, so the wait
+	# matches either. A missing reply is retried once: the console reader can
+	# still be starting when the first commands are written right after Done
+	# (seen once on the vanilla stand), and a lost rule must not fail a live run.
+	$set = $null
+	$pattern = "Game rule {0} is (?:now|already) set to" -f [regex]::Escape($Name)
+	for ($attempt = 0; $attempt -lt 2 -and -not $set; $attempt++) {
+		if ($attempt -gt 0) { Start-Sleep -Seconds 1 }
+		$from = if (Test-Path -LiteralPath $log) { (Get-Item -LiteralPath $log).Length } else { 0 }
+		Invoke-VanillaConsole ("gamerule {0} {1}" -f $Name, $Value) | Out-Null
+		$set = Wait-LogMatch $log $from $pattern 6
 	}
-	$mark = (Get-Item -LiteralPath $log).Length
-	Invoke-VanillaConsole ("gamerule {0}" -f $Name) | Out-Null
-	$read = Wait-LogMatch $log $mark ("Game rule {0} is currently set to (\S+)" -f [regex]::Escape($Name)) 6
-	if (-not $read) { throw "gamerule $Name did not read back" }
+	if (-not $set) {
+		throw "gamerule $Name $Value was not accepted (no 'now/already set to' reply after 2 attempts); 26.3 rejects unknown rules"
+	}
+	$read = $null
+	for ($attempt = 0; $attempt -lt 2 -and -not $read; $attempt++) {
+		if ($attempt -gt 0) { Start-Sleep -Seconds 1 }
+		$mark = (Get-Item -LiteralPath $log).Length
+		Invoke-VanillaConsole ("gamerule {0}" -f $Name) | Out-Null
+		$read = Wait-LogMatch $log $mark ("Game rule {0} is currently set to (\S+)" -f [regex]::Escape($Name)) 6
+	}
+	if (-not $read) { throw "gamerule $Name did not read back after 2 attempts" }
 	$actual = $read.Groups[1].Value
 	if ($actual -ne $Value) {
 		throw "gamerule $Name read back '$actual', expected '$Value'"
@@ -6467,6 +6495,742 @@ function Invoke-S27a {
 	$script:s7Facts.Add(("S27a rows -> {0}" -f $out)) | Out-Null
 }
 
+# --- Step 40: survival core vanilla traces ----------------------------------
+# 40b collects the vanilla behaviour of the survival core in six topics. The
+# mod drives the real client UI paths (InventoryCommands) and the proxy records
+# the packets; every scenario below writes an artifact with the wire rows (id,
+# name, direction, hex) and the client-side observations, and its checks fail
+# if the expected path did not run. The tables in
+# docs/STEP40-VANILLA-TRACES.md are built from these artifacts.
+#
+# All five are vanilla-only: our server does not implement the survival core
+# yet; SURVIVAL-PLAN.md schedules that implementation next.
+
+function Get-S40StackFacts {
+	param($Inventory, [string]$ItemId)
+	if ($null -eq $Inventory -or $null -eq $Inventory.slots) { return @() }
+	return @($Inventory.slots |
+		Where-Object { -not [bool]$_.stack.empty -and [string]$_.stack.id -eq $ItemId } |
+		Sort-Object { [int]$_.slot } |
+		ForEach-Object {
+			[PSCustomObject]@{ slot = [int]$_.slot; count = [int]$_.stack.count; damage = [int]$_.stack.damage }
+		})
+}
+
+function Get-S40SlotStack {
+	param($Inventory, [int]$Slot)
+	if ($null -eq $Inventory -or $null -eq $Inventory.slots) { return $null }
+	$hit = @($Inventory.slots | Where-Object { [int]$_.slot -eq $Slot })
+	if ($hit.Count -eq 0) { return $null }
+	return $hit[0].stack
+}
+
+function Get-S40TraceLineCount {
+	param([string]$Path)
+	if (-not (Test-Path -LiteralPath $Path)) { return 0 }
+	$count = 0
+	$stream = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+	try {
+		$reader = New-Object IO.StreamReader($stream)
+		try { while ($null -ne $reader.ReadLine()) { $count++ } } finally { $reader.Dispose() }
+	} finally { $stream.Dispose() }
+	return $count
+}
+
+function Write-S40Artifact {
+	param([string]$Name, $Document)
+	$path = Join-Path $traceDir ("{0}-samples.json" -f $Name)
+	$Document | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $path -Encoding utf8
+	$script:s7Facts.Add(("S40 artifact {0}: {1}" -f $Name, $path)) | Out-Null
+	$goldenDir = Join-Path (Join-Path $env:MINERUST_DATA 'golden') 'step40'
+	if (-not (Test-Path -LiteralPath $goldenDir)) { New-Item -ItemType Directory -Path $goldenDir | Out-Null }
+	Copy-Item -LiteralPath $path -Destination (Join-Path $goldenDir ("{0}-samples.json" -f $Name)) -Force
+	return $path
+}
+
+function Get-S40GiveTool {
+	param([int]$Port, [string]$Nick, [string]$ItemId, [int]$Damage)
+	Invoke-VanillaConsole ("clear {0}" -f $Nick) | Out-Null
+	$forms = @(("{0}[minecraft:damage={1}]" -f $ItemId, $Damage), ("{0}[damage={1}]" -f $ItemId, $Damage))
+	foreach ($form in $forms) {
+		Invoke-VanillaConsole ("give {0} {1}" -f $Nick, $form) | Out-Null
+		Start-Sleep -Milliseconds 450
+		$inv = (Invoke-TestCmd $Port (New-InventoryCmd 's32-give-check')).result
+		$facts = Get-S40StackFacts $inv $ItemId
+		if ($facts.Count -gt 0) {
+			return [PSCustomObject]@{ form = $form; damage = [int]$facts[0].damage; ok = $true }
+		}
+	}
+	return [PSCustomObject]@{ form = $null; damage = -1; ok = $false }
+}
+
+# Topic 1+2: block break drop, Q / Ctrl+Q and pickup. One survival client
+# stands on a stone platform at y=base+1 looking straight down; /give and
+# /setblock build the two sources (a stack in the hotbar and a dirt block), and
+# the mod's drop/items/inventory commands read the client state.
+function Invoke-S30 {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Check $Result 'S30: skipped on ours (vanilla trace collection)' $false 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$base = [int]$Cfg.baseY
+	$x = [int]$Cfg.columnX
+	$z = [int]$Cfg.columnZ
+	$settle = [int]$Cfg.settleMs
+	$stackSize = [int]$Cfg.stackSize
+	$inv = [Globalization.CultureInfo]::InvariantCulture
+
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	$fl = @($Cfg.forceload)
+	Invoke-VanillaConsole ("forceload add {0} {1} {2} {3}" -f $fl[0], $fl[1], $fl[2], $fl[3]) | Out-Null
+	foreach ($cmd in @($Cfg.platform)) { Invoke-VanillaConsole $cmd | Out-Null }
+	Set-VanillaGamerule 'spawn_mobs' 'false'
+	Set-VanillaGamerule 'random_tick_speed' '0'
+	Invoke-VanillaConsole 'difficulty peaceful' | Out-Null
+	Start-Sleep -Milliseconds 800
+
+	$line = [string]::Format($inv, "tp {0} {1} {2} {3} 0 90", $nickA, ($x + 0.5), ($base + 1.0), ($z + 0.5))
+	Invoke-VanillaConsole $line | Out-Null
+	Invoke-VanillaConsole ("clear {0}" -f $nickA) | Out-Null
+	Invoke-VanillaConsole ("give {0} minecraft:stone {1}" -f $nickA, $stackSize) | Out-Null
+	Start-Sleep -Milliseconds $settle
+	$null = Invoke-TestCmd $portA (New-KeyCmd 's30-hotbar0' 'hotbar0' 'tap')
+	Start-Sleep -Milliseconds 400
+
+	$inv0 = (Invoke-TestCmd $portA (New-InventoryCmd 's30-inv0')).result
+	$stone0 = Get-S40StackFacts $inv0 'minecraft:stone'
+	Add-Check $Result 'S30: /give put the stone stack into the hotbar' `
+		($stone0.Count -ge 1 -and [int]$stone0[0].count -eq $stackSize) `
+		("stacks={0} count={1}" -f $stone0.Count, $(if ($stone0.Count -gt 0) { $stone0[0].count } else { 'none' }))
+
+	# 1) Q: one item.
+	$dropOne = (Invoke-TestCmd $portA (New-DropCmd 's30-drop-one' $false)).result
+	Start-Sleep -Milliseconds 700
+	$items1 = (Invoke-TestCmd $portA (New-ItemsCmd 's30-items1' 8)).result
+	$stoneItems1 = @($items1.items | Where-Object { $_.stack.id -eq 'minecraft:stone' })
+	Add-Check $Result 'S30: Q spawns one stone item entity' `
+		($stoneItems1.Count -ge 1 -and [int]$stoneItems1[0].stack.count -eq 1) `
+		("entities={0} counts={1}" -f $stoneItems1.Count, (($stoneItems1 | ForEach-Object { $_.stack.count }) -join ','))
+	Start-Sleep -Seconds 3
+	$inv1 = (Invoke-TestCmd $portA (New-InventoryCmd 's30-inv1')).result
+	$stone1 = Get-S40StackFacts $inv1 'minecraft:stone'
+	Add-Check $Result 'S30: the dropped stone is picked up again' `
+		($stone1.Count -ge 1 -and [int]$stone1[0].count -eq $stackSize) `
+		("count={0}" -f $(if ($stone1.Count -gt 0) { $stone1[0].count } else { 'none' }))
+
+	# 2) Ctrl+Q: the whole stack.
+	$dropAll = (Invoke-TestCmd $portA (New-DropCmd 's30-drop-all' $true)).result
+	Start-Sleep -Milliseconds 700
+	$items2 = (Invoke-TestCmd $portA (New-ItemsCmd 's30-items2' 8)).result
+	$stoneItems2 = @($items2.items | Where-Object { $_.stack.id -eq 'minecraft:stone' })
+	Add-Check $Result 'S30: Ctrl+Q spawns the whole stone stack' `
+		($stoneItems2.Count -ge 1 -and [int]$stoneItems2[0].stack.count -eq $stackSize) `
+		("entities={0} counts={1}" -f $stoneItems2.Count, (($stoneItems2 | ForEach-Object { $_.stack.count }) -join ','))
+	Start-Sleep -Seconds 3
+	$inv2 = (Invoke-TestCmd $portA (New-InventoryCmd 's30-inv2')).result
+	$stone2 = Get-S40StackFacts $inv2 'minecraft:stone'
+	Add-Check $Result 'S30: the whole dropped stack is picked up again' `
+		($stone2.Count -ge 1 -and [int]$stone2[0].count -eq $stackSize) `
+		("count={0}" -f $(if ($stone2.Count -gt 0) { $stone2[0].count } else { 'none' }))
+
+	# 3) Block break: the block's own drop becomes an item entity.
+	Invoke-VanillaConsole ("setblock {0} {1} {2} minecraft:dirt" -f $x, $base, $z) | Out-Null
+	Start-Sleep -Milliseconds 500
+	$null = Invoke-TestCmd $portA (New-KeyCmd 's30-attack-on' 'attack' 'down')
+	Start-Sleep -Milliseconds 2500
+	$null = Invoke-TestCmd $portA (New-KeyCmd 's30-attack-up' 'attack' 'up')
+	Start-Sleep -Milliseconds 700
+	$items3 = (Invoke-TestCmd $portA (New-ItemsCmd 's30-items3' 8)).result
+	$dirtItems = @($items3.items | Where-Object { $_.stack.id -eq 'minecraft:dirt' })
+	Start-Sleep -Seconds 2
+	$inv3 = (Invoke-TestCmd $portA (New-InventoryCmd 's30-inv3')).result
+	$dirt3 = Get-S40StackFacts $inv3 'minecraft:dirt'
+	# The player stands directly above the broken cell, so the drop is picked
+	# up almost immediately; the entity read can legitimately only see the
+	# inventory half. Either observation proves the block drop happened.
+	Add-Check $Result 'S30: breaking dirt produces a dirt drop' `
+		($dirtItems.Count -ge 1 -or $dirt3.Count -ge 1) `
+		("entities={0} picked={1}" -f $dirtItems.Count, $(if ($dirt3.Count -gt 0) { $dirt3[0].count } else { 0 }))
+	Add-Check $Result 'S30: the block drop is picked up' ($dirt3.Count -ge 1) `
+		("count={0}" -f $(if ($dirt3.Count -gt 0) { $dirt3[0].count } else { 'none' }))
+
+	Start-Sleep -Seconds 1
+	$files = @(Get-NewTraceFiles $traceDir $watermark)
+	$aTrace = Select-TraceByPattern $files 'minecraft:player_action'
+	if (-not $aTrace) {
+		Add-Check $Result 'S30: the client trace is available' $false ("files={0}" -f $files.Count)
+		return
+	}
+	$names = @(
+		'minecraft:player_action', 'minecraft:add_entity', 'minecraft:set_entity_data',
+		'minecraft:set_entity_motion', 'minecraft:teleport_entity', 'minecraft:remove_entities',
+		'minecraft:container_set_slot', 'minecraft:container_set_content',
+		'minecraft:set_held_slot', 'minecraft:block_destruction', 'minecraft:level_event',
+		'minecraft:block_changed_ack', 'minecraft:set_cursor_item'
+	)
+	$wire = @(Get-S40WireRows $aTrace.FullName $names)
+	$actions = @(Get-S40PlayerActions $aTrace.FullName)
+	Add-Check $Result 'S30: the drops and the dig are on the wire' ($actions.Count -ge 4) `
+		("player_action={0} actions={1}" -f $actions.Count, (($actions | ForEach-Object { $_.action }) -join ','))
+	Add-Check $Result 'S30: the break sends player_action start and finish' `
+		(@($actions | Where-Object { $_.action -eq 0 }).Count -ge 1 -and @($actions | Where-Object { $_.action -in @(2, 3) }).Count -ge 1) `
+		("start={0} finish={1}" -f @($actions | Where-Object { $_.action -eq 0 }).Count, @($actions | Where-Object { $_.action -in @(2, 3) }).Count)
+	$addEntities = @($wire | Where-Object { $_.name -eq 'minecraft:add_entity' -and $_.dir -eq 'clientbound' })
+	Add-Check $Result 'S30: the server spawns item entities (add_entity)' ($addEntities.Count -ge 3) `
+		("add_entity={0}" -f $addEntities.Count)
+	$contentRows = @($wire | Where-Object { $_.name -eq 'minecraft:container_set_content' -or $_.name -eq 'minecraft:container_set_slot' })
+	Add-Check $Result 'S30: pickups arrive as container content updates' ($contentRows.Count -ge 1) `
+		("rows={0}" -f $contentRows.Count)
+
+	$document = [PSCustomObject]@{
+		generated = (Get-Date).ToString('o')
+		scenario  = 's30'
+		source    = $aTrace.Name
+		stand     = [PSCustomObject]@{ player = $nickA; base = $base; x = $x; z = $z }
+		steps     = @(
+			[PSCustomObject]@{ name = 'drop_one'; result = $dropOne; entities = $items1.items; inventory = $inv0 },
+			[PSCustomObject]@{ name = 'drop_all'; result = $dropAll; entities = $items2.items; inventory = $inv1 },
+			[PSCustomObject]@{ name = 'break_dirt'; entities = $items3.items; inventory = $inv2 }
+		)
+		actions   = @($actions)
+		wire      = @($wire)
+	}
+	$path = Write-S40Artifact 's30' $document
+	Add-Info $Result 'S30 artifact' $path
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's30-off' 'disconnect')
+	Start-Sleep -Seconds 3
+}
+
+# Topic 3: the player inventory menu. Opens the real InventoryScreen, then
+# every click goes through MultiPlayerGameMode.handleContainerInput: pick and
+# place, quick-move the 2x2 result, swap with a hotbar key, pickup-all and
+# throw. The creative menu (set_creative_mode_slot) is re-recorded at the end.
+function Invoke-S31 {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Check $Result 'S31: skipped on ours (vanilla trace collection)' $false 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$base = [int]$Cfg.baseY
+	$x = [int]$Cfg.columnX
+	$z = [int]$Cfg.columnZ
+	$settle = [int]$Cfg.settleMs
+	$inv = [Globalization.CultureInfo]::InvariantCulture
+
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	$fl = @($Cfg.forceload)
+	Invoke-VanillaConsole ("forceload add {0} {1} {2} {3}" -f $fl[0], $fl[1], $fl[2], $fl[3]) | Out-Null
+	foreach ($cmd in @($Cfg.platform)) { Invoke-VanillaConsole $cmd | Out-Null }
+	Set-VanillaGamerule 'spawn_mobs' 'false'
+	Set-VanillaGamerule 'random_tick_speed' '0'
+	Invoke-VanillaConsole 'difficulty peaceful' | Out-Null
+	Start-Sleep -Milliseconds 800
+	$line = [string]::Format($inv, "tp {0} {1} {2} {3} 0 0", $nickA, ($x + 0.5), ($base + 1.0), ($z + 0.5))
+	Invoke-VanillaConsole $line | Out-Null
+	Invoke-VanillaConsole ("clear {0}" -f $nickA) | Out-Null
+	Invoke-VanillaConsole ("give {0} minecraft:oak_log 4" -f $nickA) | Out-Null
+	Invoke-VanillaConsole ("give {0} minecraft:stick 2" -f $nickA) | Out-Null
+	Start-Sleep -Milliseconds $settle
+
+	$open = (Invoke-TestCmd $portA (New-ContainerOpenCmd 's31-open')).result
+	Add-Check $Result 'S31: container_open shows the player InventoryScreen' `
+		([string]$open.screen -eq 'InventoryScreen') ("screen={0}" -f $open.screen)
+	Start-Sleep -Milliseconds 400
+	$inv0 = (Invoke-TestCmd $portA (New-InventoryCmd 's31-inv0')).result
+	$logFacts = Get-S40StackFacts $inv0 'minecraft:oak_log'
+	$stickFacts = Get-S40StackFacts $inv0 'minecraft:stick'
+	Add-Check $Result 'S31: the inventory read sees the given stacks' `
+		($logFacts.Count -ge 1 -and $stickFacts.Count -ge 1 -and [int]$inv0.containerSlots -eq 46) `
+		("slots={0} logs={1} sticks={2}" -f $inv0.containerSlots, $logFacts.Count, $stickFacts.Count)
+	if ($logFacts.Count -eq 0 -or $stickFacts.Count -eq 0) { return }
+	$logSlot = [int]$logFacts[0].slot
+	$stickSlot = [int]$stickFacts[0].slot
+
+	# 2x2: one log in craft slot 1 -> result slot 0 has 4 planks. Put the rest
+	# of the log stack back before the quick-move so the cursor is empty.
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's31-pick-log' $logSlot 0 'pick')
+	Start-Sleep -Milliseconds 250
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's31-place-log' 1 1 'pick')
+	Start-Sleep -Milliseconds 250
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's31-return-log' $logSlot 0 'pick')
+	Start-Sleep -Milliseconds 300
+	$invCraft = (Invoke-TestCmd $portA (New-InventoryCmd 's31-inv-craft')).result
+	$gridLog = Get-S40SlotStack $invCraft 1
+	$resultStack = Get-S40SlotStack $invCraft 0
+	Add-Check $Result 'S31: the 2x2 log recipe appears in the result slot' `
+		($gridLog.id -eq 'minecraft:oak_log' -and [int]$gridLog.count -eq 1 -and `
+			$resultStack.id -eq 'minecraft:oak_planks' -and [int]$resultStack.count -eq 4) `
+		("grid={0}x{1} result={2}x{3}" -f $gridLog.id, $gridLog.count, $resultStack.id, $resultStack.count)
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's31-quick-move-result' 0 0 'quick_move')
+	Start-Sleep -Milliseconds 400
+	$invPlanks = (Invoke-TestCmd $portA (New-InventoryCmd 's31-inv-planks')).result
+	$planks = Get-S40StackFacts $invPlanks 'minecraft:oak_planks'
+	Add-Check $Result 'S31: quick-move crafts the planks into the inventory' `
+		($planks.Count -ge 1 -and [int]$planks[0].count -eq 4) `
+		("planckStacks={0} count={1}" -f $planks.Count, $(if ($planks.Count -gt 0) { $planks[0].count } else { 'none' }))
+
+	# Swap: move the planks onto hotbar key 4 (menu slot 40).
+	$planckSlot = if ($planks.Count -gt 0) { [int]$planks[0].slot } else { 9 }
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's31-swap' $planckSlot 4 'swap')
+	Start-Sleep -Milliseconds 350
+	$invSwap = (Invoke-TestCmd $portA (New-InventoryCmd 's31-inv-swap')).result
+	$swapped = Get-S40SlotStack $invSwap 40
+	Add-Check $Result 'S31: swap puts the stack on hotbar key 4' `
+		($swapped.id -eq 'minecraft:oak_planks' -and [int]$swapped.count -eq 4) `
+		("slot40={0}x{1}" -f $swapped.id, $swapped.count)
+
+	# Pickup-all: split the sticks into two slots, then double-click one.
+	# A real double-click is two clicks: the first PICKUP takes the clicked
+	# stack and leaves the slot empty, the second PICKUP_ALL (on that now
+	# empty slot) collects the matching stacks. 26.3's PICKUP_ALL ignores a
+	# click whose slot still holds an item, so both steps are needed.
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's31-pick-sticks' $stickSlot 0 'pick')
+	Start-Sleep -Milliseconds 200
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's31-split-1' 9 1 'pick')
+	Start-Sleep -Milliseconds 200
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's31-split-2' 10 1 'pick')
+	Start-Sleep -Milliseconds 200
+	$invSplit = (Invoke-TestCmd $portA (New-InventoryCmd 's31-inv-split')).result
+	$slot9 = Get-S40SlotStack $invSplit 9
+	$slot10 = Get-S40SlotStack $invSplit 10
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's31-pick-one' 9 0 'pick')
+	Start-Sleep -Milliseconds 200
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's31-pickup-all' 9 0 'pickup_all')
+	Start-Sleep -Milliseconds 300
+	$invAll = (Invoke-TestCmd $portA (New-InventoryCmd 's31-inv-all')).result
+	Add-Check $Result 'S31: pickup-all collects the split sticks onto the cursor' `
+		($slot9.id -eq 'minecraft:stick' -and $slot10.id -eq 'minecraft:stick' -and `
+			$invAll.carried.id -eq 'minecraft:stick' -and [int]$invAll.carried.count -eq 2) `
+		("slot9={0} slot10={1} carried={2}x{3}" -f $slot9.count, $slot10.count, $invAll.carried.id, $invAll.carried.count)
+
+	# Put the cursor stack down, then throw the whole slot stack (26.3
+	# ContainerInput.THROW: button 0 drops one, button 1 drops the stack).
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's31-place-sticks' 9 0 'pick')
+	Start-Sleep -Milliseconds 200
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's31-throw' 9 1 'throw')
+	Start-Sleep -Milliseconds 600
+	$items = (Invoke-TestCmd $portA (New-ItemsCmd 's31-items' 8)).result
+	$stickItems = @($items.items | Where-Object { $_.stack.id -eq 'minecraft:stick' })
+	Add-Check $Result 'S31: throw drops the stack as an item entity' `
+		($stickItems.Count -ge 1 -and [int]$stickItems[0].stack.count -eq 2) `
+		("entities={0} counts={1}" -f $stickItems.Count, (($stickItems | ForEach-Object { $_.stack.count }) -join ','))
+
+	$close = (Invoke-TestCmd $portA (New-ContainerCloseCmd 's31-close')).result
+	Add-Check $Result 'S31: container_close leaves the screen' ([string]$close.screen -eq 'none') `
+		("screen={0}" -f $close.screen)
+
+	# Creative menu: the real handleCreativeModeItemAdd path.
+	Invoke-VanillaConsole ("gamemode creative {0}" -f $nickA) | Out-Null
+	Start-Sleep -Milliseconds 800
+	$null = Invoke-TestCmd $portA (New-CreativeCmd 's31-creative' 'minecraft:diamond' 38 1)
+	Start-Sleep -Milliseconds 500
+	$invCreative = (Invoke-TestCmd $portA (New-InventoryCmd 's31-inv-creative')).result
+	$diamond = Get-S40SlotStack $invCreative 38
+	Add-Check $Result 'S31: the creative menu add fills hotbar slot 2 (38)' `
+		($diamond.id -eq 'minecraft:diamond' -and [int]$diamond.count -eq 1) `
+		("slot38={0}x{1}" -f $diamond.id, $diamond.count)
+
+	Start-Sleep -Seconds 1
+	$files = @(Get-NewTraceFiles $traceDir $watermark)
+	$aTrace = Select-TraceByPattern $files 'minecraft:container_click'
+	if (-not $aTrace) {
+		Add-Check $Result 'S31: the client trace is available' $false ("files={0}" -f $files.Count)
+		return
+	}
+	$names = @(
+		'minecraft:container_click', 'minecraft:container_close', 'minecraft:container_set_content',
+		'minecraft:container_set_slot', 'minecraft:container_set_data', 'minecraft:set_cursor_item',
+		'minecraft:set_held_slot', 'minecraft:set_creative_mode_slot', 'minecraft:player_action',
+		'minecraft:add_entity', 'minecraft:set_entity_data'
+	)
+	$wire = @(Get-S40WireRows $aTrace.FullName $names)
+	$clicks = @(Get-S40ContainerClicks $aTrace.FullName)
+	Add-Check $Result 'S31: every click is a serverbound container_click' ($clicks.Count -ge 10) `
+		("clicks={0} modes={1}" -f $clicks.Count, (($clicks | ForEach-Object { $_.mode }) -join ','))
+	Add-Check $Result 'S31: the clicks carry the four ContainerInput modes' `
+		(@($clicks | Where-Object { $_.mode -eq 0 }).Count -ge 1 -and `
+			@($clicks | Where-Object { $_.mode -eq 1 }).Count -ge 1 -and `
+			@($clicks | Where-Object { $_.mode -eq 2 }).Count -ge 1 -and `
+			@($clicks | Where-Object { $_.mode -eq 4 }).Count -ge 1) `
+		("pickup={0} quickMove={1} swap={2} throw={3} pickupAll={4}" -f `
+			@($clicks | Where-Object { $_.mode -eq 0 }).Count, @($clicks | Where-Object { $_.mode -eq 1 }).Count, `
+			@($clicks | Where-Object { $_.mode -eq 2 }).Count, @($clicks | Where-Object { $_.mode -eq 4 }).Count, `
+			@($clicks | Where-Object { $_.mode -eq 6 }).Count)
+	$closeRows = @($wire | Where-Object { $_.name -eq 'minecraft:container_close' -and $_.dir -eq 'serverbound' })
+	Add-Check $Result 'S31: closing the inventory sends container_close' ($closeRows.Count -ge 1) `
+		("rows={0}" -f $closeRows.Count)
+	$creativeRows = @($wire | Where-Object { $_.name -eq 'minecraft:set_creative_mode_slot' -and $_.dir -eq 'serverbound' })
+	Add-Check $Result 'S31: the creative menu add sends set_creative_mode_slot' ($creativeRows.Count -ge 1) `
+		("rows={0}" -f $creativeRows.Count)
+
+	$document = [PSCustomObject]@{
+		generated = (Get-Date).ToString('o')
+		scenario  = 's31'
+		source    = $aTrace.Name
+		stand     = [PSCustomObject]@{ player = $nickA; base = $base; x = $x; z = $z }
+		inventories = [PSCustomObject]@{
+			start = $inv0; craft = $invCraft; planks = $invPlanks; swap = $invSwap
+			split = $invSplit; pickupAll = $invAll; creative = $invCreative
+		}
+		clicks    = @($clicks)
+		wire      = @($wire)
+	}
+	$path = Write-S40Artifact 's31' $document
+	Add-Info $Result 'S31 artifact' $path
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's31-off' 'disconnect')
+	Start-Sleep -Seconds 3
+}
+
+# Topic 4: tools. Each case clears the inventory, gives one tool (or none for
+# the hand case), places one stone at the same cell, stands above it looking
+# down and holds attack. The trace's player_action start/finish pair gives the
+# dig duration; the inventory gives the durability damage. The damaged-tool
+# cases use /give item components and try both namespace forms.
+function Invoke-S32 {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Check $Result 'S32: skipped on ours (vanilla trace collection)' $false 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$base = [int]$Cfg.baseY
+	$x = [int]$Cfg.columnX
+	$z = [int]$Cfg.columnZ
+	$settle = [int]$Cfg.settleMs
+	$inv = [Globalization.CultureInfo]::InvariantCulture
+
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	$trace = Get-FreshTrace $watermark
+	if (-not $trace) { Add-Check $Result 'S32: the client trace is available' $false 'no trace file'; return }
+	$fl = @($Cfg.forceload)
+	Invoke-VanillaConsole ("forceload add {0} {1} {2} {3}" -f $fl[0], $fl[1], $fl[2], $fl[3]) | Out-Null
+	foreach ($cmd in @($Cfg.platform)) { Invoke-VanillaConsole $cmd | Out-Null }
+	Set-VanillaGamerule 'spawn_mobs' 'false'
+	Set-VanillaGamerule 'random_tick_speed' '0'
+	Invoke-VanillaConsole 'difficulty peaceful' | Out-Null
+	Start-Sleep -Milliseconds 800
+
+	$caseFacts = New-Object System.Collections.ArrayList
+	foreach ($case in @($Cfg.cases)) {
+		$name = [string]$case.name
+		$itemId = [string]$case.itemId
+		$damage = if ($null -ne $case.damage) { [int]$case.damage } else { -1 }
+		Invoke-VanillaConsole ("clear {0}" -f $nickA) | Out-Null
+		$give = $null
+		if ($itemId) {
+			if ($damage -ge 0) {
+				$give = Get-S40GiveTool $portA $nickA $itemId $damage
+			} else {
+				Invoke-VanillaConsole ("give {0} {1}" -f $nickA, $itemId) | Out-Null
+			}
+			Start-Sleep -Milliseconds 450
+			$null = Invoke-TestCmd $portA (New-KeyCmd ("s32-$name-hotbar") 'hotbar0' 'tap')
+			Start-Sleep -Milliseconds 200
+		}
+		Invoke-VanillaConsole ("setblock {0} {1} {2} minecraft:stone" -f $x, $base, $z) | Out-Null
+		$line = [string]::Format($inv, "tp {0} {1} {2} {3} 0 90", $nickA, ($x + 0.5), ($base + 1.0), ($z + 0.5))
+		Invoke-VanillaConsole $line | Out-Null
+		Start-Sleep -Milliseconds 700
+
+		$lineStart = Get-S40TraceLineCount $trace.FullName
+		$null = Invoke-TestCmd $portA (New-KeyCmd ("s32-$name-attack-on") 'attack' 'down')
+		Start-Sleep -Milliseconds ([int]$case.holdMs)
+		$null = Invoke-TestCmd $portA (New-KeyCmd ("s32-$name-attack-up") 'attack' 'up')
+		Start-Sleep -Milliseconds 600
+		$lineEnd = Get-S40TraceLineCount $trace.FullName
+
+		$after = (Invoke-TestCmd $portA (New-ObserveCmd ("s32-$name-after"))).result
+		$gone = $true
+		if ($null -ne $after -and $null -ne $after.hitBlock) {
+			$gone = -not ([int]$after.hitBlock.x -eq $x -and [int]$after.hitBlock.y -eq $base -and [int]$after.hitBlock.z -eq $z)
+		}
+		$invAfter = (Invoke-TestCmd $portA (New-InventoryCmd ("s32-$name-inv"))).result
+		$toolFacts = if ($itemId) { @(Get-S40StackFacts $invAfter $itemId) } else { @() }
+		$toolDamage = if ($toolFacts.Count -gt 0) { [int]$toolFacts[0].damage } else { -1 }
+		$fact = [PSCustomObject]@{
+			name = $name; itemId = $itemId; holdMs = [int]$case.holdMs; lineStart = $lineStart; lineEnd = $lineEnd
+			blockGone = $gone; toolCount = $toolFacts.Count; toolDamage = $toolDamage
+			give = $give; durationMs = -1; startMs = -1; finishMs = -1
+		}
+		$caseFacts.Add($fact) | Out-Null
+		Add-Check $Result ("S32 {0}: the stone block is gone" -f $name) $gone `
+			("hit={0}" -f $(if ($null -ne $after -and $null -ne $after.hitBlock) { "$($after.hitBlock.x),$($after.hitBlock.y),$($after.hitBlock.z)" } else { 'none' }))
+		if ($damage -ge 0) {
+			Add-Check $Result ("S32 {0}: the damaged tool was given" -f $name) ($null -ne $give -and $give.ok) `
+				("form={0} damage={1}" -f $(if ($give) { $give.form } else { 'none' }), $toolDamage)
+			Add-Check $Result ("S32 {0}: the durability damage moved" -f $name) ($toolDamage -eq ($damage + 1) -or $toolFacts.Count -eq 0) `
+				("before={0} after={1} count={2}" -f $damage, $toolDamage, $toolFacts.Count)
+		}
+	}
+
+	Start-Sleep -Seconds 1
+	$actions = @(Get-S40PlayerActions $trace.FullName)
+	foreach ($fact in $caseFacts) {
+		$rows = @($actions | Where-Object { $_.line -ge $fact.lineStart -and $_.line -le $fact.lineEnd })
+		$starts = @($rows | Where-Object { $_.action -eq 0 })
+		$finishes = @($rows | Where-Object { $_.action -in @(2, 3) })
+		if ($starts.Count -gt 0 -and $finishes.Count -gt 0) {
+			$start = $starts[0]
+			# The first finish after the first start is the target block's own
+			# stop; holding on past the break adds a second start/finish pair on
+			# the unbreakable floor below, which must not stretch the duration.
+			$finish = $finishes[0]
+			$fact | Add-Member -NotePropertyName startMs -NotePropertyValue ([double]$start.ms) -Force
+			$fact | Add-Member -NotePropertyName finishMs -NotePropertyValue ([double]$finish.ms) -Force
+			$fact | Add-Member -NotePropertyName durationMs -NotePropertyValue ([double]($finish.ms - $start.ms)) -Force
+		}
+		Add-Check $Result ("S32 {0}: the trace has a dig start and finish" -f $fact.name) `
+			($fact.durationMs -ge 0) ("start={0} finish={1} duration={2}ms" -f $fact.startMs, $fact.finishMs, $fact.durationMs)
+	}
+	$wireNames = @('minecraft:player_action', 'minecraft:block_destruction', 'minecraft:level_event',
+		'minecraft:block_changed_ack', 'minecraft:container_set_slot', 'minecraft:container_set_content',
+		'minecraft:set_cursor_item', 'minecraft:command_suggestion', 'minecraft:chat_command')
+	$wire = @(Get-S40WireRows $trace.FullName $wireNames)
+	$document = [PSCustomObject]@{
+		generated = (Get-Date).ToString('o')
+		scenario  = 's32'
+		source    = $trace.Name
+		stand     = [PSCustomObject]@{ player = $nickA; base = $base; x = $x; z = $z }
+		cases     = @($caseFacts)
+		actions   = @($actions)
+		wire      = @($wire)
+	}
+	$path = Write-S40Artifact 's32' $document
+	Add-Info $Result 'S32 artifact' $path
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's32-off' 'disconnect')
+	Start-Sleep -Seconds 3
+}
+
+# Topic 5: health, food, regeneration, death, drops and respawn. The server
+# console applies the damage/hunger/effect and the client is read through
+# `vitals`; the death drops are `items` before the respawn command.
+function Invoke-S33 {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Check $Result 'S33: skipped on ours (vanilla trace collection)' $false 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$base = [int]$Cfg.baseY
+	$x = [int]$Cfg.columnX
+	$z = [int]$Cfg.columnZ
+	$settle = [int]$Cfg.settleMs
+	$inv = [Globalization.CultureInfo]::InvariantCulture
+
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	$trace = Get-FreshTrace $watermark
+	if (-not $trace) { Add-Check $Result 'S33: the client trace is available' $false 'no trace file'; return }
+	$fl = @($Cfg.forceload)
+	Invoke-VanillaConsole ("forceload add {0} {1} {2} {3}" -f $fl[0], $fl[1], $fl[2], $fl[3]) | Out-Null
+	foreach ($cmd in @($Cfg.platform)) { Invoke-VanillaConsole $cmd | Out-Null }
+	Set-VanillaGamerule 'spawn_mobs' 'false'
+	Set-VanillaGamerule 'random_tick_speed' '0'
+	Set-VanillaGamerule 'keep_inventory' 'false'
+	Set-VanillaGamerule 'natural_health_regeneration' 'true'
+	Set-VanillaGamerule 'immediate_respawn' 'false'
+	Set-VanillaGamerule 'show_death_messages' 'true'
+	Invoke-VanillaConsole 'difficulty normal' | Out-Null
+	Start-Sleep -Milliseconds 800
+	$line = [string]::Format($inv, "tp {0} {1} {2} {3} 0 0", $nickA, ($x + 0.5), ($base + 1.0), ($z + 0.5))
+	Invoke-VanillaConsole $line | Out-Null
+	Invoke-VanillaConsole ("clear {0}" -f $nickA) | Out-Null
+	Invoke-VanillaConsole ("give {0} minecraft:cooked_beef 3" -f $nickA) | Out-Null
+	Invoke-VanillaConsole ("give {0} minecraft:stone 5" -f $nickA) | Out-Null
+	Start-Sleep -Milliseconds $settle
+	$null = Invoke-TestCmd $portA (New-KeyCmd 's33-hotbar0' 'hotbar0' 'tap')
+	Start-Sleep -Milliseconds 300
+
+	$v0 = (Invoke-TestCmd $portA (New-VitalsCmd 's33-vitals0')).result
+	Add-Check $Result 'S33: the fresh survival player is at full health and food' `
+		([double]$v0.health -eq [double]$v0.maxHealth -and [int]$v0.food -eq 20) `
+		("health={0}/{1} food={2}" -f $v0.health, $v0.maxHealth, $v0.food)
+
+	# Damage 6: set_health and the hurt entity_event.
+	Invoke-VanillaConsole ("damage {0} 6" -f $nickA) | Out-Null
+	Start-Sleep -Milliseconds 900
+	$v1 = (Invoke-TestCmd $portA (New-VitalsCmd 's33-vitals1')).result
+	Add-Check $Result 'S33: /damage lowers the client health' ([double]$v1.health -lt [double]$v0.health -and -not [bool]$v1.dead) `
+		("health={0} dead={1}" -f $v1.health, $v1.dead)
+
+	# Natural regeneration: food is still 20, so health climbs back.
+	Start-Sleep -Seconds 6
+	$v2 = (Invoke-TestCmd $portA (New-VitalsCmd 's33-vitals2')).result
+	Add-Check $Result 'S33: natural regeneration raises the health again' ([double]$v2.health -gt [double]$v1.health) `
+		("health {0} -> {1}" -f $v1.health, $v2.health)
+
+	# Hunger effect: the effect spends saturation before it lowers the food bar,
+	# and natural regeneration also consumes saturation, so a fixed wait can
+	# land on "saturation fell, food unchanged". Poll up to 22 s for the food
+	# drop (the effect lasts 40 s here) and clear it afterwards.
+	Invoke-VanillaConsole ("effect give {0} minecraft:hunger 40 6" -f $nickA) | Out-Null
+	$v3 = $null
+	$foodDropped = $false
+	$hungerSeconds = 0
+	for ($i = 0; $i -lt 22; $i++) {
+		Start-Sleep -Milliseconds 1000
+		$hungerSeconds = $i + 1
+		$v3 = (Invoke-TestCmd $portA (New-VitalsCmd 's33-vitals3')).result
+		if ([int]$v3.food -lt 20) { $foodDropped = $true; break }
+	}
+	Invoke-VanillaConsole ("effect clear {0}" -f $nickA) | Out-Null
+	Add-Check $Result 'S33: the hunger effect lowers the food bar' $foodDropped `
+		("food={0} saturation={1} waited={2}s" -f $v3.food, $v3.saturation, $hungerSeconds)
+	$beefBefore = Get-S40StackFacts ((Invoke-TestCmd $portA (New-InventoryCmd 's33-inv-beef0')).result) 'minecraft:cooked_beef'
+	$use = (Invoke-TestCmd $portA (New-UseItemCmd 's33-use-beef' 2400)).result
+	Start-Sleep -Milliseconds 500
+	$v4 = (Invoke-TestCmd $portA (New-VitalsCmd 's33-vitals4')).result
+	$beefAfter = Get-S40StackFacts ((Invoke-TestCmd $portA (New-InventoryCmd 's33-inv-beef1')).result) 'minecraft:cooked_beef'
+	$beefBeforeCount = if ($beefBefore.Count -gt 0) { [int]$beefBefore[0].count } else { 0 }
+	$beefAfterCount = if ($beefAfter.Count -gt 0) { [int]$beefAfter[0].count } else { 0 }
+	Add-Check $Result 'S33: eating cooked beef raises the food bar and uses one item' `
+		([int]$v4.food -gt [int]$v3.food -and $beefAfterCount -eq ($beefBeforeCount - 1)) `
+		("food {0} -> {1}; beef {2} -> {3}; using={4}" -f $v3.food, $v4.food, $beefBeforeCount, $beefAfterCount, $use.usingItem)
+
+	# Death: health 0, death screen, inventory drops (keep_inventory false).
+	$killLine = Get-S40TraceLineCount $trace.FullName
+	Invoke-VanillaConsole ("damage {0} 100" -f $nickA) | Out-Null
+	Start-Sleep -Seconds 2
+	$v5 = (Invoke-TestCmd $portA (New-VitalsCmd 's33-vitals5')).result
+	Add-Check $Result 'S33: the second hit kills the player' ([bool]$v5.dead -and [double]$v5.health -le 0) `
+		("health={0} dead={1} deathTime={2}" -f $v5.health, $v5.dead, $v5.deathTime)
+	$items = (Invoke-TestCmd $portA (New-ItemsCmd 's33-items-death' 8)).result
+	$stoneItems = @($items.items | Where-Object { $_.stack.id -eq 'minecraft:stone' })
+	$beefItems = @($items.items | Where-Object { $_.stack.id -eq 'minecraft:cooked_beef' })
+	# The client clears its own entity list around death/respawn, so the client
+	# read is not the only evidence: the item spawns are decoded straight from
+	# the wire (clientbound add_entity of type minecraft:item), only those after
+	# the killing /damage line. The template world already carries some item
+	# entities at login, so the window matters.
+	$deathSpawns = @(@(Get-S40EntitySpawns $trace.FullName) |
+		Where-Object { $_.type -eq 'minecraft:item' -and [int]$_.line -gt $killLine })
+	Add-Check $Result 'S33: death drops the inventory (keep_inventory=false)' `
+		($stoneItems.Count -ge 1 -or $beefItems.Count -ge 1 -or $deathSpawns.Count -ge 1) `
+		("clientEntities={0} stone={1} beef={2} deathSpawns={3}" -f $items.count, $stoneItems.Count, $beefItems.Count, $deathSpawns.Count)
+
+	# Respawn through the death-screen path.
+	$respawn = (Invoke-TestCmd $portA (New-RespawnCmd 's33-respawn')).result
+	Start-Sleep -Seconds 3
+	$v6 = (Invoke-TestCmd $portA (New-VitalsCmd 's33-vitals6')).result
+	Add-Check $Result 'S33: respawn returns a living player at full health' `
+		(-not [bool]$v6.dead -and [bool]$v6.alive -and [double]$v6.health -eq [double]$v6.maxHealth) `
+		("wasDead={0} health={1}/{2} dead={3} pos={4},{5},{6}" -f $respawn.wasDead, $v6.health, $v6.maxHealth, `
+			$v6.dead, $v6.pos.x, $v6.pos.y, $v6.pos.z)
+
+	Start-Sleep -Seconds 1
+	$names = @('minecraft:set_health', 'minecraft:entity_event', 'minecraft:game_event',
+		'minecraft:set_entity_data', 'minecraft:add_entity', 'minecraft:remove_entities',
+		'minecraft:container_set_slot', 'minecraft:container_set_content', 'minecraft:set_cursor_item',
+		'minecraft:client_command', 'minecraft:respawn', 'minecraft:player_info_update',
+		'minecraft:player_info_remove', 'minecraft:player_combat')
+	$wire = @(Get-S40WireRows $trace.FullName $names)
+	$healthRows = @($wire | Where-Object { $_.name -eq 'minecraft:set_health' -and $_.dir -eq 'clientbound' })
+	$hurtRows = @($wire | Where-Object { $_.name -eq 'minecraft:entity_event' -and $_.dir -eq 'clientbound' })
+	$respawnRows = @($wire | Where-Object { $_.name -eq 'minecraft:respawn' -and $_.dir -eq 'clientbound' })
+	Add-Check $Result 'S33: set_health carries the health/food changes' ($healthRows.Count -ge 3) `
+		("rows={0}" -f $healthRows.Count)
+	Add-Check $Result 'S33: the hurt entity_event is on the wire' ($hurtRows.Count -ge 1) `
+		("rows={0}" -f $hurtRows.Count)
+	Add-Check $Result 'S33: respawn is on the wire' ($respawnRows.Count -ge 1) `
+		("rows={0}" -f $respawnRows.Count)
+
+	$document = [PSCustomObject]@{
+		generated = (Get-Date).ToString('o')
+		scenario  = 's33'
+		source    = $trace.Name
+		stand     = [PSCustomObject]@{ player = $nickA; base = $base; x = $x; z = $z }
+		vitals    = @(
+			[PSCustomObject]@{ step = 'fresh'; value = $v0 },
+			[PSCustomObject]@{ step = 'damage6'; value = $v1 },
+			[PSCustomObject]@{ step = 'regen'; value = $v2 },
+			[PSCustomObject]@{ step = 'hunger'; value = $v3 },
+			[PSCustomObject]@{ step = 'ate'; value = $v4 },
+			[PSCustomObject]@{ step = 'dead'; value = $v5 },
+			[PSCustomObject]@{ step = 'respawned'; value = $v6 }
+		)
+		beef = [PSCustomObject]@{ before = $beefBeforeCount; after = $beefAfterCount }
+		deathItems = @($items.items)
+		itemSpawns = @($deathSpawns)
+		useItem = $use
+		respawn = $respawn
+		wire = @($wire)
+	}
+	$path = Write-S40Artifact 's33' $document
+	Add-Info $Result 'S33 artifact' $path
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's33-off' 'disconnect')
+	Start-Sleep -Seconds 3
+}
+
+# Topic 6: game-mode transitions. The console changes the mode; the client's
+# `vitals` shows the mode it applied and the trace carries game_event/abilities.
+function Invoke-S34 {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Check $Result 'S34: skipped on ours (vanilla trace collection)' $false 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$modes = @($Cfg.modes)
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	Set-VanillaGamerule 'spawn_mobs' 'false'
+	Start-Sleep -Milliseconds $settle
+
+	$facts = New-Object System.Collections.ArrayList
+	foreach ($mode in $modes) {
+		Invoke-VanillaConsole ("gamemode {0} {1}" -f $mode, $nickA) | Out-Null
+		Start-Sleep -Milliseconds 800
+		$v = (Invoke-TestCmd $portA (New-VitalsCmd ("s34-vitals-{0}" -f $mode))).result
+		$fact = [PSCustomObject]@{ mode = [string]$mode; clientMode = [string]$v.gameMode; health = [double]$v.health }
+		$facts.Add($fact) | Out-Null
+		Add-Check $Result ("S34: the client applies gamemode {0}" -f $mode) `
+			([string]$v.gameMode -eq [string]$mode) ("clientMode={0}" -f $v.gameMode)
+	}
+	Start-Sleep -Seconds 1
+	$files = @(Get-NewTraceFiles $traceDir $watermark)
+	$aTrace = Select-TraceByPattern $files 'minecraft:game_event'
+	if (-not $aTrace) {
+		Add-Check $Result 'S34: the client trace is available' $false ("files={0}" -f $files.Count)
+		return
+	}
+	$names = @('minecraft:game_event', 'minecraft:player_abilities', 'minecraft:set_health', 'minecraft:set_entity_data')
+	$wire = @(Get-S40WireRows $aTrace.FullName $names)
+	$events = @($wire | Where-Object { $_.name -eq 'minecraft:game_event' -and $_.dir -eq 'clientbound' })
+	Add-Check $Result 'S34: every mode change has a game_event' ($events.Count -ge $modes.Count) `
+		("events={0} modes={1}" -f $events.Count, $modes.Count)
+	$decoded = @($events | ForEach-Object {
+		$bytes = ConvertFrom-TraceB64 $_.b64
+		$event = [int]$bytes[0]
+		$value = [BitConverter]::ToSingle([byte[]]@($bytes[4], $bytes[3], $bytes[2], $bytes[1]), 0)
+		[PSCustomObject]@{ seq = $_.seq; ms = $_.ms; event = $event; value = $value; hex = $_.hex }
+	})
+	$document = [PSCustomObject]@{
+		generated = (Get-Date).ToString('o')
+		scenario  = 's34'
+		source    = $aTrace.Name
+		player    = $nickA
+		transitions = @($facts)
+		events    = @($decoded)
+		wire      = @($wire)
+	}
+	$path = Write-S40Artifact 's34' $document
+	Add-Info $Result 'S34 artifact' $path
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's34-off' 'disconnect')
+	Start-Sleep -Seconds 3
+}
+
 # --- S27b (Step 34a): the sky-light shape of the world ----------------------
 # Stage 2 starts from measured vanilla sky light, not from memory. A and B
 # read Level.getBrightness(SKY) at 45 probe cells of a fixture built on a flat
@@ -7100,6 +7864,11 @@ try {
 			's27a' { Invoke-S27a $cfg $result }
 			's27b' { if ($Unified) { Invoke-UnifiedScenario -Legacy $cfg -LegacyPath $file.FullName -Result $result -LegacyRunner { Invoke-S27b $cfg $result } } else { Invoke-S27b $cfg $result } }
 			's29' { Invoke-S29 $cfg $result }
+			's30' { Invoke-S30 $cfg $result }
+			's31' { Invoke-S31 $cfg $result }
+			's32' { Invoke-S32 $cfg $result }
+			's33' { Invoke-S33 $cfg $result }
+			's34' { Invoke-S34 $cfg $result }
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}
 		Stop-ClientByName $cfg.playerA

@@ -1,0 +1,23 @@
+﻿{
+  "id": "s32",
+  "title": "S32 tools: dig duration by tool tier, durability damage, /give components",
+  "playerA": "ToolA",
+  "controlPortA": 25571,
+  "settleMs": 800,
+  "baseY": 200,
+  "columnX": 100,
+  "columnZ": -50,
+  "forceload": [80, -50, 130, -10],
+  "platform": ["fill 94 199 -56 110 199 -44 minecraft:bedrock", "fill 94 200 -56 110 200 -44 minecraft:stone"],
+  "cases": [
+    { "name": "hand", "itemId": "", "holdMs": 9000 },
+    { "name": "wooden_pickaxe", "itemId": "minecraft:wooden_pickaxe", "holdMs": 3000 },
+    { "name": "stone_pickaxe", "itemId": "minecraft:stone_pickaxe", "holdMs": 2500 },
+    { "name": "iron_pickaxe", "itemId": "minecraft:iron_pickaxe", "holdMs": 2000 },
+    { "name": "diamond_pickaxe", "itemId": "minecraft:diamond_pickaxe", "holdMs": 2000 },
+    { "name": "wooden_damage_57", "itemId": "minecraft:wooden_pickaxe", "damage": 57, "holdMs": 9000 },
+    { "name": "wooden_damage_58", "itemId": "minecraft:wooden_pickaxe", "damage": 58, "holdMs": 9000 }
+  ],
+  "notes": "Vanilla trace collection (step 40b, topic 4). Each case clears the inventory, gives one tool (the hand case gives none), places one stone at (100,200,-50), teleports the player to (100.5,201,-50.5) with pitch 90 and holds attack. The duration is the serverbound player_action start (action 0) to finish (action 2/3) pair inside the case's trace line window, so it is the client's own dig time, not a stopwatch. The tool cases read the item damage from `inventory`; the damage_57/58 cases start from /give item components and try both `[minecraft:damage=N]` and `[damage=N]`, so a rejected component is visible instead of silently skipped. 26.3 item components are namespaced data, not NBT, so the old `{Damage:57}` form is not used."
+}
+
