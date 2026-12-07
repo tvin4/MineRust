@@ -469,4 +469,9 @@ README-раздел про внешние jar/reports (частично уже �
 
 ### Gate/итог шага 42
 
-См. отчёт шага; `-Standard` — см. сводку.
+`cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test
+--workspace` — 0; hygiene — OK. `run-all -Standard` (запущен до урезания
+списка, 12 сценариев): **PASS=21 FAIL=0 SKIP=2 INFO=0 FLAKY=0**, 2831.1 с
+(~47 мин), run dir `…\autotests\run-all\2026-12-07_171544`; s36 — PASS.
+Поэтому `-Standard` урезан до `s1,s12,s17,s21-time,s27a,s29,s36` (категории
+владельца) с целью ≤ 25 мин; повторный замер — в отчёте.

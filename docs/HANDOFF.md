@@ -21,7 +21,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/testclient/run-all.ps1
 ```
 
 **Уровни прогона (Шаг 42e).** `-Quick` (~10 мин, без GUI), `-Standard`
-(~25 мин, быстрый живой набор), `-Full` (всё). `-Tags pose|dig|place|commands|inventory|clock`
+(быстрый живой набор `s1,s12,s17,s21-time,s27a,s29,s36`, цель ≤ 25 мин; замер
+на расширенном наборе из 12 сценариев — 47 мин, поэтому список урезан до
+категорий владельца), `-Full` (всё). `-Tags pose|dig|place|commands|inventory|clock`
 фильтрует по `tags` сценариев (schema:2). Правило: после каждого шага —
 `-Standard`; `-Full` — перед закрытием этапа и по запросу владельца.
 `-Tags` тоже включает живой путь; время шагов — в `summary-all.md`.

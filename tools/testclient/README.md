@@ -727,9 +727,10 @@ Bot replay сам ищет ванильные трейсы (`s26b.*vanilla`, `va
 
 - `run-all -Quick` — L0 + schema warnings + schema:2 parity + golden + hygiene,
   без GUI (~10 мин).
-- `run-all -Standard` — быстрый живой набор (`s1,s1b,s3,s7,s12,s14,s17,
-  s21-l2,s21-time,s24-tab,s29,s36`), цель ≤ 25 мин; L0/build/golden/replay
-  выполняются.
+- `run-all -Standard` — быстрый живой набор (`s1,s12,s17,s21-time,s27a,s29,s36`:
+  поза, копание, установка, команды, свет, часы, S3), цель ≤ 25 мин;
+  L0/build/golden/replay выполняются. Замер на расширенном наборе (12
+  сценариев) — 47 мин, поэтому список урезан.
 - `run-all -Full` — всё. `run-all -Tags pose` (или `dig,place,commands,
   inventory,clock`) — фильтр по `tags` из JSON (schema:2).
 - Время каждого шага — колонка `ms` в `summary-all.md`.

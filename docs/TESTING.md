@@ -815,8 +815,10 @@ VarInt`, `x/y/z f64`, `data VarInt`, `pitch/yaw/head u8`, `tail u8`. Поряд�
 ## 21. Уровни `run-all` (Шаг 42e)
 
 - `-Quick` — L0, schema warnings, schema:2 parity, golden hit, hygiene (без GUI).
-- `-Standard` — живой быстрый набор (`s1,s1b,s3,s7,s12,s14,s17,s21-l2,
-  s21-time,s24-tab,s29,s36`), цель ≤ 25 мин; запускает L0/build/golden/replay.
+- `-Standard` — живой быстрый набор (`s1,s12,s17,s21-time,s27a,s29,s36`:
+  поза, копание, установка, команды, свет, часы, S3), цель ≤ 25 мин; запускает
+  L0/build/golden/replay. Замер на расширенном наборе (12 сценариев) — 47 мин,
+  поэтому список урезан до категорий владельца.
 - `-Full` — все сценарии (как раньше).
 - `-Tags` — фильтр по `tags` из JSON сценариев (schema:2), например
   `-Tags pose` или `-Tags dig,place`; включает живой путь.
