@@ -865,3 +865,19 @@ the_thread_stops a_two_bot_smoke_paced a_final_flush_times_out`), после о�
 при запуске). Сетка и результат в файл не пишутся (`saved_slots` не хранит
 слоты 0..=4).
 
+## 25. Данные предметов (Шаг 46a)
+
+Два ванильных (не ours) сценария для сбора данных, не в `-Standard`:
+
+- `s46a` — `RCON` (`Invoke-StandRcon`, уровень 4) + `/tick freeze|step`.
+  Строит платформу `fill`, чистит мир `kill @e[type=!player]`, вызывает
+  `/summon minecraft:item` с Motion/без, снимает `add_entity`/`set_entity_motion`
+  из трассы и `/data get entity` (Pos/Motion/Age/PickupDelay). Проверяет время
+  жизни (`Age:5995s` + `tick step 10`) и слияние. **`/tick step` не выполняет
+  слияние** — слияние меряется при обычном ходе времени.
+- `s46d` — клики `clone` (mode 3) и `quick_craft` (mode 5) через мод.
+  Caveat: если `stateId` клика устарел, сервер отвечает `container_set_content`
+  (resync) и клик не применяет — для чистых ответов нужен актуальный `stateId`.
+
+Данные и таблица — `docs/STEP40-VANILLA-TRACES.md`, таблица 6.
+

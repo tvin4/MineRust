@@ -1,0 +1,9 @@
+{
+  "id": "s46d",
+  "title": "S46d vanilla container clicks: CLONE and QUICK_CRAFT sequences",
+  "playerA": "ClickA",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "tags": ["item"],
+  "notes": "Step 46a(д). Vanilla-only. Creative player with stone and dirt in the inventory opens the container, does one CLONE middle click (mode 3, button 2) and one QUICK_CRAFT left drag (start button 0, add button 1, end button 2 on slot -999), and the trace records every serverbound click and every clientbound container_set_slot/set_content. The button convention is taken from the records, not from memory."
+}

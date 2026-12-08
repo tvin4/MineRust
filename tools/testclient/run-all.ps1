@@ -371,7 +371,7 @@ try {
 			New-Item -ItemType Directory -Path $vanillaRun -Force | Out-Null
 			Invoke-Step 'survival vanilla traces s30-s35' 'powershell' @(
 				'-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner,
-				'-Target', 'vanilla', '-Scenarios', 's30,s31,s32,s33,s34,s35',
+				'-Target', 'vanilla', '-Scenarios', 's30,s31,s32,s33,s34,s35,s46a,s46d',
 				'-RunDir', $vanillaRun) | Out-Null
 		}
 		$known = @(Get-ScenarioObjects -ScenarioDir (Join-Path $here 'scenarios') |

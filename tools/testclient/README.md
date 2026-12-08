@@ -749,6 +749,18 @@ Bot replay сам ищет ванильные трейсы (`s26b.*vanilla`, `va
   `docs/STEP40-VANILLA-TRACES.md`, таблица 5.
 - Живые прогоны стенда — с `-Release` (debug `mcproxy.exe` удалён классом A
   уборки).
+
+### Шаг 46a: данные предметов, сценарии s46a/s46d
+
+- `s46a` (vanilla) — `RCON` + `/tick freeze|step`, платформа `fill`, `kill @e`,
+  `/summon item` с Motion/без, `/data get` Pos/Motion/Age/PickupDelay; время
+  жизни и слияние. `/tick step` слияние **не** выполняет — слияние снимается
+  при обычном ходе времени.
+- `s46d` (vanilla) — CLONE (mode 3) и QUICK_CRAFT (mode 5). Если `stateId` клика
+  устарел, сервер отвечает `container_set_content` (resync) и клик не
+  применяет; для чистых ответов нужен актуальный `stateId`.
+- Оба добавлены в ванильный шаг `survival vanilla traces` (`-Full`), на ours они
+  дают `INFO`, а не FAIL.
 - Внешние данные: `tools/generate-recipes.ps1` читает **ваш** серверный jar
   (`versions/<ver>/server-<ver>.jar`), `items_report` — **ваш** клиент; отчёты
   лежат в `$env:MINERUST_DATA\reports` и в Git не попадают (это проверяет

@@ -1,0 +1,15 @@
+{
+  "id": "s46a",
+  "title": "S46a vanilla item data: ids, default motion, Age/PickupDelay, lifetime, merge",
+  "playerA": "ItemA",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "tags": ["item"],
+  "baseY": 200,
+  "forceload": [80, -60, 130, -10],
+  "platform": [
+    "fill 92 199 -60 112 199 -40 minecraft:bedrock",
+    "fill 92 200 -60 112 210 -40 minecraft:air"
+  ],
+  "notes": "Step 46a data (topics ж, з, в). Vanilla-only. The scenario drives the server console over RCON (level 4): it clears non-player entities, freezes the tick and issues /summon at controlled positions, reading back /data get entity and /tick query. The mcproxy trace carries add_entity / set_entity_motion / remove_entities rows. No code is guessed: the tables come from these records."
+}

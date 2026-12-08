@@ -7624,6 +7624,205 @@ function Invoke-S37 {
 	Start-Sleep -Seconds 2
 }
 
+# S46a (step 46a): vanilla item data for topics ж/з/в. Vanilla-only; drives the
+# server console over RCON (level 4) and freezes the tick for controlled steps.
+function Invoke-S46a {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Info $Result 'S46a: vanilla-only data collection' 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	Start-Sleep -Milliseconds $settle
+	function Rc([string]$c) { Invoke-StandRcon $c }
+	Rc 'gamerule spawn_mobs false' | Out-Null
+	Rc 'gamerule random_tick_speed 0' | Out-Null
+	Rc 'gamerule do_daylight_cycle false' | Out-Null
+	Rc ("gamemode creative " + $nickA) | Out-Null
+	Rc ("tp " + $nickA + " 100 203 -50") | Out-Null
+	# The platform is not built by the stand (that is S10-only): build it here
+	# after the join, when the chunks are loaded.
+	Rc 'forceload add 80 -60 130 -10' | Out-Null
+	Start-Sleep -Milliseconds 1000
+	Rc 'fill 92 199 -60 112 199 -40 minecraft:bedrock' | Out-Null
+	Rc 'fill 92 200 -60 112 202 -40 minecraft:air' | Out-Null
+	Start-Sleep -Milliseconds 1200
+	# Clean the world: the only entities left are the ones this probe spawns.
+	Rc 'kill @e[type=!player]' | Out-Null
+	Start-Sleep -Milliseconds 900
+	Rc 'kill @e[type=item]' | Out-Null
+	Start-Sleep -Milliseconds 300
+
+	# (ж)+(з): three plain summons issued back to back, then one with Motion.
+	Rc 'summon minecraft:item 100 200 -49 {Item:{id:"minecraft:stone",count:1}}' | Out-Null
+	Rc 'summon minecraft:item 101 200 -49 {Item:{id:"minecraft:stone",count:1}}' | Out-Null
+	Rc 'summon minecraft:item 102 200 -49 {Item:{id:"minecraft:stone",count:1}}' | Out-Null
+	Rc 'summon minecraft:item 105 200 -49 {Item:{id:"minecraft:stone",count:1},Motion:[0.1d,0.2d,0.3d]}' | Out-Null
+	Start-Sleep -Milliseconds 800
+	$items = Rc 'execute as @e[type=item] run data get entity @s'
+	$positions = Rc 'execute as @e[type=item] run data get entity @s Pos'
+	$motion = Rc 'execute as @e[type=item] run data get entity @s Motion'
+	$age = Rc 'execute as @e[type=item] run data get entity @s Age'
+	$delay = Rc 'execute as @e[type=item] run data get entity @s PickupDelay'
+	Write-Host ('S46a items: ' + $items)
+
+	# (в) merge: two stones at offsets 0.0 / 0.4 / 0.8 / 1.2, 40 frozen steps each.
+	Rc 'tick freeze' | Out-Null
+	$merge = [ordered]@{}
+	foreach ($off in @('0.0', '0.4', '0.8', '1.2')) {
+		Rc 'kill @e[type=item]' | Out-Null
+		Start-Sleep -Milliseconds 200
+		Rc 'summon minecraft:item 100 200 -49 {Item:{id:"minecraft:stone",count:1}}' | Out-Null
+		$second = [double]$off
+		Rc ('summon minecraft:item ' + (100.0 + $second).ToString([Globalization.CultureInfo]::InvariantCulture) + ' 200 -49 {Item:{id:"minecraft:stone",count:1}}') | Out-Null
+		Rc 'tick step 40' | Out-Null
+		Start-Sleep -Milliseconds 400
+		$count = Rc 'execute if entity @e[type=item]'
+		$stacks = Rc 'execute as @e[type=item] run data get entity @s Item'
+		$merge[$off] = "$count | $stacks"
+		Write-Host ("S46a merge offset ${off}: " + $merge[$off])
+	}
+	# (в) merge on the real drop path: Q one stone twice at the same spot.
+	Rc 'kill @e[type=item]' | Out-Null
+	Start-Sleep -Milliseconds 200
+	$null = Invoke-TestCmd $portA (New-CreativeCmd 's46a-givem' 'minecraft:stone' 36 2)
+	Start-Sleep -Milliseconds 400
+	$null = Invoke-TestCmd $portA (New-DropCmd 's46a-dropm1' $false)
+	Start-Sleep -Milliseconds 250
+	$null = Invoke-TestCmd $portA (New-DropCmd 's46a-dropm2' $false)
+	Rc 'tick step 40' | Out-Null
+	Start-Sleep -Milliseconds 500
+	$dropMergeCount = Rc 'execute if entity @e[type=item]'
+	$dropMergeStacks = Rc 'execute as @e[type=item] run data get entity @s Item'
+	$merge['drop'] = "$dropMergeCount | $dropMergeStacks"
+	Write-Host ('S46a drop merge: ' + $merge['drop'])
+	# (в) merge with the game running normally (not frozen/stepped): frozen steps
+	# do not run the merge, normal ticks do. Measure the distance threshold.
+	Rc 'tick unfreeze' | Out-Null
+	$normalMerge = [ordered]@{}
+	foreach ($off in @('0.0', '0.4', '0.6', '0.8', '1.0')) {
+		Rc 'kill @e[type=item]' | Out-Null
+		Start-Sleep -Milliseconds 250
+		Rc 'summon minecraft:item 100 200 -49 {Item:{id:"minecraft:stone",count:1}}' | Out-Null
+		$second = [double]$off
+		Rc ('summon minecraft:item ' + (100.0 + $second).ToString([Globalization.CultureInfo]::InvariantCulture) + ' 200 -49 {Item:{id:"minecraft:stone",count:1}}') | Out-Null
+		Start-Sleep -Milliseconds 1800
+		$cnt = Rc 'execute if entity @e[type=item]'
+		$st = Rc 'execute as @e[type=item] run data get entity @s Item'
+		$normalMerge[$off] = "$cnt | $st"
+		Write-Host ("S46a merge normal ${off}: " + $normalMerge[$off])
+	}
+	$mergeNear = [string]$merge['0.0']
+	$mergeFar = [string]$merge['1.2']
+
+	# (в) lifetime: start at Age 5995, ten steps must remove it at 6000.
+	Rc 'kill @e[type=item]' | Out-Null
+	Start-Sleep -Milliseconds 200
+	Rc 'summon minecraft:item 100 200 -49 {Item:{id:"minecraft:stone",count:1},Age:5995s}' | Out-Null
+	$lifeBefore = Rc 'execute as @e[type=item] run data get entity @s Age'
+	Rc 'tick step 10' | Out-Null
+	Start-Sleep -Milliseconds 400
+	$lifeAfter = Rc 'execute as @e[type=item] run data get entity @s Age'
+	Write-Host ('S46a lifetime before: ' + $lifeBefore)
+	Write-Host ('S46a lifetime after: ' + $lifeAfter)
+
+	# (в) player drop: Q from creative, read PickupDelay right away.
+	Rc 'tick step 1' | Out-Null
+	$null = Invoke-TestCmd $portA (New-CreativeCmd 's46a-giveq' 'minecraft:stone' 36 1)
+	Start-Sleep -Milliseconds 500
+	$null = Invoke-TestCmd $portA (New-DropCmd 's46a-dropq' $false)
+	Start-Sleep -Milliseconds 500
+	$dropDelay = Rc 'execute as @e[type=item] run data get entity @s PickupDelay'
+	Write-Host ('S46a drop PickupDelay: ' + $dropDelay)
+
+	$query = Rc 'tick query'
+	$document = [PSCustomObject]@{
+		generated   = (Get-Date).ToString('o')
+		scenario    = 's46a'
+		items       = $items
+		pos         = $positions
+		motion      = $motion
+		age         = $age
+		pickupDelay = $delay
+		mergeNear   = $mergeNear
+		mergeFar    = $mergeFar
+		lifeBefore  = $lifeBefore
+		lifeAfter   = $lifeAfter
+		dropDelay   = $dropDelay
+		tickQuery   = $query
+	}
+	$null = Write-S40Artifact 's46a' $document
+	Add-Info $Result 'S46a artifact' (Join-Path $traceDir 's46a-samples.json')
+	Start-Sleep -Milliseconds 300
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's46a-off' 'disconnect')
+	Start-Sleep -Seconds 2
+}
+
+# S46d (step 46a-д): CLONE (creative middle click) and QUICK_CRAFT (drag) click
+# sequences. Vanilla-only; the server answers are read from the trace.
+function Invoke-S46d {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Info $Result 'S46d: vanilla-only click data' 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	Start-Sleep -Milliseconds $settle
+	function Rc([string]$c) { Invoke-StandRcon $c }
+	Rc 'gamerule spawn_mobs false' | Out-Null
+	Rc ("gamemode creative " + $nickA) | Out-Null
+	Rc ("tp " + $nickA + " 100 203 -50") | Out-Null
+	Rc ("give " + $nickA + " minecraft:stone 10") | Out-Null
+	Rc ("give " + $nickA + " minecraft:dirt 10") | Out-Null
+	Start-Sleep -Milliseconds 900
+	$open = (Invoke-TestCmd $portA (New-ContainerOpenCmd 's46d-open')).result
+	Start-Sleep -Milliseconds 400
+	$before = (Invoke-TestCmd $portA (New-InventoryCmd 's46d-inv0')).result
+	# CLONE: empty cursor, creative, middle click on a stone slot (9..35 main).
+	$clone = Invoke-TestCmd $portA (New-ContainerClickCmd 's46d-clone' 9 2 'clone')
+	Start-Sleep -Milliseconds 400
+	$afterClone = (Invoke-TestCmd $portA (New-InventoryCmd 's46d-inv-clone')).result
+	# Clear the cursor (throw) so the drag starts clean.
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's46d-cur-throw' 9 1 'throw')
+	Start-Sleep -Milliseconds 200
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's46d-cur-throw2' 9 1 'throw')
+	Start-Sleep -Milliseconds 200
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's46d-pick' 9 0 'pick')
+	Start-Sleep -Milliseconds 200
+	# QUICK_CRAFT left drag: start 0, add 1, end 2 (button = type | phase<<2).
+	$qc0 = Invoke-TestCmd $portA (New-ContainerClickCmd 's46d-qc-start' 10 0 'quick_craft')
+	Start-Sleep -Milliseconds 200
+	$qc1 = Invoke-TestCmd $portA (New-ContainerClickCmd 's46d-qc-add1' 11 1 'quick_craft')
+	Start-Sleep -Milliseconds 200
+	$qc2 = Invoke-TestCmd $portA (New-ContainerClickCmd 's46d-qc-add2' 12 1 'quick_craft')
+	Start-Sleep -Milliseconds 200
+	$qc3 = Invoke-TestCmd $portA (New-ContainerClickCmd 's46d-qc-end' -999 2 'quick_craft')
+	Start-Sleep -Milliseconds 500
+	$afterQc = (Invoke-TestCmd $portA (New-InventoryCmd 's46d-inv-qc')).result
+	Write-Host ("S46d clone ok={0} err={1} screen={2}" -f $clone.ok, $clone.error, $open.screen)
+	Write-Host ("S46d qc ok={0},{1},{2},{3}" -f $qc0.ok, $qc1.ok, $qc2.ok, $qc3.ok)
+	$document = [PSCustomObject]@{
+		generated  = (Get-Date).ToString('o')
+		scenario   = 's46d'
+		clone      = [PSCustomObject]@{ ok = $clone.ok; error = $clone.error }
+		afterClone = $afterClone
+		quickCraft = [PSCustomObject]@{ start = $qc0.ok; add1 = $qc1.ok; add2 = $qc2.ok; end = $qc3.ok }
+		afterQc    = $afterQc
+	}
+	$null = Write-S40Artifact 's46d' $document
+	Add-Info $Result 'S46d artifact' (Join-Path $traceDir 's46d-samples.json')
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's46d-off' 'disconnect')
+	Start-Sleep -Seconds 2
+}
+
 # --- S27b (Step 34a): the sky-light shape of the world ----------------------
 # Stage 2 starts from measured vanilla sky light, not from memory. A and B
 # read Level.getBrightness(SKY) at 45 probe cells of a fixture built on a flat
@@ -8265,6 +8464,8 @@ try {
 			's35' { Invoke-S35 $cfg $result }
 			's36' { Invoke-S36 $cfg $result }
 			's37' { Invoke-S37 $cfg $result }
+			's46a' { Invoke-S46a $cfg $result }
+			's46d' { Invoke-S46d $cfg $result }
 
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}
