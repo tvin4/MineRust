@@ -727,13 +727,28 @@ Bot replay сам ищет ванильные трейсы (`s26b.*vanilla`, `va
 
 - `run-all -Quick` — L0 + schema warnings + schema:2 parity + golden + hygiene,
   без GUI (~10 мин).
-- `run-all -Standard` — быстрый живой набор (`s1,s12,s17,s21-time,s27a,s29,s36`:
-  поза, копание, установка, команды, свет, часы, S3), цель ≤ 25 мин;
+- `run-all -Standard` — быстрый живой набор (`s1,s12,s17,s21-time,s27a,s29,s36,s37`:
+  поза, копание, установка, команды, свет, часы, S3, перезапуск инвентаря), цель ≤ 25 мин;
   L0/build/golden/replay выполняются. Замер на расширенном наборе (12
   сценариев) — 47 мин, поэтому список урезан.
 - `run-all -Full` — всё. `run-all -Tags pose` (или `dig,place,commands,
   inventory,clock`) — фильтр по `tags` из JSON (schema:2).
 - Время каждого шага — колонка `ms` в `summary-all.md`.
+
+### Шаг 45b: перезапуск инвентаря, сценарий s37
+
+- `s37` (ours, в `-Standard`) — фикстура кладёт кирку с damage, камень, шлем,
+  щит, `minecraft:unbreakable` и damage+unbreakable (креатив-команда мода;
+  run-all добавляет `-OursOps SaveOurs`, `-OursAutosaveTicks 40`). Затем
+  грациозный `stop`, hard kill после автосейва и `gamemode survival` с логом в
+  сетке 2×2 и закрытием окна. Проверки: слоты и компоненты совпадают, сетка не
+  пишется в файл и возвращается в инвентарь при закрытии.
+- Мод: у команды `creative` появились аргументы `damage` и `unbreakable`.
+- Пробы для снятия данных (удалены после записи): `s45probe` (damage),
+  `s45close` (закрытие сетки), `s45comp` (unbreakable). Результат —
+  `docs/STEP40-VANILLA-TRACES.md`, таблица 5.
+- Живые прогоны стенда — с `-Release` (debug `mcproxy.exe` удалён классом A
+  уборки).
 - Внешние данные: `tools/generate-recipes.ps1` читает **ваш** серверный jar
   (`versions/<ver>/server-<ver>.jar`), `items_report` — **ваш** клиент; отчёты
   лежат в `$env:MINERUST_DATA\reports` и в Git не попадают (это проверяет

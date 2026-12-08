@@ -288,23 +288,71 @@ impl Inventory {
     }
 
     /// Closes the player inventory window: the crafting grid goes back to the
-    /// main inventory and hotbar. Items that do not fit stay in the grid
-    /// instead of being lost; the S31 trace closed an empty grid, so the
-    /// full-inventory case is `unverified` (the vanilla drop is stage S1/S2).
-    /// The player inventory has no input slot and no answer is sent on close.
-    /// SOURCE: the S31 `container_close` trace (window 0, no clientbound answer).
-    pub fn close_grid(&mut self, items: &ItemInfo) {
+    /// hotbar and main inventory, and the result slot is cleared. Items that do
+    /// not fit stay in the grid instead of being lost; the S31 trace closed an
+    /// empty grid, so the full-inventory case is `unverified` (the vanilla
+    /// drop is stage S1/S2).
+    ///
+    /// SOURCE: the s45close vanilla trace. A non-empty grid answered three
+    /// `container_set_slot` rows (result 0, grid 1 and the destination 36) with
+    /// the states 4, 5 and 6; an empty grid answered nothing (the S31 trace).
+    /// The log returned to menu slot 36, the first hotbar slot, which is the
+    /// order [`Self::add_to_player`] uses.
+    pub fn close_grid(&mut self, items: &ItemInfo) -> ClickOutcome {
         for slot in GRID_START..=GRID_END {
             let index = usize::from(slot as u16);
             if self.slots[index].is_empty() {
                 continue;
             }
             let stack = self.slots[index].clone();
-            let leftover = self.move_into(&stack, MAIN_START, HOTBAR_END, false, items);
+            let leftover = self.add_to_player(&stack, items);
             self.slots[index] = leftover.unwrap_or_else(ItemStack::empty);
         }
         self.slots[usize::from(RESULT_SLOT as u16)] = ItemStack::empty();
-        self.remote = self.slots.clone();
+        self.broadcast(false)
+    }
+
+    /// Adds `stack` to the player's hotbar then main inventory, merging into
+    /// matching stacks first and then filling the first empty slot. The s45close
+    /// vanilla trace returned a closed grid log to menu slot 36 (the first
+    /// hotbar slot), not to the first main slot, so the hotbar is scanned first.
+    fn add_to_player(&mut self, stack: &ItemStack, items: &ItemInfo) -> Option<ItemStack> {
+        let max = items.max_stack(stack.item);
+        let mut remaining = stack.count;
+        let mut order: Vec<i16> = Vec::with_capacity(36);
+        order.extend(HOTBAR_START..=HOTBAR_END);
+        order.extend(MAIN_START..=MAIN_END);
+        for slot in &order {
+            if remaining <= 0 {
+                break;
+            }
+            let index = usize::from(*slot as u16);
+            let target = &mut self.slots[index];
+            if target.is_empty() || !same_stack(target, stack) {
+                continue;
+            }
+            let room = max - target.count;
+            let moved = room.min(remaining);
+            target.count += moved;
+            remaining -= moved;
+        }
+        for slot in &order {
+            if remaining <= 0 {
+                break;
+            }
+            let index = usize::from(*slot as u16);
+            if !self.slots[index].is_empty() {
+                continue;
+            }
+            let moved = remaining.min(max);
+            self.slots[index] = with_count(stack, moved);
+            remaining -= moved;
+        }
+        if remaining <= 0 {
+            None
+        } else {
+            Some(with_count(stack, remaining))
+        }
     }
 
     fn quick_move(&mut self, slot: i16, items: &ItemInfo, recipes: Option<&Recipes>) {
@@ -529,8 +577,6 @@ impl Inventory {
                 cursor: self.cursor.clone(),
             };
         }
-        self.state_id = self.state_id.wrapping_add(1);
-        let state_id = self.state_id;
         let mut sent = Vec::new();
         if force_result_slot {
             let result = self.slots[usize::from(RESULT_SLOT as u16)].clone();
@@ -541,8 +587,14 @@ impl Inventory {
             self.remote[usize::from(slot as u16)] = stack.clone();
             sent.push((slot, stack));
         }
+        // Observed in the s45close vanilla trace: the window state id advances
+        // once per sent slot (closing a non-empty grid answered slots 0, 1 and
+        // 36 with the states 4, 5 and 6), so the answer carries the id of its
+        // first slot and the model keeps the last.
+        let first_state = self.state_id.wrapping_add(1);
+        self.state_id = self.state_id.wrapping_add(sent.len() as i32);
         ClickOutcome::Synced {
-            state_id,
+            state_id: first_state,
             slots: sent,
         }
     }
@@ -609,38 +661,82 @@ pub fn file_slot_to_menu(file: i32) -> Option<i16> {
     }
 }
 
+/// Reads an unsigned LEB128 number, returning `(value, bytes used)`. Used for
+/// the length and the value of the `minecraft:damage` component.
+fn read_leb128(bytes: &[u8]) -> Option<(i32, usize)> {
+    let mut value = 0i32;
+    let mut shift = 0u32;
+    let mut index = 0usize;
+    while index < bytes.len() && shift < 35 {
+        let byte = bytes[index];
+        index += 1;
+        value |= i32::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return Some((value, index));
+        }
+        shift += 7;
+    }
+    None
+}
+
+/// `(damage, bytes used)` of a single `minecraft:damage` component at the head
+/// of a component tail.
+///
+/// Two observed wire forms both name one added component (type id `3`) that is
+/// removed by nothing:
+/// * the vanilla client's `set_creative_mode_slot` (s45probe): `01 00 03 <len>
+///   <LEB128 value>`, where `len` is the byte count of the value (damage 57 ->
+///   `01 00 03 01 39`, damage 300 -> `01 00 03 02 ac 02`);
+/// * the vanilla server's clientbound stack (s32 `/give` trace): `01 00 03
+///   <LEB128 value>`, without the length (damage 57 -> `01 00 03 39`).
+fn damage_value(components: &[u8]) -> Option<(i32, usize)> {
+    if components.len() < 4 || components[0] != 1 || components[1] != 0 || components[2] != 3 {
+        return None;
+    }
+    // Serverbound form: a length-prefixed value byte string.
+    if let Some((length, length_bytes)) = read_leb128(&components[3..]) {
+        let start = 3 + length_bytes;
+        if let Ok(length) = usize::try_from(length) {
+            if length > 0 {
+                if let Some(end) = start.checked_add(length) {
+                    if end <= components.len() {
+                        if let Some((value, used)) = read_leb128(&components[start..end]) {
+                            if used == length {
+                                return Some((value, end));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Canonical clientbound form: a bare value.
+    let (value, used) = read_leb128(&components[3..])?;
+    Some((value, 3 + used))
+}
+
 /// `(damage, raw hex)` of a network component tail. A tail of `00 00` has no
-/// components; `01 03 <VarInt> 00` is a single `minecraft:damage`; anything
-/// else is kept raw so it is not lost (РЁР°Рі 42a).
+/// components; a tail that is exactly one `minecraft:damage` (either wire form
+/// of [`damage_value`]) becomes the number; anything else is kept raw so it is
+/// not lost (РЁР°Рі 42a).
 fn component_facts(components: &[u8]) -> (Option<i32>, Option<String>) {
     if components.is_empty() || components == [0, 0] {
         return (None, None);
     }
-    if components.first() == Some(&1) && components.get(1) == Some(&3) {
-        let mut value = 0i32;
-        let mut shift = 0;
-        let mut index = 2;
-        let mut complete = false;
-        while index < components.len() && shift < 35 {
-            let byte = components[index];
-            index += 1;
-            value |= i32::from(byte & 0x7f) << shift;
-            if byte & 0x80 == 0 {
-                complete = true;
-                break;
-            }
-            shift += 7;
-        }
-        if complete && index + 1 == components.len() && components[index] == 0 {
+    if let Some((value, used)) = damage_value(components) {
+        if used == components.len() {
             return (Some(value), None);
         }
     }
     (None, Some(encode_hex(components)))
 }
 
-/// The network component tail of a single `minecraft:damage` (id 3).
+/// The clientbound component tail of a single `minecraft:damage` (type id 3),
+/// in the vanilla server's form: `01 00 03 <LEB128 N>` (one added component,
+/// nothing removed, e.g. damage 57 -> `01 00 03 39`). The s32 trace carries
+/// this form; the client decodes it and shows the durability.
 fn damage_components(damage: i32) -> Vec<u8> {
-    let mut bytes = vec![1, 3];
+    let mut bytes = vec![1, 0, 3];
     let mut value = damage;
     loop {
         let mut byte = (value as u8) & 0x7f;
@@ -653,7 +749,6 @@ fn damage_components(damage: i32) -> Vec<u8> {
             break;
         }
     }
-    bytes.push(0);
     bytes
 }
 
@@ -1091,7 +1186,30 @@ mod tests {
     #[test]
     fn the_component_tail_is_split_into_damage_and_raw_hex() {
         assert_eq!(component_facts(&[0, 0]), (None, None));
+        // The clientbound form the server writes (s32 `/give` trace).
+        assert_eq!(damage_components(1), vec![1, 0, 3, 0x01]);
+        assert_eq!(damage_components(57), vec![1, 0, 3, 0x39]);
+        assert_eq!(damage_components(300), vec![1, 0, 3, 0xac, 0x02]);
         assert_eq!(component_facts(&damage_components(57)), (Some(57), None));
+        assert_eq!(component_facts(&damage_components(300)), (Some(300), None));
+        // The serverbound form the client sends (s45probe): a length-prefixed
+        // value. Both are one `minecraft:damage` and become the number.
+        assert_eq!(component_facts(&[1, 0, 3, 1, 0x01]), (Some(1), None));
+        assert_eq!(component_facts(&[1, 0, 3, 1, 0x0a]), (Some(10), None));
+        assert_eq!(component_facts(&[1, 0, 3, 1, 0x39]), (Some(57), None));
+        assert_eq!(
+            component_facts(&[1, 0, 3, 2, 0x80, 0x01]),
+            (Some(128), None)
+        );
+        assert_eq!(
+            component_facts(&[1, 0, 3, 2, 0xac, 0x02]),
+            (Some(300), None)
+        );
+        // A truncated length is not a damage component.
+        assert_eq!(
+            component_facts(&[1, 0, 3, 2, 0xac]),
+            (None, Some("01000302ac".to_owned()))
+        );
         // A component that is not damage is kept raw.
         assert_eq!(
             component_facts(&[1, 9, 1, 0]),
@@ -1477,6 +1595,29 @@ mod tests {
         assert!(slots[0].1.is_empty());
         assert_eq!(inventory.stack(44).expect("hotbar").item, 63);
         assert_eq!(inventory.stack(44).expect("hotbar").count, 4);
+        assert!(inventory.stack(1).expect("grid").is_empty());
+    }
+
+    /// Closing a non-empty grid returns the log to the first hotbar slot and
+    /// announces the result, the grid slot and the destination, each with its
+    /// own state id (the s45close vanilla trace: slots 0, 1, 36 with 4, 5, 6).
+    #[test]
+    fn closing_a_non_empty_grid_returns_it_to_the_hotbar() {
+        let items = item_info();
+        let mut inventory = Inventory::empty();
+        // What the client last saw: the result slot held the planks and the grid
+        // slot held the log from its own click prediction.
+        inventory.set_creative(0, ItemStack::new(63, 4));
+        inventory.set_creative(1, ItemStack::new(163, 1));
+        let outcome = inventory.close_grid(&items);
+        let ClickOutcome::Synced { state_id, slots } = outcome else {
+            panic!("closing a non-empty grid must answer, got {outcome:?}");
+        };
+        assert_eq!(state_id, 2, "the first answer keeps the next state id");
+        let answered: Vec<i16> = slots.iter().map(|(slot, _)| *slot).collect();
+        assert_eq!(answered, vec![RESULT_SLOT, 1, 36]);
+        assert_eq!(inventory.state_id(), 4, "three slots advance the state id");
+        assert_eq!(inventory.stack(36).expect("hotbar").item, 163);
         assert!(inventory.stack(1).expect("grid").is_empty());
     }
 }

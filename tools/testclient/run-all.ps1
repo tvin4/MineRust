@@ -26,7 +26,7 @@ param(
 # Step 42e levels: -Quick (no GUI), -Standard (fast live subset, ~25 min) and
 # -Full (every scenario). Standard reuses the live path with a fixed scenario
 # list, so L0/build/golden/replay still run.
-$standardIds = @('s1', 's12', 's17', 's21-time', 's27a', 's29', 's36')
+$standardIds = @('s1', 's12', 's17', 's21-time', 's27a', 's29', 's36', 's37')
 if ($Standard) {
 	$Full = $true
 	if ($Scenarios.Count -eq 0) { $Scenarios = $standardIds }
@@ -408,6 +408,11 @@ try {
 						'-ItemsReport', "$env:MINERUST_DATA\reports\items.json",
 						'-RecipesReport', "$env:MINERUST_DATA\reports\recipes.json")
 				}
+				's37' {
+				@('-OursAutosaveTicks', '40', '-OursOps', 'SaveOurs',
+					'-ItemsReport', "$env:MINERUST_DATA\reports\items.json",
+					'-RecipesReport', "$env:MINERUST_DATA\reports\recipes.json")
+			}
 				's7' { $gameMode = 0; @() }
 				's12' { $gameMode = 0; @('-HardnessReport', "$env:MINERUST_DATA\reports\hardness.json") }
 				's14' { $gameMode = 0; @('-HardnessReport', "$env:MINERUST_DATA\reports\hardness.json") }

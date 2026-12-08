@@ -6,8 +6,10 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.Unit;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
@@ -75,6 +77,16 @@ final class CreativeCommand {
 				? args.get("slot").getAsInt()
 				: 36 + minecraft.player.getInventory().getSelectedSlot();
 		ItemStack stack = new ItemStack(item, count);
+		// Step 45b fixture: a damaged tool for the inventory-restart test.
+		int damage = (int) Json.optLong(args, "damage", -1);
+		if (damage >= 0) {
+			stack.setDamageValue(damage);
+		}
+		// Step 45b fixture: a component the server models as unknown
+		// (`minecraft:unbreakable`, a unit value).
+		if (Json.optBool(args, "unbreakable", false)) {
+			stack.set(DataComponents.UNBREAKABLE, Unit.INSTANCE);
+		}
 		int inventoryIndex = inventoryIndex(slot);
 		if (inventoryIndex >= 0) {
 			// Same order as the vanilla creative hotbar-load loop: update the

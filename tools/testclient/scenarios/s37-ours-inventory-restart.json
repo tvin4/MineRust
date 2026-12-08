@@ -1,0 +1,9 @@
+{
+  "tags": ["inventory", "save"],
+  "id": "s37",
+  "title": "S37 ours: the inventory survives a graceful restart and a hard kill",
+  "playerA": "SaveOurs",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "notes": "Step 45b (44b). Ours-only, the client joins in creative (run-all passes -OursGameMode 1) so the fixture uses the real set_creative_mode_slot path. Seeds a damaged wooden pickaxe in the hotbar, stone in the main inventory, a diamond helmet in armor and a shield in the offhand, reads the slots, stops the server gracefully, restarts it, relaunches the client and compares. Then the same seed, a wait longer than one player autosave (run-all passes -OursAutosaveTicks 40), a hard kill, restart and comparison. Finally a log is put into the 2x2 grid and the window is closed: our server returns it to the inventory, so the grid is empty after and the log is in a slot (vanilla behaviour is recorded separately by the same click sequence; unknown item components are covered by the playerdata unit test, not the live client)."
+}

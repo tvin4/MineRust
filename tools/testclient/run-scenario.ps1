@@ -7478,6 +7478,152 @@ function Invoke-S36 {
 	Start-Sleep -Seconds 2
 }
 
+# S37 (steps 44b/45b): the player file keeps every modelled slot across a
+# graceful restart and a hard kill after a player autosave. Ours-only; the
+# client is relaunched after each server restart (quickPlay connects at launch).
+function Invoke-S37 {
+	param($Cfg, $Result)
+	if ($isVanilla) {
+		Add-Check $Result 'S37: skipped on vanilla (our inventory persistence)' $false 'run with -Target ours'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	# The scenario is a fixture, not a player path: force-seed the slots (the
+	# client must still be in creative for handleCreativeModeItemAdd, which the
+	# run-all extras guarantee with -OursGameMode 1).
+	$seed = {
+		# tool: a damaging `minecraft:damage`; unk: an unmodelled
+		# `minecraft:unbreakable`; unk2: both at once (two added components).
+		$null = Invoke-TestCmd $portA (New-CreativeCmd 's37-tool' 'minecraft:wooden_pickaxe' 36 1 -Damage 10)
+		$null = Invoke-TestCmd $portA (New-CreativeCmd 's37-main' 'minecraft:stone' 9 5)
+		$null = Invoke-TestCmd $portA (New-CreativeCmd 's37-armor' 'minecraft:diamond_helmet' 5 1)
+		$null = Invoke-TestCmd $portA (New-CreativeCmd 's37-offhand' 'minecraft:shield' 45 1)
+		$null = Invoke-TestCmd $portA (New-CreativeCmd 's37-unk' 'minecraft:wooden_pickaxe' 37 1 -Unbreakable)
+		$null = Invoke-TestCmd $portA (New-CreativeCmd 's37-unk2' 'minecraft:wooden_pickaxe' 11 1 -Damage 10 -Unbreakable)
+		Start-Sleep -Milliseconds 600
+	}
+	$readSlots = {
+		$inv = (Invoke-TestCmd $portA (New-InventoryCmd 's37-inv')).result
+		[PSCustomObject]@{
+			tool    = Get-S40SlotStack $inv 36
+			main    = Get-S40SlotStack $inv 9
+			armor   = Get-S40SlotStack $inv 5
+			offhand = Get-S40SlotStack $inv 45
+			unk     = Get-S40SlotStack $inv 37
+			unk2    = Get-S40SlotStack $inv 11
+		}
+	}
+	$same = {
+		param($a, $b)
+		($a.tool.id -eq $b.tool.id -and [int]$a.tool.count -eq [int]$b.tool.count -and [int]$a.tool.damage -eq [int]$b.tool.damage -and
+			$a.main.id -eq $b.main.id -and [int]$a.main.count -eq [int]$b.main.count -and
+			$a.armor.id -eq $b.armor.id -and [int]$a.armor.count -eq [int]$b.armor.count -and
+			$a.offhand.id -eq $b.offhand.id -and [int]$a.offhand.count -eq [int]$b.offhand.count -and
+			$a.unk.id -eq $b.unk.id -and [int]$a.unk.count -eq [int]$b.unk.count -and
+			$a.unk2.id -eq $b.unk2.id -and [int]$a.unk2.count -eq [int]$b.unk2.count -and [int]$a.unk2.damage -eq [int]$b.unk2.damage)
+	}
+	$hasUnbreakable = {
+		param($s)
+		($null -ne $s -and $null -ne $s.components -and `
+			@($s.components.PSObject.Properties.Name) -contains 'minecraft:unbreakable')
+	}
+	$describe = {
+		param($s)
+		("tool={0}x{1}/d{2} main={3}x{4} armor={5} off={6} unk={7} unk2={8}/d{9}" -f `
+			$s.tool.id, $s.tool.count, $s.tool.damage, $s.main.id, $s.main.count, `
+			$s.armor.id, $s.offhand.id, $s.unk.id, $s.unk2.id, $s.unk2.damage)
+	}
+
+	# --- graceful restart ---
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	Start-Sleep -Milliseconds $settle
+	& $seed
+	$before = & $readSlots
+	$stopped = Stop-OursServer -Mode graceful -TimeoutSec 30
+	$flushed = Select-String -LiteralPath ([string]$stopped.log) -Pattern 'player saves flushed' -Quiet -ErrorAction SilentlyContinue
+	$null = Restart-OursServer
+	$null = Start-Client $nickA $portA (Get-Date)
+	Start-Sleep -Milliseconds $settle
+	$after = & $readSlots
+	Add-Check $Result 'S37: graceful stop flushed the player files' ([bool]$flushed) ("log={0}" -f $stopped.log)
+	Add-Check $Result 'S37: the inventory survives a graceful restart' (& $same $before $after) `
+		("before[{0}] after[{1}]" -f (& $describe $before), (& $describe $after))
+	Add-Check $Result 'S37: an unmodelled component survives a graceful restart' `
+		((& $hasUnbreakable $after.unk) -and (& $hasUnbreakable $after.unk2) -and [int]$after.unk2.damage -eq 10) `
+		("unk={0} unk2={1}/d{2}" -f (& $hasUnbreakable $after.unk), (& $hasUnbreakable $after.unk2), $after.unk2.damage)
+
+	# --- hard kill after an autosave ---
+	& $seed
+	$beforeHard = & $readSlots
+	# Wait longer than one player autosave period (run-all passes
+	# -OursAutosaveTicks 40); the write is atomic, so the file is durable.
+	$autosaveMs = if ($OursAutosaveTicks -gt 0) { $OursAutosaveTicks * 50 } else { 3000 }
+	Start-Sleep -Milliseconds ($autosaveMs + 1500)
+	$null = Stop-OursServer -Mode hard -TimeoutSec 15
+	$null = Restart-OursServer
+	$null = Start-Client $nickA $portA (Get-Date)
+	Start-Sleep -Milliseconds $settle
+	$afterHard = & $readSlots
+	Add-Check $Result 'S37: the inventory survives a hard kill after an autosave' (& $same $beforeHard $afterHard) `
+		("before[{0}] after[{1}]" -f (& $describe $beforeHard), (& $describe $afterHard))
+	Add-Check $Result 'S37: an unmodelled component survives a hard kill' `
+		((& $hasUnbreakable $afterHard.unk) -and (& $hasUnbreakable $afterHard.unk2) -and [int]$afterHard.unk2.damage -eq 10) `
+		("unk={0} unk2={1}/d{2}" -f (& $hasUnbreakable $afterHard.unk), (& $hasUnbreakable $afterHard.unk2), $afterHard.unk2.damage)
+
+	# --- the crafting grid is not stored: closing the window returns it ---
+	# The 2x2 grid lives on the survival InventoryScreen (the creative screen
+	# has none), so switch to survival first. The client is an operator for this
+	# scenario (`-OursOps SaveOurs` in the run-all extras).
+	$null = Invoke-TestCmd $portA (New-CreativeCmd 's37-grid-item' 'minecraft:oak_log' 10 1)
+	Start-Sleep -Milliseconds 300
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's37-gamemode' 'gamemode survival')
+	$gameModeNow = ''
+	for ($i = 0; $i -lt 20; $i++) {
+		Start-Sleep -Milliseconds 250
+		$v = (Invoke-TestCmd $portA (New-VitalsCmd 's37-vitals')).result
+		if ([string]$v.gameMode -eq 'survival') { $gameModeNow = 'survival'; break }
+	}
+	$open = (Invoke-TestCmd $portA (New-ContainerOpenCmd 's37-open')).result
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's37-grid-pick' 10 0 'pick')
+	Start-Sleep -Milliseconds 200
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's37-grid-place' 1 0 'pick')
+	Start-Sleep -Milliseconds 200
+	$gridBefore = Get-S40SlotStack ((Invoke-TestCmd $portA (New-InventoryCmd 's37-inv-grid')).result) 1
+	$null = Invoke-TestCmd $portA (New-ContainerCloseCmd 's37-close')
+	# The server answers the close with a set_slot per changed slot; poll briefly
+	# so the client has applied them before the grid is read.
+	$afterClose = $null
+	$gridAfter = $null
+	for ($i = 0; $i -lt 12; $i++) {
+		Start-Sleep -Milliseconds 250
+		$afterClose = (Invoke-TestCmd $portA (New-InventoryCmd ("s37-inv-after-close-{0}" -f $i))).result
+		$gridAfter = Get-S40SlotStack $afterClose 1
+		if ($null -eq $gridAfter -or [bool]$gridAfter.empty) { break }
+	}
+	$logsAfter = @($afterClose.slots | Where-Object { -not [bool]$_.stack.empty -and $_.stack.id -eq 'minecraft:oak_log' })
+	Add-Check $Result 'S37: the player switches to survival for the grid screen' `
+		($gameModeNow -eq 'survival') ("gameMode={0}" -f $gameModeNow)
+	Add-Check $Result 'S37: the survival inventory screen is open before the grid test' ([string]$open.screen -eq 'InventoryScreen') `
+		("screen={0}" -f $open.screen)
+	Add-Check $Result 'S37: closing the window returns the grid stack to the inventory' `
+		($gridBefore.id -eq 'minecraft:oak_log' -and [bool]$gridAfter.empty -and $logsAfter.Count -ge 1) `
+		("gridBefore={0} gridAfter={1} logsInInventory={2}" -f $gridBefore.id, $gridAfter.id, $logsAfter.Count)
+
+	$document = [PSCustomObject]@{
+		generated = (Get-Date).ToString('o')
+		scenario  = 's37'
+		graceful  = [PSCustomObject]@{ before = $before; after = $after; flushed = [bool]$flushed }
+		hardKill  = [PSCustomObject]@{ before = $beforeHard; after = $afterHard }
+		grid      = [PSCustomObject]@{ before = $gridBefore; after = $gridAfter; logsInInventory = $logsAfter.Count }
+	}
+	$null = Write-S40Artifact 's37' $document
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's37-off' 'disconnect')
+	Start-Sleep -Seconds 2
+}
+
 # --- S27b (Step 34a): the sky-light shape of the world ----------------------
 # Stage 2 starts from measured vanilla sky light, not from memory. A and B
 # read Level.getBrightness(SKY) at 45 probe cells of a fixture built on a flat
@@ -8118,6 +8264,8 @@ try {
 			's34' { Invoke-S34 $cfg $result }
 			's35' { Invoke-S35 $cfg $result }
 			's36' { Invoke-S36 $cfg $result }
+			's37' { Invoke-S37 $cfg $result }
+
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}
 		Stop-ClientByName $cfg.playerA

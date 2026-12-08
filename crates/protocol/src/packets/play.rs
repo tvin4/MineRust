@@ -1389,6 +1389,72 @@ impl ItemStack {
 /// from parking arbitrary bytes in the inventory.
 const MAX_ITEM_COMPONENTS: usize = 1024;
 
+/// Reads an unsigned LEB128 number from `bytes` at `at`, returning
+/// `(value, next index)`.
+fn read_varint_at(bytes: &[u8], at: usize) -> Option<(i32, usize)> {
+    let mut value = 0i32;
+    let mut shift = 0u32;
+    let mut index = at;
+    while index < bytes.len() && shift < 35 {
+        let byte = bytes[index];
+        index += 1;
+        value |= i32::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return Some((value, index));
+        }
+        shift += 7;
+    }
+    None
+}
+
+/// Rewrites a serverbound component patch into the clientbound form.
+///
+/// The vanilla client writes every added component value with a length prefix
+/// (`minecraft:damage` 57 -> `01 00 03 01 39`, `minecraft:unbreakable` ->
+/// `01 00 04 00`; s45probe/s45comp traces), while the vanilla server writes the
+/// same patch without it (`01 00 03 39`, `01 00 04`; s32 `/give` and s45comp
+/// traces). A stack the server re-sends must be in the clientbound form, so a
+/// serverbound stack is normalised here. A tail that does not parse is returned
+/// unchanged (the component codecs beyond the value length are not modelled).
+pub fn canonical_component_patch(bytes: &[u8]) -> Vec<u8> {
+    let unchanged = || bytes.to_vec();
+    let Some((added, after_added)) = read_varint_at(bytes, 0) else {
+        return unchanged();
+    };
+    let Some((removed, after_removed)) = read_varint_at(bytes, after_added) else {
+        return unchanged();
+    };
+    if added < 0 || removed < 0 {
+        return unchanged();
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    out.extend_from_slice(&bytes[..after_removed]);
+    let mut index = after_removed;
+    for _ in 0..added {
+        let Some((_type, after_type)) = read_varint_at(bytes, index) else {
+            return unchanged();
+        };
+        let Some((length, after_length)) = read_varint_at(bytes, after_type) else {
+            return unchanged();
+        };
+        let Ok(length) = usize::try_from(length) else {
+            return unchanged();
+        };
+        let Some(end) = after_length.checked_add(length) else {
+            return unchanged();
+        };
+        if end > bytes.len() {
+            return unchanged();
+        }
+        out.extend_from_slice(&bytes[index..after_type]);
+        out.extend_from_slice(&bytes[after_length..end]);
+        index = end;
+    }
+    // The removed component list carries no value, so it is the same in both.
+    out.extend_from_slice(&bytes[index..]);
+    out
+}
+
 /// Serverbound Set Creative Mode Slot (play id 57): a creative-mode client
 /// sets one player-inventory slot.
 ///
@@ -1426,7 +1492,8 @@ impl SetCreativeModeSlot {
     /// Decodes the payload; the packet id must already be consumed.
     pub fn decode_payload(reader: &mut PacketReader<'_>) -> Result<Self, CodecError> {
         let slot = reader.read_u16()? as i16;
-        let item = ItemStack::decode_tail(reader, MAX_ITEM_COMPONENTS)?;
+        let mut item = ItemStack::decode_tail(reader, MAX_ITEM_COMPONENTS)?;
+        item.components = canonical_component_patch(&item.components);
         Ok(Self { slot, item })
     }
 }
@@ -3139,6 +3206,32 @@ mod tests {
         assert_eq!(packet.slot, 0);
         assert!(packet.item.is_empty());
         assert_eq!(packet.encode_payload(), raw);
+    }
+
+    /// The s45probe/s45comp traces: the client writes a length in front of every
+    /// added component value, the server's clientbound form does not.
+    #[test]
+    fn a_serverbound_component_patch_drops_the_value_length() {
+        for (client, server) in [
+            // minecraft:damage, one and two-byte values.
+            ("0100030139", "01000339"),
+            ("0100030101", "01000301"),
+            ("01000302ac02", "010003ac02"),
+            // minecraft:unbreakable (a unit value).
+            ("01000400", "010004"),
+            // damage 10 then unbreakable.
+            ("020003010a0400", "0200030a04"),
+            // no components is unchanged.
+            ("0000", "0000"),
+        ] {
+            assert_eq!(
+                canonical_component_patch(&hex(client)),
+                hex(server),
+                "client {client} -> server {server}"
+            );
+        }
+        // A tail that does not parse stays as it is.
+        assert_eq!(canonical_component_patch(&hex("0102")), hex("0102"));
     }
 
     /// The S24a `set_carried_item` payloads: a big-endian short, nothing else.

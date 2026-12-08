@@ -1020,11 +1020,11 @@ fn apply<W: std::io::Write>(
             match outcome {
                 ClickOutcome::Unchanged => {}
                 ClickOutcome::Synced { state_id, slots } => {
-                    for (slot, item) in slots {
+                    for (offset, (slot, item)) in slots.into_iter().enumerate() {
                         scheduler.deliver(
                             id,
                             ServerMessage::ContainerSetSlot {
-                                state_id,
+                                state_id: state_id.wrapping_add(offset as i32),
                                 slot,
                                 item,
                             },
@@ -1051,8 +1051,23 @@ fn apply<W: std::io::Write>(
             let Some(items) = config.items.as_deref() else {
                 return;
             };
-            if let Some(player) = scheduler.player_mut(id) {
-                player.inventory_mut().close_grid(items);
+            // Closing returns the crafting grid to the player: the changed slots
+            // are announced per slot, with a state id each (s45close trace).
+            let outcome = match scheduler.player_mut(id) {
+                Some(player) => player.inventory_mut().close_grid(items),
+                None => return,
+            };
+            if let ClickOutcome::Synced { state_id, slots } = outcome {
+                for (offset, (slot, item)) in slots.into_iter().enumerate() {
+                    scheduler.deliver(
+                        id,
+                        ServerMessage::ContainerSetSlot {
+                            state_id: state_id.wrapping_add(offset as i32),
+                            slot,
+                            item,
+                        },
+                    );
+                }
             }
         }
         ToGame::PickItem { id, position } => placing::pick(

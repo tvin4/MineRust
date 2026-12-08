@@ -526,10 +526,12 @@ function Get-PayloadUtf8 {
 # Шаг 24.0a: the creative-menu item-add path. `slot` is the raw container slot
 # (the player inventory menu numbers the hotbar 36..44; omitted -> selected).
 function New-CreativeCmd {
-	param([string]$Id, [string]$Item, [int]$Slot = -1, [int]$Count = 0, [switch]$Force)
+	param([string]$Id, [string]$Item, [int]$Slot = -1, [int]$Count = 0, [switch]$Force, [int]$Damage = -1, [switch]$Unbreakable)
 	$json = '{"id":"' + $Id + '","cmd":"creative","args":{"item":"' + $Item + '"'
 	if ($Slot -ge 0) { $json += ',"slot":' + $Slot }
 	if ($Count -gt 0) { $json += ',"count":' + $Count }
+	if ($Damage -ge 0) { $json += ',"damage":' + $Damage }
+	if ($Unbreakable) { $json += ',"unbreakable":true' }
 	if ($Force) { $json += ',"force":true' }
 	return $json + '}}'
 }
