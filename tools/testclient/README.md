@@ -771,6 +771,11 @@ Bot replay сам ищет ванильные трейсы (`s26b.*vanilla`, `va
   `tp … 0 90`), чтение дропа в окне `PickupDelay` (опрос сразу после ломания):
   `PickupDelay=10`, `Motion=(±0.1, +0.2, ±0.1)`.
 - Оба в ванильном шаге `survival vanilla traces`.
+- `s47b` (vanilla) + мод-команда `state`: читает клиентский `stateId`. В
+  креативном экране он 0 и не меняется после `container_set_content`, поэтому
+  ванильный сервер отвечает на CLONE/QUICK_CRAFT resync'ом
+  (`container_set_content`). Последовательности — в `STEP40-VANILLA-TRACES.md`,
+  таблица 6.
 - Внешние данные: `tools/generate-recipes.ps1` читает **ваш** серверный jar
   (`versions/<ver>/server-<ver>.jar`), `items_report` — **ваш** клиент; отчёты
   лежат в `$env:MINERUST_DATA\reports` и в Git не попадают (это проверяет

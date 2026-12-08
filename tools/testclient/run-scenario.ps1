@@ -8006,6 +8006,72 @@ function Invoke-S47drop {
 	Start-Sleep -Seconds 2
 }
 
+# S47b (step 47b-д): CLONE and QUICK_CRAFT with the client state id read first.
+function Invoke-S47b {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Info $Result 'S47b: vanilla-only click data' 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$null = Start-Client $nickA $portA (Get-Date)
+	Start-Sleep -Milliseconds $settle
+	function Rc([string]$c) { Invoke-StandRcon $c }
+	function State($tag) { $s = (Invoke-TestCmd $portA (New-StateCmd $tag)).result; Write-Host ("S47b state $tag : id=$($s.containerId) state=$($s.stateId) screen=$($s.screen)"); return $s }
+	Rc 'gamerule spawn_mobs false' | Out-Null
+	Rc ("gamemode creative " + $nickA) | Out-Null
+	Rc ("tp " + $nickA + " 100 203 -50") | Out-Null
+	Rc ("give " + $nickA + " minecraft:stone 10") | Out-Null
+	Rc ("give " + $nickA + " minecraft:dirt 10") | Out-Null
+	Start-Sleep -Milliseconds 1000
+	$null = Invoke-TestCmd $portA (New-ContainerOpenCmd 's47b-open')
+	Start-Sleep -Milliseconds 600
+	$s0 = State 's47b-s0'
+	# A real pick on the stone slot; read the state again after it.
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's47b-pick' 36 0 'pick')
+	Start-Sleep -Milliseconds 500
+	$s1 = State 's47b-s1'
+	# Put the cursor away, then CLONE the stone slot (middle click, creative).
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's47b-t1' 36 1 'throw')
+	Start-Sleep -Milliseconds 250
+	$inv = (Invoke-TestCmd $portA (New-InventoryCmd 's47b-inv-a')).result
+	$clone = Invoke-TestCmd $portA (New-ContainerClickCmd 's47b-clone' 36 2 'clone')
+	Start-Sleep -Milliseconds 500
+	$sClone = State 's47b-sclone'
+	$afterClone = (Invoke-TestCmd $portA (New-InventoryCmd 's47b-inv-clone')).result
+	Write-Host ('S47b clone carried=' + ($afterClone.carried | ConvertTo-Json -Compress -Depth 3))
+	# QUICK_CRAFT left drag: start on 36 (has a stack), add over 9,10, end -999.
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's47b-qc-pick' 36 0 'pick')
+	Start-Sleep -Milliseconds 250
+	$qc0 = Invoke-TestCmd $portA (New-ContainerClickCmd 's47b-qc0' 9 0 'quick_craft')
+	Start-Sleep -Milliseconds 250
+	$qc1 = Invoke-TestCmd $portA (New-ContainerClickCmd 's47b-qc1' 10 1 'quick_craft')
+	Start-Sleep -Milliseconds 250
+	$qc2 = Invoke-TestCmd $portA (New-ContainerClickCmd 's47b-qc2' 11 1 'quick_craft')
+	Start-Sleep -Milliseconds 250
+	$qc3 = Invoke-TestCmd $portA (New-ContainerClickCmd 's47b-qc3' -999 2 'quick_craft')
+	Start-Sleep -Milliseconds 500
+	$sQc = State 's47b-sqc'
+	$afterQc = (Invoke-TestCmd $portA (New-InventoryCmd 's47b-inv-qc')).result
+	Write-Host ('S47b qc ok=' + $qc0.ok + ',' + $qc1.ok + ',' + $qc2.ok + ',' + $qc3.ok + ' carried=' + ($afterQc.carried | ConvertTo-Json -Compress -Depth 3))
+	$document = [PSCustomObject]@{
+		generated  = (Get-Date).ToString('o')
+		scenario   = 's47b'
+		stateBefore = $s0
+		stateAfterPick = $s1
+		stateBeforeClone = $sClone
+		stateBeforeQc = $sQc
+		cloneCarried = $afterClone.carried
+		qcCarried = $afterQc.carried
+	}
+	$null = Write-S40Artifact 's47b' $document
+	Add-Info $Result 'S47b artifact' (Join-Path $traceDir 's47b-samples.json')
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's47b-off' 'disconnect')
+	Start-Sleep -Seconds 2
+}
+
 # --- S27b (Step 34a): the sky-light shape of the world ----------------------
 # Stage 2 starts from measured vanilla sky light, not from memory. A and B
 # read Level.getBrightness(SKY) at 45 probe cells of a fixture built on a flat
@@ -8651,6 +8717,7 @@ try {
 			's46d' { Invoke-S46d $cfg $result }
 			's47a' { Invoke-S47a $cfg $result }
 			's47drop' { Invoke-S47drop $cfg $result }
+			's47b' { Invoke-S47b $cfg $result }
 
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}

@@ -564,6 +564,11 @@ function New-ContainerClickCmd {
 		',"button":' + $Button + ',"mode":"' + $Mode + '"}}'
 }
 
+function New-StateCmd {
+	param([string]$Id)
+	return '{"id":"' + $Id + '","cmd":"state"}'
+}
+
 function New-UseItemCmd {
 	param([string]$Id, [int]$Ms = 2000)
 	return '{"id":"' + $Id + '","cmd":"use_item","args":{"ms":' + $Ms + '}}'

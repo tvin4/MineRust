@@ -1,0 +1,9 @@
+{
+  "id": "s47b",
+  "title": "S47b vanilla CLONE and QUICK_CRAFT with the client state id",
+  "playerA": "ClickB",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "tags": ["item"],
+  "notes": "Step 47b(д). Vanilla-only, real client path. Reads the client menu state id (mod `state` command) before and after a pick, then CLONE (mode 3, middle click on a stone slot) and QUICK_CRAFT left drag (start 0 on slot 9, add 1 on 10/11, end 2 on -999). The trace records every serverbound click state id and the clientbound answers. If the client sends state 0, that is recorded as the 26.3 client behaviour."
+}

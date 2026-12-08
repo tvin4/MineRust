@@ -394,12 +394,22 @@ Age2 `0.11446`, Age3 `0.072975`, Age4 `0.032315`. Предметы шаблон�
 входе имеют `PickupDelay=0` — это сохранённые в мире дропы; образец
 `PickupDelay=10` из 46a — дефолт дропа при ломании блока (подтверждено здесь).
 
-**(д) CLONE (3) и QUICK_CRAFT (5).** Последовательности клика сняты
-(`s46d`): CLONE — `slot=9, button=2, mode=3`; QUICK_CRAFT — `start button=0
-slot=10`, `add button=1 slot=11/12`, `end button=2 slot=-999`. Но сервер отвечал
-на каждый клик `container_set_content` (state 4…11), а не `container_set_slot`:
-клиент слал `stateId=0`, сервер был уже на 3+ → **resync без применения клика**.
-Поэтому ответы CLONE/QUICK_CRAFT **не установлены**; причина точная — устаревший
-`stateId` в serverbound-клике. Нужен клик с актуальным `stateId` (открыть окно
-так, чтобы клиент получил content и обновил `containerMenu.stateId`, либо слать
-снятый stateId).
+**(д) CLONE (3) и QUICK_CRAFT (5) — шаг 47b.** Клиентский `stateId` прочитан из
+мода (`state`: `containerMenu.getStateId()`): в креативном экране он **0** и не
+меняется после получения `container_set_content` от сервера (state 1/2/3).
+Поэтому ванильный сервер на каждый клик отвечает **`container_set_content`
+(resync)** state 4…11, а не `container_set_slot`. Последовательности
+serverbound (все `window 0, stateId 0`):
+
+| клик | slot | button | mode | carried |
+|---|---|---|---|---|
+| CLONE | 36 | 2 | 3 | `stone ×10` (клиентское предсказание клона) |
+| QUICK_CRAFT start | 9 | 0 | 5 | — |
+| add | 10 | 1 | 5 | — |
+| add | 11 | 1 | 5 | — |
+| end | −999 | 2 | 5 | — |
+
+CLONE на слот с предметом при пустом курсоре **работает** (курсор получает
+копию стака — `stone ×10`), QUICK_CRAFT-перетаскивание раздаёт по слоту; но это
+клиентское предсказание, серверный ответ — resync. `stateId=0` зафиксирован как
+поведение клиента 26.3 в креативном экране; в выживании `stateId` не проверялся.

@@ -56,6 +56,8 @@ final class InventoryCommands {
 		dispatcher.register("use_item", this::useItem);
 		dispatcher.register("drop", args -> CompletableFuture.completedFuture(drop(args)));
 		dispatcher.register("respawn", args -> CompletableFuture.completedFuture(respawn()));
+		// Step 47b: the window id and state id the client would put in a click.
+		dispatcher.register("state", args -> CompletableFuture.completedFuture(state()));
 	}
 
 	/** Opens the player inventory through the E-key branch. */
@@ -74,6 +76,20 @@ final class InventoryCommands {
 		minecraft.player.closeContainer();
 		JsonObject out = new JsonObject();
 		out.addProperty("closed", true);
+		out.addProperty("screen", screenName());
+		return out;
+	}
+
+	/**
+	 * Reads the client's current menu window id and state id — the values
+	 * {@code handleContainerInput} puts into a serverbound click. Step 47b uses
+	 * it to click only once the client and the server agree on the state.
+	 */
+	private JsonElement state() {
+		LocalPlayerCheck.requireInGame(minecraft);
+		JsonObject out = new JsonObject();
+		out.addProperty("containerId", minecraft.player.containerMenu.containerId);
+		out.addProperty("stateId", minecraft.player.containerMenu.getStateId());
 		out.addProperty("screen", screenName());
 		return out;
 	}
