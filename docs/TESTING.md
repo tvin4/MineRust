@@ -881,3 +881,9 @@ the_thread_stops a_two_bot_smoke_paced a_final_flush_times_out`), после о�
 
 Данные и таблица — `docs/STEP40-VANILLA-TRACES.md`, таблица 6.
 
+Шаг 47a добавил `s47a` (слияние: 2 камня, `tick step 1` до 60, расстояния
+0.0–1.25, 3 повтора, лежит/падает) и `s47drop` (20 ломаний камня алмазной
+киркой, чтение дропа в окне `PickupDelay`). Оба — в ванильном шаге `survival
+vanilla traces` (`-Full`). Правило: слияние/физику мерить по одному `tick step
+1`, не одним вызовом `tick step N`.
+

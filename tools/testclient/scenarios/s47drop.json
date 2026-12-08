@@ -1,0 +1,9 @@
+{
+  "id": "s47drop",
+  "title": "S47drop vanilla block-break drop: PickupDelay, Age, Motion",
+  "playerA": "DropB",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "tags": ["item"],
+  "notes": "Step 47a-2. Vanilla-only. Reads the PickupDelay of the items already in the template world, then in survival with a diamond pickaxe breaks a stone at the player's feet 20 times (S32 aiming: tp ... 0 90) and reads the drop's PickupDelay/Age/Motion in its PickupDelay window (polled immediately after the break)."
+}

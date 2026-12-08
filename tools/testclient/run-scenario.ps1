@@ -7823,6 +7823,189 @@ function Invoke-S46d {
 	Start-Sleep -Seconds 2
 }
 
+# S47a (step 47a): item merge measured tick by tick (tick step 1), plus the
+# source of the PickupDelay 10 sample. Vanilla-only.
+function Invoke-S47a {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Info $Result 'S47a: vanilla-only data collection' 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	Start-Sleep -Milliseconds $settle
+	function Rc([string]$c) { Invoke-StandRcon $c }
+	Rc 'gamerule spawn_mobs false' | Out-Null
+	Rc 'gamerule random_tick_speed 0' | Out-Null
+	Rc ("gamemode creative " + $nickA) | Out-Null
+	Rc ("tp " + $nickA + " 100 203 -50") | Out-Null
+	Rc 'forceload add 80 -60 130 -10' | Out-Null
+	Start-Sleep -Milliseconds 1000
+	Rc 'fill 92 199 -60 112 199 -40 minecraft:bedrock' | Out-Null
+	Rc 'fill 92 200 -60 112 202 -40 minecraft:air' | Out-Null
+	Start-Sleep -Milliseconds 1200
+	Rc 'kill @e[type=!player]' | Out-Null
+	Start-Sleep -Milliseconds 900
+
+	# Counts the item entities, returning the parsed number.
+	function ItemCount { if ((Rc 'execute if entity @e[type=item]') -match 'Count:\s*(\d+)') { [int]$Matches[1] } else { -1 } }
+
+	$rows = New-Object System.Collections.ArrayList
+	foreach ($phase in @(@('rest', '200', ''), @('fall', '206', ''))) {
+		$name = $phase[0]
+		$y = $phase[1]
+		foreach ($d in @('0.0', '0.2', '0.4', '0.5', '0.6', '0.8', '1.0', '1.25')) {
+			$merges = @()
+			foreach ($rep in 1..3) {
+				Rc 'kill @e[type=item]' | Out-Null
+				Start-Sleep -Milliseconds 150
+				Rc ("summon minecraft:item 100 $y -49 {Item:{id:`"minecraft:stone`",count:1}}") | Out-Null
+				$dd = [double]$d
+				Rc ('summon minecraft:item ' + (100.0 + $dd).ToString([Globalization.CultureInfo]::InvariantCulture) + " $y -49 {Item:{id:`"minecraft:stone`",count:1}}") | Out-Null
+				Rc 'tick freeze' | Out-Null
+				$mergeStep = 0
+				for ($s = 1; $s -le 60; $s++) {
+					Rc 'tick step 1' | Out-Null
+					if ((ItemCount) -le 1) { $mergeStep = $s; break }
+				}
+				$merges += $mergeStep
+			}
+			$ageAt = Rc 'execute as @e[type=item] run data get entity @s Age'
+			$rows.Add([PSCustomObject]@{ phase = $name; distance = $d; mergeAt = ($merges -join '/'); ageAfter = $ageAt }) | Out-Null
+			Write-Host ("S47a merge $name d=$d mergeAt=$($merges -join '/')")
+		}
+	}
+
+	# Dependency on PickupDelay and Age, at distance 0.0.
+	$variants = New-Object System.Collections.ArrayList
+	foreach ($v in @(@('pickup40', ',PickupDelay:40s'), @('age100', ',Age:100s'), @('pickup40age100', ',PickupDelay:40s,Age:100s'))) {
+		$merges = @()
+		foreach ($rep in 1..3) {
+			Rc 'kill @e[type=item]' | Out-Null
+			Start-Sleep -Milliseconds 150
+			Rc ("summon minecraft:item 100 200 -49 {Item:{id:`"minecraft:stone`",count:1}" + $v[1] + "}") | Out-Null
+			Rc ("summon minecraft:item 100 200 -49 {Item:{id:`"minecraft:stone`",count:1}" + $v[1] + "}") | Out-Null
+			Rc 'tick freeze' | Out-Null
+			$mergeStep = 0
+			for ($s = 1; $s -le 60; $s++) {
+				Rc 'tick step 1' | Out-Null
+				if ((ItemCount) -le 1) { $mergeStep = $s; break }
+			}
+			$merges += $mergeStep
+		}
+		$variants.Add([PSCustomObject]@{ variant = $v[0]; mergeAt = ($merges -join '/') }) | Out-Null
+		Write-Host ("S47a merge variant $($v[0]) mergeAt=$($merges -join '/')")
+	}
+
+	# (47a-2) block-break drop: survival with a diamond pickaxe, break a stone at
+	# the player's feet, read the drop in its PickupDelay window.
+	Rc 'tick unfreeze' | Out-Null
+	$null = Invoke-TestCmd $portA (New-LookCmd 's47a-look-down' 0 300)
+	Start-Sleep -Milliseconds 400
+	Rc ("gamemode survival " + $nickA) | Out-Null
+	Rc ("give " + $nickA + " minecraft:diamond_pickaxe 1") | Out-Null
+	Start-Sleep -Milliseconds 500
+	$drops = New-Object System.Collections.ArrayList
+	for ($rep = 1; $rep -le 20; $rep++) {
+		Rc 'kill @e[type=item]' | Out-Null
+		Rc ("tp " + $nickA + " 100 201 -50") | Out-Null
+		Rc 'setblock 100 200 -50 minecraft:stone' | Out-Null
+		Start-Sleep -Milliseconds 180
+		$null = Invoke-TestCmd $portA (New-KeyCmd ("s47a-atk-on-{0}" -f $rep) 'attack' 'down')
+		Start-Sleep -Milliseconds 700
+		$null = Invoke-TestCmd $portA (New-KeyCmd ("s47a-atk-off-{0}" -f $rep) 'attack' 'up')
+		$data = Rc 'execute as @e[type=item] run data get entity @s'
+		$pd = if ($data -match 'PickupDelay:\s*(\d+)s') { [int]$Matches[1] } else { -1 }
+		$ag = if ($data -match 'Age:\s*(\d+)s') { [int]$Matches[1] } else { -1 }
+		$mo = if ($data -match 'Motion:\s*\[([^\]]+)\]') { $Matches[1] } else { '' }
+		$drops.Add([PSCustomObject]@{ pickupDelay = $pd; age = $ag; motion = $mo }) | Out-Null
+		Start-Sleep -Milliseconds 150
+	}
+	Write-Host ('S47a block drop: PD=' + (($drops | ForEach-Object { $_.pickupDelay }) -join ',') + ' Age=' + (($drops | ForEach-Object { $_.age }) -join ','))
+
+	$document = [PSCustomObject]@{
+		generated = (Get-Date).ToString('o')
+		scenario  = 's47a'
+		merge     = $rows
+		variants  = $variants
+		blockDrops = $drops
+	}
+	$null = Write-S40Artifact 's47a' $document
+	Add-Info $Result 'S47a artifact' (Join-Path $traceDir 's47a-samples.json')
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's47a-off' 'disconnect')
+	Start-Sleep -Seconds 2
+}
+
+# S47drop (step 47a-2): block-break drop PickupDelay/Age/Motion, and the
+# PickupDelay of the items already in the template world. Vanilla-only.
+function Invoke-S47drop {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Info $Result 'S47drop: vanilla-only data collection' 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$null = Start-Client $nickA $portA (Get-Date)
+	Start-Sleep -Milliseconds $settle
+	function Rc([string]$c) { Invoke-StandRcon $c }
+	function ItemCount { if ((Rc 'execute if entity @e[type=item]') -match 'Count:\s*(\d+)') { [int]$Matches[1] } else { -1 } }
+	Rc 'gamerule spawn_mobs false' | Out-Null
+	Rc 'gamerule random_tick_speed 0' | Out-Null
+	Rc 'difficulty peaceful' | Out-Null
+	# The items already present in the template world (the PickupDelay 10 sample).
+	$initial = Rc 'execute as @e[type=item] run data get entity @s PickupDelay'
+	Write-Host ('S47drop initial item delays: ' + $initial)
+	Rc 'kill @e[type=!player]' | Out-Null
+	Start-Sleep -Milliseconds 800
+	Rc 'forceload add 80 -60 130 -10' | Out-Null
+	Start-Sleep -Milliseconds 1000
+	Rc 'fill 92 199 -60 112 199 -40 minecraft:bedrock' | Out-Null
+	Rc 'fill 92 200 -60 112 202 -40 minecraft:air' | Out-Null
+	Start-Sleep -Milliseconds 1000
+	Rc ("gamemode survival " + $nickA) | Out-Null
+	Rc ("clear " + $nickA) | Out-Null
+	Rc ("give " + $nickA + " minecraft:diamond_pickaxe 1") | Out-Null
+	Start-Sleep -Milliseconds 600
+	$drops = New-Object System.Collections.ArrayList
+	for ($rep = 1; $rep -le 20; $rep++) {
+		Rc 'kill @e[type=item]' | Out-Null
+		Rc 'setblock 100 200 -50 minecraft:stone' | Out-Null
+		Rc ([string]::Format([Globalization.CultureInfo]::InvariantCulture, "tp {0} 100.5 201.0 -49.5 0 90", $nickA)) | Out-Null
+		Start-Sleep -Milliseconds 300
+		$null = Invoke-TestCmd $portA (New-KeyCmd ("s47drop-hotbar-{0}" -f $rep) 'hotbar0' 'tap')
+		Start-Sleep -Milliseconds 150
+		$null = Invoke-TestCmd $portA (New-KeyCmd ("s47drop-on-{0}" -f $rep) 'attack' 'down')
+		$data = ''
+		for ($t = 0; $t -lt 30; $t++) {
+			Start-Sleep -Milliseconds 40
+			if ((ItemCount) -ge 1) { $data = Rc 'execute as @e[type=item] run data get entity @s'; break }
+		}
+		$null = Invoke-TestCmd $portA (New-KeyCmd ("s47drop-off-{0}" -f $rep) 'attack' 'up')
+		$broken = ((Rc 'execute if block 100 200 -50 minecraft:air') -match 'Test passed')
+		$pd = if ($data -match 'PickupDelay:\s*(-?\d+)s') { [int]$Matches[1] } else { -999 }
+		$ag = if ($data -match 'Age:\s*(-?\d+)s') { [int]$Matches[1] } else { -999 }
+		$mo = if ($data -match 'Motion:\s*\[([^\]]+)\]') { $Matches[1] } else { '' }
+		$drops.Add([PSCustomObject]@{ rep = $rep; broken = $broken; pickupDelay = $pd; age = $ag; motion = $mo }) | Out-Null
+		Start-Sleep -Milliseconds 250
+	}
+	Write-Host ('S47drop broken=' + (($drops | Where-Object { $_.broken }).Count) + '/20 PD=' + (($drops | ForEach-Object { $_.pickupDelay }) -join ',') + ' Age=' + (($drops | ForEach-Object { $_.age }) -join ','))
+	$document = [PSCustomObject]@{
+		generated    = (Get-Date).ToString('o')
+		scenario     = 's47drop'
+		initialItems = $initial
+		drops        = $drops
+	}
+	$null = Write-S40Artifact 's47drop' $document
+	Add-Info $Result 'S47drop artifact' (Join-Path $traceDir 's47drop-samples.json')
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's47drop-off' 'disconnect')
+	Start-Sleep -Seconds 2
+}
+
 # --- S27b (Step 34a): the sky-light shape of the world ----------------------
 # Stage 2 starts from measured vanilla sky light, not from memory. A and B
 # read Level.getBrightness(SKY) at 45 probe cells of a fixture built on a flat
@@ -8466,6 +8649,8 @@ try {
 			's37' { Invoke-S37 $cfg $result }
 			's46a' { Invoke-S46a $cfg $result }
 			's46d' { Invoke-S46d $cfg $result }
+			's47a' { Invoke-S47a $cfg $result }
+			's47drop' { Invoke-S47drop $cfg $result }
 
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}

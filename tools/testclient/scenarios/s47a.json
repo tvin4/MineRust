@@ -1,0 +1,9 @@
+{
+  "id": "s47a",
+  "title": "S47a vanilla item merge measured tick by tick",
+  "playerA": "MergeA",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "tags": ["item"],
+  "notes": "Step 47a-1. Vanilla-only. For distances 0.0..1.25 and two phases (resting at y=200, falling from y=206) it summons two identical stones, freezes the tick and steps 1 tick at a time (up to 60), reading `execute if entity @e[type=item]` after every step to find the merge tick; three repeats. Then the same at distance 0.0 with PickupDelay:40, Age:100 and both, to see whether the merge depends on them."
+}
