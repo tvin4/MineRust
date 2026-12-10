@@ -1,0 +1,11 @@
+{
+  "id": "s48pickup2",
+  "title": "S48pickup2 take_item_entity recipients",
+  "playerA": "PickAA",
+  "playerB": "PickBB",
+  "controlPortA": 25571,
+  "controlPortB": 25572,
+  "settleMs": 900,
+  "tags": ["item"],
+  "notes": "Step 48b. Vanilla-only, two clients: A survival at the item, B spectator nearby and tracking it. One frozen summon at A's feet with PickupDelay=0 is taken; the artifact stores both inventories and the surviving item count, and the two proxy traces are compared for `take_item_entity` (collector only) versus `remove_entities` (observer)."
+}

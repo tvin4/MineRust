@@ -1,0 +1,9 @@
+{
+  "id": "s48quickcraft",
+  "title": "S48quickcraft survival QUICK_CRAFT with the real state id",
+  "playerA": "QuickA",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "tags": ["inventory"],
+  "notes": "Step 48b. Vanilla-only, survival, one stone stack in hotbar slot 0. Opens the player inventory, reads the client containerMenu.getStateId() before and after every click (mod `state`), then sends QUICK_CRAFT start/add/add/end through MultiPlayerGameMode.handleContainerInput (the real click path). The trace keeps the serverbound container_click with the state id and the clientbound answer."
+}

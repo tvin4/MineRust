@@ -545,3 +545,48 @@ summoned на y=200.0. Из обрезок видно размеры: полуш
 для смерти) — `unverified`: выведены из диапазонов 20 повторов, не из кода.
 Для 49 достаточно: Q/Ctrl+Q/движение кладут `Motion = look·0.3 + (0,0.1,0)`
 плюс небольшой разброс; смерть — свой разброс с `my=0.2`.
+
+### 7.8 Пикап предмета (48b)
+
+Сценарии `s48pickup` (один клиент) и `s48pickup2` (два клиента), `s48quickcraft`.
+Мир заморожен; предмет summoned с тегом `s48` и нужным `PickupDelay`.
+
+`take_item_entity` = `VarInt itemEntityId`, `VarInt collectorId`, `VarInt count`.
+Payload 4 байта при id<128 и count=1; для стака 64 — `… 40` (count=64).
+`count` — **размер подобранного стака**, не число сущностей.
+
+Порядок при полном подборе: `take_item_entity` → `container_set_slot`
+(window 0, state id, slot 36 = hotbar 0) → `remove_entities`. Отдельного
+звукового пакета нет (`entity_event`/`play_sound` в окне подбора отсутствуют):
+звук `entity.item.pickup` клиент проигрывает сам по `take_item_entity`.
+
+**Получатели (`s48pickup2`, два клиента).** A (survival) подбирает, B
+(spectator) стоит рядом и трекает предмет. Оба клиента получили
+`take_item_entity` с одинаковым payload `cf 04 4c 01` (item 335, collector 76,
+count 1): пакет идёт **всем, кто трекает предмет**, а не только собирателю.
+Дальше у A — `container_set_slot` (slot 36) и `remove_entities`, у B —
+только `remove_entities` (своего инвентаря у B нет).
+
+| проверка | результат |
+|---|---|
+| радиус | d=0.0..1.4 от центра игрока — подбирается; d=1.5..1.9 — нет. Сходится с `inflate(1.0)` вокруг бокса игрока 0.3 + полуширина 0.125 = 1.425 |
+| `PickupDelay=0` | подбирается сразу в тике summon (ещё до `tick step`) |
+| `PickupDelay=40` | предмет лежит до age 39, подбирается на тике 40 |
+| пустой инвентарь, стак 64 | один `take_item_entity` с count=64, слот 36 = 64, сущность удалена |
+| все 36 слотов заняты, последний 32 алмаза, поднимаем 64 | **`take_item_entity` не приходит**; `container_set_slot` поднимает слот 35 с 32 до 64, `set_entity_data` уменьшает Item.count предмета до 32; предмет остаётся |
+| полный инвентарь (36×64) | подбора нет, предмет остаётся 64 |
+| creative | подбирается (камень 1 в слот 36) |
+| spectator | не подбирается |
+
+`container_set_slot` в выживании идёт с **ненулевым** state id (3, 5, 6, …;
+каждый `item replace` и подбор его увеличивают). Поэтому `take_item_entity`
+не единственный источник правды: при частичном подборе клиент узнаёт о
+переносе только из `container_set_slot` + `set_entity_data`, а `count`
+остаётся в Item-компоненте сущности.
+
+**QUICK_CRAFT в выживании (`s48quickcraft`).** Клиентский
+`containerMenu.getStateId()` = **3** (в креативе 47b было 0); все
+serverbound `container_click` несут `window 0, stateId 3`: pick слота 36,
+затем QUICK_CRAFT start 9/0/5, add 10/1/5, 11/1/5, end −999/2/5. Сервер
+принял: 64 камня разложены по 32 в слоты 10 и 11, курсор пуст; ответы —
+`container_set_content` (resync) и `container_set_slot` (slot 36).

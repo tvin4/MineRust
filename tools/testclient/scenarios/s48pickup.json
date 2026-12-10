@@ -1,0 +1,9 @@
+{
+  "id": "s48pickup",
+  "title": "S48pickup vanilla item pickup and inventory updates",
+  "playerA": "PickA",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "tags": ["item"],
+  "notes": "Step 48b. Vanilla-only, survival, tick frozen and stepped one tick at a time. Summoned tagged items with a chosen PickupDelay. Series: pickup radius 0.0..1.9 blocks (one item per rep), PickupDelay 0 vs 40 (first empty tick), partial inventory (35 full slots), full inventory (36 full slots), creative and spectator. After every step the artifact stores the surviving item count and `data get entity <player> Inventory`; the trace keeps take_item_entity and the packet order."
+}

@@ -1025,13 +1025,15 @@ function ConvertFrom-EntityDump {
 	return $rows
 }
 
-# Summon command for one item entity with an exact double Motion.
+# Summon command for one item entity with an exact double Motion and a
+# PickupDelay (32767 for physics probes that must never be picked up).
 function New-S48ItemSummon {
-	param([double]$X, [double]$Y, [double]$Z, [double]$Mx, [double]$My, [double]$Mz, [string]$Item = 'minecraft:stone')
+	param([double]$X, [double]$Y, [double]$Z, [double]$Mx, [double]$My, [double]$Mz, [string]$Item = 'minecraft:stone', [int]$PickupDelay = 32767, [int]$Count = 1)
 	$inv = [Globalization.CultureInfo]::InvariantCulture
-	return ('summon minecraft:item {0} {1} {2} {{Item:{{id:"{3}",count:1}},Motion:[{4}d,{5}d,{6}d],PickupDelay:32767s,Tags:["s48"]}}' -f
+	return ('summon minecraft:item {0} {1} {2} {{Item:{{id:"{3}",count:{8}}},Motion:[{4}d,{5}d,{6}d],PickupDelay:{7}s,Tags:["s48"]}}' -f
 		([string]::Format($inv, '{0}', $X)), ([string]::Format($inv, '{0}', $Y)), ([string]::Format($inv, '{0}', $Z)),
-		$Item, ([string]::Format($inv, '{0}', $Mx)), ([string]::Format($inv, '{0}', $My)), ([string]::Format($inv, '{0}', $Mz)))
+		$Item, ([string]::Format($inv, '{0}', $Mx)), ([string]::Format($inv, '{0}', $My)), ([string]::Format($inv, '{0}', $Mz)),
+		([string]::Format($inv, '{0}', $PickupDelay)), ([string]::Format($inv, '{0}', $Count)))
 }
 
 # Launches one test client and waits for its fresh join line in the log,
@@ -8575,6 +8577,265 @@ function Invoke-S48throw {
 	}
 }
 
+# S48pickup (step 48b): item pickup. Vanilla-only. A survival player stands on
+# a stone platform, the tick is frozen and stepped one at a time; positions,
+# Inventory and the item entity are read after every step. The proxy trace is
+# kept for the take_item_entity layout and the packet order.
+function Invoke-S48pickup {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Info $Result 'S48pickup: vanilla-only data collection' 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$null = Start-Client $nickA $portA (Get-Date)
+	Start-Sleep -Milliseconds $settle
+	function Rc([string]$c) { Send-StandRcon $c }
+	function ItemCount { if ((Rc 'execute if entity @e[type=item,tag=s48]') -match 'Count:\s*(\d+)') { [int]$Matches[1] } else { 0 } }
+	function PlayerInv { return (Rc ('data get entity ' + $nickA + ' Inventory')) }
+	Connect-StandRcon
+	try {
+		Rc 'gamerule spawn_mobs false' | Out-Null
+		Rc 'gamerule random_tick_speed 0' | Out-Null
+		Rc 'difficulty peaceful' | Out-Null
+		Rc 'forceload add 88 -62 112 -38' | Out-Null
+		Start-Sleep -Milliseconds 800
+		Rc ("gamemode survival " + $nickA) | Out-Null
+		Rc ([string]::Format([Globalization.CultureInfo]::InvariantCulture, "tp {0} 100.5 200.0 -50.0 0 0", $nickA)) | Out-Null
+		Rc 'fill 88 198 -62 112 198 -38 minecraft:bedrock' | Out-Null
+		Rc 'fill 88 199 -62 112 199 -38 minecraft:stone' | Out-Null
+		Rc 'fill 88 200 -62 112 202 -38 minecraft:air' | Out-Null
+		Rc 'tick freeze' | Out-Null
+		Start-Sleep -Milliseconds 300
+		$rows = New-Object System.Collections.ArrayList
+		function SummonItem([double]$dx, [int]$pd, [string]$item, [int]$count = 1) {
+			return (Rc (New-S48ItemSummon (100.5 + $dx) 200.0 -50.0 0.0 0.0 0.0 $item $pd $count))
+		}
+		# Radius sweep: distance 0.0..1.9 from the player centre, PD 0.
+		for ($i = 0; $i -lt 20; $i++) {
+			$d = [math]::Round(0.1 * $i, 1)
+			Rc 'kill @e[type=item,tag=s48]' | Out-Null
+			Rc ('clear ' + $nickA) | Out-Null
+			Start-Sleep -Milliseconds 60
+			$null = SummonItem $d 0 'minecraft:stone'
+			$before = ItemCount
+			Step-StandTick
+			$after = ItemCount
+			$inv = PlayerInv
+			$rows.Add([PSCustomObject]@{ series = 'radius'; d = $d; before = $before; after = $after; inventory = $inv }) | Out-Null
+		}
+		# PickupDelay: PD 0 and 40 at distance 0.5.
+		foreach ($pd in @(0, 40)) {
+			Rc 'kill @e[type=item,tag=s48]' | Out-Null
+			Rc ('clear ' + $nickA) | Out-Null
+			Start-Sleep -Milliseconds 60
+			$null = SummonItem 0.5 $pd 'minecraft:stone'
+			$first = -1
+			$ages = @()
+			for ($t = 1; $t -le 45; $t++) {
+				Step-StandTick
+				if ($first -lt 0 -and (ItemCount) -eq 0) { $first = $t }
+				if ($first -lt 0) { $ages += $t }
+			}
+			$rows.Add([PSCustomObject]@{ series = 'delay'; pd = $pd; firstEmptyTick = $first; stillThereUntil = ($ages | Measure-Object -Maximum).Maximum }) | Out-Null
+		}
+		# Full pickup of a 64 stack into an empty inventory: the take count field.
+		Rc 'kill @e[type=item,tag=s48]' | Out-Null
+		Rc ('clear ' + $nickA) | Out-Null
+		Start-Sleep -Milliseconds 80
+		$null = SummonItem 0.5 0 'minecraft:stone' 64
+		$before = ItemCount
+		Step-StandTick
+		$rows.Add([PSCustomObject]@{ series = 'full64'; before = $before; after = (ItemCount); inventory = (PlayerInv) }) | Out-Null
+		# Partial stack: 35 full stone slots + slot 35 with 32 diamonds (all slots
+		# occupied); a 64-diamond item can only top the partial stack up.
+		Rc 'kill @e[type=item,tag=s48]' | Out-Null
+		Rc ('clear ' + $nickA) | Out-Null
+		for ($s = 0; $s -lt 35; $s++) {
+			$slot = if ($s -lt 9) { 'hotbar.' + $s } else { 'inventory.' + ($s - 9) }
+			Rc ('item replace entity ' + $nickA + ' ' + $slot + ' with minecraft:stone 64') | Out-Null
+		}
+		Rc ('item replace entity ' + $nickA + ' inventory.26 with minecraft:diamond 32') | Out-Null
+		Start-Sleep -Milliseconds 120
+		$null = SummonItem 0.5 0 'minecraft:diamond' 64
+		$before = ItemCount
+		Step-StandTick
+		$survivor = Rc 'execute as @e[type=item,tag=s48] run data get entity @s Item'
+		$rows.Add([PSCustomObject]@{ series = 'partial'; before = $before; after = (ItemCount); item = $survivor; inventory = (PlayerInv) }) | Out-Null
+		# Full inventory: 36 full slots.
+		Rc 'kill @e[type=item,tag=s48]' | Out-Null
+		Rc ('clear ' + $nickA) | Out-Null
+		for ($s = 0; $s -lt 36; $s++) {
+			$slot = if ($s -lt 9) { 'hotbar.' + $s } else { 'inventory.' + ($s - 9) }
+			Rc ('item replace entity ' + $nickA + ' ' + $slot + ' with minecraft:stone 64') | Out-Null
+		}
+		Start-Sleep -Milliseconds 120
+		$null = SummonItem 0.5 0 'minecraft:diamond' 64
+		$before = ItemCount
+		Step-StandTick
+		$survivor = Rc 'execute as @e[type=item,tag=s48] run data get entity @s Item'
+		$rows.Add([PSCustomObject]@{ series = 'full'; before = $before; after = (ItemCount); item = $survivor; inventory = (PlayerInv) }) | Out-Null
+		# Creative and spectator.
+		foreach ($mode in @('creative', 'spectator')) {
+			Rc 'kill @e[type=item,tag=s48]' | Out-Null
+			Rc ('clear ' + $nickA) | Out-Null
+			Rc ("gamemode " + $mode + " " + $nickA) | Out-Null
+			Start-Sleep -Milliseconds 80
+			$null = SummonItem 0.5 0 'minecraft:stone'
+			$before = ItemCount
+			Step-StandTick
+			$rows.Add([PSCustomObject]@{ series = $mode; before = $before; after = (ItemCount); inventory = (PlayerInv) }) | Out-Null
+		}
+		Rc ("gamemode survival " + $nickA) | Out-Null
+		Rc 'tick unfreeze' | Out-Null
+		Rc 'kill @e[type=item,tag=s48]' | Out-Null
+		$document = [PSCustomObject]@{
+			generated = (Get-Date).ToString('o')
+			scenario  = 's48pickup'
+			rows      = $rows
+		}
+		$null = Write-S40Artifact 's48pickup' $document
+		Add-Info $Result 'S48pickup artifact' (Join-Path $traceDir 's48pickup-samples.json')
+		$null = Invoke-TestCmd $portA (New-SessionCmd 's48pickup-off' 'disconnect')
+		Start-Sleep -Seconds 2
+	} finally {
+		Close-StandRcon
+	}
+}
+
+# S48quickcraft (step 48b): QUICK_CRAFT in survival with the real client
+# state id (47b did it in creative, where the state id stayed 0). The mod
+# reads containerMenu.getStateId() after every click; the trace keeps the
+# serverbound container_click and the server answers.
+function Invoke-S48quickcraft {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Info $Result 'S48quickcraft: vanilla-only data collection' 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$null = Start-Client $nickA $portA (Get-Date)
+	Start-Sleep -Milliseconds $settle
+	function Rc([string]$c) { Invoke-StandRcon $c }
+	function State($tag) {
+		$s = (Invoke-TestCmd $portA (New-StateCmd $tag)).result
+		Write-Host ("S48quickcraft state $tag : id=$($s.containerId) state=$($s.stateId) screen=$($s.screen)")
+		return $s
+	}
+	Rc 'gamerule spawn_mobs false' | Out-Null
+	Rc 'gamerule random_tick_speed 0' | Out-Null
+	Rc 'forceload add 88 -62 112 -38' | Out-Null
+	Start-Sleep -Milliseconds 800
+	Rc 'fill 88 198 -62 112 198 -38 minecraft:bedrock' | Out-Null
+	Rc 'fill 88 199 -62 112 199 -38 minecraft:stone' | Out-Null
+	Rc 'fill 88 200 -62 112 202 -38 minecraft:air' | Out-Null
+	Rc ("gamemode survival " + $nickA) | Out-Null
+	Rc ([string]::Format([Globalization.CultureInfo]::InvariantCulture, "tp {0} 100.5 200.0 -50.0 0 0", $nickA)) | Out-Null
+	Rc ("clear " + $nickA) | Out-Null
+	Rc ("give " + $nickA + " minecraft:stone 64") | Out-Null
+	Start-Sleep -Milliseconds 800
+	$null = Invoke-TestCmd $portA (New-ContainerOpenCmd 's48qc-open')
+	Start-Sleep -Milliseconds 600
+	$s0 = State 's48qc-s0'
+	$null = Invoke-TestCmd $portA (New-ContainerClickCmd 's48qc-pick' 36 0 'pick')
+	Start-Sleep -Milliseconds 300
+	$s1 = State 's48qc-s1'
+	$qc0 = Invoke-TestCmd $portA (New-ContainerClickCmd 's48qc-start' 9 0 'quick_craft')
+	Start-Sleep -Milliseconds 250
+	$s2 = State 's48qc-s2'
+	$qc1 = Invoke-TestCmd $portA (New-ContainerClickCmd 's48qc-add1' 10 1 'quick_craft')
+	Start-Sleep -Milliseconds 250
+	$qc2 = Invoke-TestCmd $portA (New-ContainerClickCmd 's48qc-add2' 11 1 'quick_craft')
+	Start-Sleep -Milliseconds 250
+	$s3 = State 's48qc-s3'
+	$qc3 = Invoke-TestCmd $portA (New-ContainerClickCmd 's48qc-end' -999 2 'quick_craft')
+	Start-Sleep -Milliseconds 400
+	$s4 = State 's48qc-s4'
+	$inv = (Invoke-TestCmd $portA (New-InventoryCmd 's48qc-inv')).result
+	$null = Invoke-TestCmd $portA (New-ContainerCloseCmd 's48qc-close')
+	Start-Sleep -Milliseconds 300
+	$document = [PSCustomObject]@{
+		generated = (Get-Date).ToString('o')
+		scenario  = 's48quickcraft'
+		state0    = $s0
+		statePick = $s1
+		stateStart = $s2
+		stateAdd  = $s3
+		stateEnd  = $s4
+		clickStart = $qc0.result
+		clickAdd1 = $qc1.result
+		clickAdd2 = $qc2.result
+		clickEnd  = $qc3.result
+		inventory = $inv
+	}
+	$null = Write-S40Artifact 's48quickcraft' $document
+	Add-Info $Result 'S48quickcraft artifact' (Join-Path $traceDir 's48quickcraft-samples.json')
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's48qc-off' 'disconnect')
+	Start-Sleep -Seconds 2
+}
+
+# S48pickup2 (step 48b): who receives take_item_entity. A (survival) picks
+# the item up while B (spectator, nearby) tracks it. The two proxy traces are
+# compared: the collector should get take_item_entity, the observer only
+# remove_entities.
+function Invoke-S48pickup2 {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Info $Result 'S48pickup2: vanilla-only data collection' 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$portB = [int]$Cfg.controlPortB
+	$nickA = [string]$Cfg.playerA
+	$nickB = [string]$Cfg.playerB
+	$null = Start-Client $nickA $portA (Get-Date)
+	Start-Sleep -Milliseconds 900
+	$null = Start-Client $nickB $portB (Get-Date)
+	Start-Sleep -Milliseconds 900
+	function Rc([string]$c) { Invoke-StandRcon $c }
+	Rc 'gamerule spawn_mobs false' | Out-Null
+	Rc 'gamerule random_tick_speed 0' | Out-Null
+	Rc 'difficulty peaceful' | Out-Null
+	Rc 'forceload add 88 -62 112 -38' | Out-Null
+	Start-Sleep -Milliseconds 800
+	Rc 'kill @e[type=item,tag=s48]' | Out-Null
+	Rc 'fill 88 198 -62 112 198 -38 minecraft:bedrock' | Out-Null
+	Rc 'fill 88 199 -62 112 199 -38 minecraft:stone' | Out-Null
+	Rc 'fill 88 200 -62 112 202 -38 minecraft:air' | Out-Null
+	Rc ("gamemode survival " + $nickA) | Out-Null
+	Rc ("gamemode spectator " + $nickB) | Out-Null
+	Rc ("tp " + $nickA + " 100.5 200.0 -50.0") | Out-Null
+	Rc ("tp " + $nickB + " 100.5 202.0 -47.0") | Out-Null
+	Start-Sleep -Milliseconds 600
+	Rc 'tick freeze' | Out-Null
+	Start-Sleep -Milliseconds 300
+	Rc ('clear ' + $nickA) | Out-Null
+	$null = Rc (New-S48ItemSummon 100.5 200.0 -50.0 0.0 0.0 0.0 'minecraft:stone' 0)
+	Start-Sleep -Milliseconds 200
+	$invA = Rc ('data get entity ' + $nickA + ' Inventory')
+	$invB = Rc ('data get entity ' + $nickB + ' Inventory')
+	$itemCount = Rc 'execute if entity @e[type=item,tag=s48]'
+	Write-Host ('S48pickup2 A inventory: ' + $invA)
+	Write-Host ('S48pickup2 B inventory: ' + $invB)
+	Write-Host ('S48pickup2 items left: ' + $itemCount)
+	$document = [PSCustomObject]@{
+		generated = (Get-Date).ToString('o')
+		scenario  = 's48pickup2'
+		inventoryA = $invA
+		inventoryB = $invB
+		itemCount = $itemCount
+	}
+	$null = Write-S40Artifact 's48pickup2' $document
+	Add-Info $Result 'S48pickup2 artifact' (Join-Path $traceDir 's48pickup2-samples.json')
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's48p2-a-off' 'disconnect')
+	$null = Invoke-TestCmd $portB (New-SessionCmd 's48p2-b-off' 'disconnect')
+	Start-Sleep -Seconds 2
+}
+
 # S47b (step 47b-д): CLONE and QUICK_CRAFT with the client state id read first.
 function Invoke-S47b {
 	param($Cfg, $Result)
@@ -9294,6 +9555,9 @@ try {
 			's48throw-all' { Invoke-S48throw $cfg $result 'all' }
 			's48throw-move' { Invoke-S48throw $cfg $result 'move' }
 			's48throw-death' { Invoke-S48throw $cfg $result 'death' }
+			's48pickup' { Invoke-S48pickup $cfg $result }
+			's48quickcraft' { Invoke-S48quickcraft $cfg $result }
+			's48pickup2' { Invoke-S48pickup2 $cfg $result }
 
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}
