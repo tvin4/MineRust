@@ -1,0 +1,9 @@
+{
+  "id": "s48merge",
+  "title": "S48merge vanilla item merge threshold, stack limits and Age 6000",
+  "playerA": "MergeA",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "tags": ["item"],
+  "notes": "Step 48c. Vanilla-only, spectator, tick frozen and stepped one tick at a time with gametime confirmation. Merge threshold at distances 0.8/0.85/0.9/0.95/1.0 (3 repeats, up to 60 ticks); stack-size limits by summoning two stacks at one point (stone 40+40, ender pearl 10+10, water bucket 1+1, 60 ticks, final Item components); lifetime boundary at Age 5995 and 5990 with the per-tick entity count."
+}

@@ -371,7 +371,7 @@ try {
 			New-Item -ItemType Directory -Path $vanillaRun -Force | Out-Null
 			Invoke-Step 'survival vanilla traces s30-s35' 'powershell' @(
 				'-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner,
-				'-Target', 'vanilla', '-Scenarios', 's30,s31,s32,s33,s34,s35,s46a,s46d,s47a,s47b,s47drop,s48phys,s48water,s48collide,s48throw-q,s48throw-all,s48throw-move,s48throw-death,s48pickup,s48quickcraft,s48pickup2',
+				'-Target', 'vanilla', '-Scenarios', 's30,s31,s32,s33,s34,s35,s46a,s46d,s47a,s47b,s47drop,s48phys,s48water,s48collide,s48throw-q,s48throw-all,s48throw-move,s48throw-death,s48pickup,s48quickcraft,s48pickup2,s48merge',
 				'-RunDir', $vanillaRun) | Out-Null
 		}
 		$known = @(Get-ScenarioObjects -ScenarioDir (Join-Path $here 'scenarios') |

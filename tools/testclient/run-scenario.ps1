@@ -1028,12 +1028,13 @@ function ConvertFrom-EntityDump {
 # Summon command for one item entity with an exact double Motion and a
 # PickupDelay (32767 for physics probes that must never be picked up).
 function New-S48ItemSummon {
-	param([double]$X, [double]$Y, [double]$Z, [double]$Mx, [double]$My, [double]$Mz, [string]$Item = 'minecraft:stone', [int]$PickupDelay = 32767, [int]$Count = 1)
+	param([double]$X, [double]$Y, [double]$Z, [double]$Mx, [double]$My, [double]$Mz, [string]$Item = 'minecraft:stone', [int]$PickupDelay = 32767, [int]$Count = 1, [int]$Age = 0)
 	$inv = [Globalization.CultureInfo]::InvariantCulture
-	return ('summon minecraft:item {0} {1} {2} {{Item:{{id:"{3}",count:{8}}},Motion:[{4}d,{5}d,{6}d],PickupDelay:{7}s,Tags:["s48"]}}' -f
+	return ('summon minecraft:item {0} {1} {2} {{Item:{{id:"{3}",count:{8}}},Motion:[{4}d,{5}d,{6}d],PickupDelay:{7}s,Age:{9}s,Tags:["s48"]}}' -f
 		([string]::Format($inv, '{0}', $X)), ([string]::Format($inv, '{0}', $Y)), ([string]::Format($inv, '{0}', $Z)),
 		$Item, ([string]::Format($inv, '{0}', $Mx)), ([string]::Format($inv, '{0}', $My)), ([string]::Format($inv, '{0}', $Mz)),
-		([string]::Format($inv, '{0}', $PickupDelay)), ([string]::Format($inv, '{0}', $Count)))
+		([string]::Format($inv, '{0}', $PickupDelay)), ([string]::Format($inv, '{0}', $Count)),
+		([string]::Format($inv, '{0}', $Age)))
 }
 
 # Launches one test client and waits for its fresh join line in the log,
@@ -8836,6 +8837,118 @@ function Invoke-S48pickup2 {
 	Start-Sleep -Seconds 2
 }
 
+# S48merge (step 48c): merge threshold 0.8..1.0 (3 repeats, tick by tick to
+# 60), stack-size limits 64/16/1 and the Age 6000 lifetime boundary.
+function Invoke-S48merge {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Info $Result 'S48merge: vanilla-only data collection' 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$null = Start-Client $nickA $portA (Get-Date)
+	Start-Sleep -Milliseconds $settle
+	function Rc([string]$c) { Send-StandRcon $c }
+	function ItemCount { if ((Rc 'execute if entity @e[type=item,tag=s48]') -match 'Count:\s*(\d+)') { [int]$Matches[1] } else { 0 } }
+	function ItemStacks { return (Rc 'execute as @e[type=item,tag=s48] run data get entity @s Item') }
+	Connect-StandRcon
+	try {
+		Rc 'gamerule spawn_mobs false' | Out-Null
+		Rc 'gamerule random_tick_speed 0' | Out-Null
+		Rc 'difficulty peaceful' | Out-Null
+		Rc ("gamemode spectator " + $nickA) | Out-Null
+		Rc ("tp " + $nickA + " 100 203 -50") | Out-Null
+		Rc 'forceload add 88 -62 112 -38' | Out-Null
+		Start-Sleep -Milliseconds 900
+		Rc 'kill @e[type=item,tag=s48]' | Out-Null
+		Rc 'fill 88 198 -62 112 198 -38 minecraft:bedrock' | Out-Null
+		Rc 'fill 88 199 -62 112 199 -38 minecraft:stone' | Out-Null
+		Rc 'fill 88 200 -62 112 202 -38 minecraft:air' | Out-Null
+		Rc 'tick freeze' | Out-Null
+		Start-Sleep -Milliseconds 300
+		$rows = New-Object System.Collections.ArrayList
+
+		# Merge threshold: distance d between two 1-stone items, 3 repeats.
+		foreach ($d in @(0.8, 0.85, 0.9, 0.95, 1.0)) {
+			$merges = @()
+			foreach ($rep in 1..3) {
+				Rc 'kill @e[type=item,tag=s48]' | Out-Null
+				Start-Sleep -Milliseconds 80
+				$null = Rc (New-S48ItemSummon 100.0 200.0 -49.0 0.0 0.0 0.0 'minecraft:stone' 0 1)
+				$null = Rc (New-S48ItemSummon (100.0 + $d) 200.0 -49.0 0.0 0.0 0.0 'minecraft:stone' 0 1)
+				$mergeStep = 0
+				for ($s = 1; $s -le 60; $s++) {
+					Step-StandTick
+					if ((ItemCount) -le 1) { $mergeStep = $s; break }
+				}
+				$merges += $mergeStep
+			}
+			$rows.Add([PSCustomObject]@{ series = 'threshold'; d = $d; mergeAt = ($merges -join '/') }) | Out-Null
+			Write-Host ("S48merge d={0} mergeAt={1}" -f $d, ($merges -join '/'))
+		}
+
+		# PickupDelay blocks merging; sweep it at d=0.5 (2 repeats, up to 120 ticks).
+		foreach ($pd in @(0, 5, 10, 20, 39, 40, 41)) {
+			$merges = @()
+			foreach ($rep in 1..2) {
+				Rc 'kill @e[type=item,tag=s48]' | Out-Null
+				Start-Sleep -Milliseconds 80
+				$null = Rc (New-S48ItemSummon 100.0 200.0 -49.0 0.0 0.0 0.0 'minecraft:stone' $pd 1)
+				$null = Rc (New-S48ItemSummon 100.5 200.0 -49.0 0.0 0.0 0.0 'minecraft:stone' $pd 1)
+				$mergeStep = 0
+				for ($s = 1; $s -le 120; $s++) {
+					Step-StandTick
+					if ((ItemCount) -le 1) { $mergeStep = $s; break }
+				}
+				$merges += $mergeStep
+			}
+			$rows.Add([PSCustomObject]@{ series = 'pickupDelay'; pd = $pd; mergeAt = ($merges -join '/') }) | Out-Null
+			Write-Host ("S48merge pd={0} mergeAt={1}" -f $pd, ($merges -join '/'))
+		}
+
+		# Stack-size limits: two stacks at the same point, 60 ticks.
+		foreach ($case in @(@('stone', 'minecraft:stone', 40, 40), @('pearl', 'minecraft:ender_pearl', 10, 10), @('bucket', 'minecraft:water_bucket', 1, 1))) {
+			Rc 'kill @e[type=item,tag=s48]' | Out-Null
+			Start-Sleep -Milliseconds 80
+			$null = Rc (New-S48ItemSummon 100.0 200.0 -49.0 0.0 0.0 0.0 $case[1] 0 $case[2])
+			$null = Rc (New-S48ItemSummon 100.0 200.0 -49.0 0.0 0.0 0.0 $case[1] 0 $case[3])
+			for ($s = 1; $s -le 60; $s++) { Step-StandTick }
+			$rows.Add([PSCustomObject]@{ series = 'limit'; name = $case[0]; in1 = $case[2]; in2 = $case[3]; count = (ItemCount); stacks = (ItemStacks) }) | Out-Null
+			Write-Host ("S48merge limit {0}: {1} item(s) {2}" -f $case[0], (ItemCount), (ItemStacks))
+		}
+
+		# Lifetime boundary: Age 5995 and 5990, ten ticks.
+		foreach ($age in @(5995, 5990)) {
+			Rc 'kill @e[type=item,tag=s48]' | Out-Null
+			Start-Sleep -Milliseconds 80
+			$null = Rc (New-S48ItemSummon 100.0 200.0 -49.0 0.0 0.0 0.0 'minecraft:stone' 0 1 $age)
+			$seen = @()
+			for ($s = 1; $s -le 10; $s++) {
+				Step-StandTick
+				$seen += (ItemCount)
+			}
+			$rows.Add([PSCustomObject]@{ series = 'lifetime'; startAge = $age; counts = ($seen -join ',') }) | Out-Null
+			Write-Host ("S48merge lifetime age={0}: counts={1}" -f $age, ($seen -join ','))
+		}
+
+		Rc 'tick unfreeze' | Out-Null
+		Rc 'kill @e[type=item,tag=s48]' | Out-Null
+		$document = [PSCustomObject]@{
+			generated = (Get-Date).ToString('o')
+			scenario  = 's48merge'
+			rows      = $rows
+		}
+		$null = Write-S40Artifact 's48merge' $document
+		Add-Info $Result 'S48merge artifact' (Join-Path $traceDir 's48merge-samples.json')
+		$null = Invoke-TestCmd $portA (New-SessionCmd 's48merge-off' 'disconnect')
+		Start-Sleep -Seconds 2
+	} finally {
+		Close-StandRcon
+	}
+}
+
 # S47b (step 47b-д): CLONE and QUICK_CRAFT with the client state id read first.
 function Invoke-S47b {
 	param($Cfg, $Result)
@@ -9558,6 +9671,7 @@ try {
 			's48pickup' { Invoke-S48pickup $cfg $result }
 			's48quickcraft' { Invoke-S48quickcraft $cfg $result }
 			's48pickup2' { Invoke-S48pickup2 $cfg $result }
+			's48merge' { Invoke-S48merge $cfg $result }
 
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}
