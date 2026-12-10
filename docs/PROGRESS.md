@@ -3,7 +3,7 @@
 Полный план: `ARCHITECTURE.md` (раздел 8 — этапы M0–M10).
 Правила для агента: `AGENTS.md`.
 
-**Текущий этап: Шаг 39 (6.12.2026) — страница GitHub (README, About/темы), аудит файлов и истории, гигиена репозитория.** 39a: аудит `git ls-files`/истории — нет отслеживаемых бинарников, данных Mojang или локальных конфигов; крупнейший файл 430 КБ; секретов не найдено; в истории только `graphify-out/` (~23 МБ), **решено не чистить** (`docs/REPO-AUDIT.md`). 39b: `tools/check-repo-hygiene.ps1` + тест + allowlist, подключён к `run-all -Quick/-Full` и CI. 39c: README переписан (EN) и добавлен `README.ru.md`. 39d: LICENSE MIT совпадает с Cargo.toml; крейты `publish = false`. 39e: About и темы выставлены через `gh`. 39f: ссылки README проверены, чистый клон собирается `cargo build --release --offline`. 39-доп: `PROGRESS.md` разделён (архив шагов 1–36), личные пути убраны (`$env:MINERUST_DATA`/`$env:APPDATA`), Dependabot включён, CI зелёный. Подробности — раздел «Шаг 39» ниже.
+**Текущий этап: Шаг 49 (10.12.2026) — данные предмета, громкость клиентов, ChunkStore stats, документы.**
 
 ## Архив (шаги 1–36)
 
@@ -695,3 +695,16 @@ sentinel: такие предметы не сливаются (d=0.8/0.85 за 6
 1 item (PD 40, Motion ≈(0,0,0.085)). `s49soul`: x=0.5 → 0.392 = 0.4·0.98 (модель 0.6·0.4
 отвергнута). id после kill не переиспользуется (588..607). Не снято: подбор после
 смерти и id после рестарта (нужен клиент/респавн-цикл). Таблица 7.11.
+
+**49d — ChunkStore stats и perf-baseline (сделано).** Сервер раз в 10 с пишет
+`chunkstore stats chunks=<n> bytes=<n> dirty=<n> sections=<n>` (атомарные счётчики,
+обновляются при публикации снапшота; dirty читается раз в 10 с). Проверено на s1:
+`chunks=4481 bytes=960289856 dirty=0 sections=107544`. `run-all` кладёт последнюю строку
+в `summary-all.json` (`chunkstore`). `run-scenario` пишет `perf-baseline.json` на сценарий:
+RSS start/end/peak, CPU, tick p50/p99/max, late_ticks, второе подключение, `.mrchunk` size;
+только запись. Пример s1: RSS 356.6→359.8 МБ, CPU 0.42 %, p50 0.011 / p99 0.175 /
+max 8.833 мс, late_ticks=81.
+
+**49e — документы (сделано).** DECISIONS (физика/слияние/id), SURVIVAL-PLAN (параметры
+и требование оптимизации), MECHANICS (модель), SIMULATION-DESIGN (детерминизм id),
+HANDOFF/PROGRESS, problems (49b).
