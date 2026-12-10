@@ -21,6 +21,7 @@ mod entities;
 mod entity_ids;
 mod grid;
 mod inventory;
+mod item_entity;
 mod messages;
 mod metrics;
 mod movement;
@@ -73,6 +74,7 @@ pub use entities::{
 pub use entity_ids::EntityIdAllocator;
 pub use grid::{chunk_of_position, RegionGrid, CHUNK_SIZE};
 pub use inventory::{ClickOutcome, Inventory};
+pub use item_entity::{ItemEntity, ITEM_STACK_METADATA_INDEX, ITEM_STACK_METADATA_TYPE};
 pub use messages::{
     BlockAction, BlockPlacement, KickFlag, KickReason, MoveKind, MoveSlot, MoveState,
     PlayerConnection, PlayerId, PlayerJoin, ServerMessage, ToGame,
