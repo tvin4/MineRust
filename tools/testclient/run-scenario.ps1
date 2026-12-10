@@ -7803,7 +7803,7 @@ function Invoke-S46a {
 	# Clean the world: the only entities left are the ones this probe spawns.
 	Rc 'kill @e[type=!player]' | Out-Null
 	Start-Sleep -Milliseconds 900
-	Rc 'kill @e[type=item]' | Out-Null
+	Rc 'kill @e[type=item,x=99,y=199,z=-51,dx=3,dy=5,dz=3]' | Out-Null
 	Start-Sleep -Milliseconds 300
 
 	# (ж)+(з): three plain summons issued back to back, then one with Motion.
@@ -9383,6 +9383,76 @@ function Invoke-S50vec {
 	} finally { Close-StandRcon }
 }
 
+# S51drop (step 51a2): exact Pos/UUID of the item spawned by breaking a block.
+# Vanilla-only, survival, diamond pickaxe. Twenty reps of the same stone block
+# at (100,200,-50); each rep records the item Pos, Motion, PickupDelay, Age and
+# UUID from /data get. The UUID rule (random vs deterministic) is read from the
+# row-to-row comparison.
+function Invoke-S51drop {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Info $Result 'S51drop: vanilla-only data collection' 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$null = Start-Client $nickA $portA (Get-Date)
+	Start-Sleep -Milliseconds $settle
+	function Rc([string]$c) { Send-StandRcon $c }
+	function ItemCount { if ((Rc 'execute if entity @e[type=item,tag=s51]') -match 'Count:\s*(\d+)') { [int]$Matches[1] } else { -1 } }
+	Connect-StandRcon
+	try {
+		Rc 'gamerule spawn_mobs false' | Out-Null
+		Rc 'gamerule random_tick_speed 0' | Out-Null
+		Rc 'difficulty peaceful' | Out-Null
+		Rc ("gamemode survival " + $nickA) | Out-Null
+		Rc 'forceload add 88 -62 112 -38' | Out-Null
+		Start-Sleep -Milliseconds 1000
+		Rc 'kill @e[type=!player]' | Out-Null
+		Rc 'fill 88 198 -62 112 198 -38 minecraft:bedrock' | Out-Null
+		Rc 'fill 88 199 -62 112 199 -38 minecraft:stone' | Out-Null
+		Rc 'fill 88 200 -62 112 202 -38 minecraft:air' | Out-Null
+		Rc ("clear " + $nickA) | Out-Null
+		Rc ("give " + $nickA + " minecraft:diamond_pickaxe 1") | Out-Null
+		Start-Sleep -Milliseconds 700
+		$rows = New-Object System.Collections.ArrayList
+		for ($rep = 1; $rep -le 20; $rep++) {
+			Rc 'kill @e[type=item,x=99,y=199,z=-51,dx=3,dy=5,dz=3]' | Out-Null
+			Rc 'kill @e[type=item]' | Out-Null
+			Rc 'setblock 100 200 -50 minecraft:stone' | Out-Null
+			Rc ([string]::Format([Globalization.CultureInfo]::InvariantCulture, "tp {0} 100.5 201.0 -49.5 0 90", $nickA)) | Out-Null
+			Start-Sleep -Milliseconds 300
+			$null = Invoke-TestCmd $portA (New-KeyCmd ("s51-hb-{0}" -f $rep) 'hotbar1' 'tap')
+			Start-Sleep -Milliseconds 120
+			$null = Invoke-TestCmd $portA (New-KeyCmd ("s51-on-{0}" -f $rep) 'attack' 'down')
+			$items = @()
+			for ($t = 0; $t -lt 30; $t++) {
+				Start-Sleep -Milliseconds 40
+				$items = @(ConvertFrom-EntityDump (Rc 'execute as @e[type=item,x=99,y=199,z=-51,dx=3,dy=5,dz=3] run data get entity @s'))
+				if ($items.Count -ge 1) { break }
+			}
+			$null = Invoke-TestCmd $portA (New-KeyCmd ("s51-off-{0}" -f $rep) 'attack' 'up')
+			$broken = ((Rc 'execute if block 100 200 -50 minecraft:air') -match 'Test passed')
+			$e = if ($items.Count) { $items[0] } else { $null }
+			$rows.Add([PSCustomObject]@{
+					rep = $rep; broken = $broken
+					block = @(100, 200, -50)
+					x = if ($e) { $e.pos[0] } else { 0 }; y = if ($e) { $e.pos[1] } else { 0 }; z = if ($e) { $e.pos[2] } else { 0 }
+					mx = if ($e) { $e.motion[0] } else { 0 }; my = if ($e) { $e.motion[1] } else { 0 }; mz = if ($e) { $e.motion[2] } else { 0 }
+					age = if ($e) { $e.age } else { -1 }; pickupDelay = if ($e) { $e.pickupDelay } else { -1 }
+					uuid = if ($e) { $e.uuid } else { '' }
+				}) | Out-Null
+			Start-Sleep -Milliseconds 200
+		}
+		$document = [PSCustomObject]@{ generated = (Get-Date).ToString('o'); scenario = 's51drop'; rows = $rows }
+		$null = Write-S40Artifact 's51drop' $document
+		Add-Info $Result 'S51drop artifact' (Join-Path $traceDir 's51drop-samples.json')
+		$null = Invoke-TestCmd $portA (New-SessionCmd 's51drop-off' 'disconnect')
+		Start-Sleep -Seconds 2
+	} finally { Close-StandRcon }
+}
+
 # S47b (step 47b-д): CLONE and QUICK_CRAFT with the client state id read first.
 function Invoke-S47b {
 	param($Cfg, $Result)
@@ -10195,6 +10265,7 @@ try {
 			's49soul' { Invoke-S49soul $cfg $result }
 			's49window' { Invoke-S49window $cfg $result }
 			's50vec' { Invoke-S50vec $cfg $result }
+			's51drop' { Invoke-S51drop $cfg $result }
 
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}

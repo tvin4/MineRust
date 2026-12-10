@@ -1,0 +1,9 @@
+{
+  "id": "s51drop",
+  "title": "S51drop vanilla block-break drop Pos and UUID",
+  "playerA": "Drop51A",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "tags": ["item"],
+  "notes": "Step 51a2. Vanilla-only, survival, diamond pickaxe. Twenty reps break the same stone block at (100,200,-50) from (100.5,201,-49.5) pitch 90; each row records the item Pos/Motion/PickupDelay/Age/UUID from /data get and whether the block broke. Used for the exact spawn offset and the UUID rule."
+}
