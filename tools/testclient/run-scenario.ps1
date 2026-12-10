@@ -9421,7 +9421,7 @@ function Invoke-S51drop {
 			Rc 'kill @e[type=item,x=99,y=199,z=-51,dx=3,dy=5,dz=3]' | Out-Null
 			Rc 'kill @e[type=item]' | Out-Null
 			Rc 'setblock 100 200 -50 minecraft:stone' | Out-Null
-			Rc ([string]::Format([Globalization.CultureInfo]::InvariantCulture, "tp {0} 100.5 201.0 -49.5 0 90", $nickA)) | Out-Null
+			Rc ([string]::Format([Globalization.CultureInfo]::InvariantCulture, "tp {0} 100.5 201.0 -47.5 180 15", $nickA)) | Out-Null
 			Start-Sleep -Milliseconds 300
 			$null = Invoke-TestCmd $portA (New-KeyCmd ("s51-hb-{0}" -f $rep) 'hotbar1' 'tap')
 			Start-Sleep -Milliseconds 120
