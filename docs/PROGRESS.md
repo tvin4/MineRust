@@ -708,3 +708,10 @@ max 8.833 мс, late_ticks=81.
 **49e — документы (сделано).** DECISIONS (физика/слияние/id), SURVIVAL-PLAN (параметры
 и требование оптимизации), MECHANICS (модель), SIMULATION-DESIGN (детерминизм id),
 HANDOFF/PROGRESS, problems (49b).
+
+**49f — диск (сделано).** `cleanup-data.ps1 -Report` + `-Apply -Class A`:
+освобождено 2 480 МБ (`target\debug`, mod build, логи клиентов). Класс B:
+0 удаляемых, 61 оставлен (все по ссылкам/run-all); топ-15 файлов показан
+(`step48a-death3` 669 МБ, `step48a-throw3` 661, `step48a-death2` 654, …).
+Итог: **repo 1 423 МБ, data 17 745 МБ, свободно 162.5 ГБ**; журнал
+`cleanup-20261210-191519.log`.
