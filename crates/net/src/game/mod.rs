@@ -18,6 +18,7 @@ pub mod clock;
 pub(crate) mod commands;
 mod dig;
 mod entities;
+mod entity_ids;
 mod grid;
 mod inventory;
 mod messages;
@@ -69,6 +70,7 @@ pub use entities::{
     StreamEntities, BLOCKS_PER_CHUNK, CRAWLING_HEIGHT, CROUCHING_HEIGHT, PLAYER_ENTITY_TYPE,
     STANDING_HEIGHT,
 };
+pub use entity_ids::EntityIdAllocator;
 pub use grid::{chunk_of_position, RegionGrid, CHUNK_SIZE};
 pub use inventory::{ClickOutcome, Inventory};
 pub use messages::{
