@@ -8491,15 +8491,16 @@ function Invoke-S48throw {
 			$posBefore = Rc ("data get entity " + $nickA + " Pos")
 			$rotBefore = Rc ("data get entity " + $nickA + " Rotation")
 			$moveStart = ''
-			$frozen = ($Kind -eq 'q' -or $Kind -eq 'all')
-			if ($frozen) { Rc 'tick freeze' | Out-Null; Start-Sleep -Milliseconds 200 }
+			$frozen = $false
 			$drop = $null
 			switch ($Kind) {
 				'q' {
+					Rc 'tick freeze' | Out-Null; Start-Sleep -Milliseconds 200; $frozen = $true
 					$drop = Invoke-TestCmd $portA (New-DropCmd ("s48t-q-{0}" -f $rep) $false)
 					Start-Sleep -Milliseconds 150
 				}
 				'all' {
+					Rc 'tick freeze' | Out-Null; Start-Sleep -Milliseconds 200; $frozen = $true
 					$drop = Invoke-TestCmd $portA (New-DropCmd ("s48t-all-{0}" -f $rep) $true)
 					Start-Sleep -Milliseconds 150
 				}
@@ -8507,21 +8508,25 @@ function Invoke-S48throw {
 					$moveStart = Rc ("data get entity " + $nickA + " Pos")
 					$null = Invoke-TestCmd $portA (New-KeyCmd ("s48t-move-on-{0}" -f $rep) 'up' 'down')
 					Start-Sleep -Milliseconds 500
+					Rc 'tick freeze' | Out-Null; Start-Sleep -Milliseconds 120; $frozen = $true
 					$drop = Invoke-TestCmd $portA (New-DropCmd ("s48t-move-{0}" -f $rep) $false)
 					Start-Sleep -Milliseconds 100
 					$null = Invoke-TestCmd $portA (New-KeyCmd ("s48t-move-off-{0}" -f $rep) 'up' 'up')
 					Start-Sleep -Milliseconds 150
 				}
 				'death' {
+					Rc 'tick freeze' | Out-Null
+					Start-Sleep -Milliseconds 200
+					$frozen = $true
 					Rc ("kill " + $nickA) | Out-Null
-					Start-Sleep -Milliseconds 600
+					Step-StandTick
 				}
 				default { throw "unknown s48throw kind: $Kind" }
 			}
 			$found = $false
 			$count = 0
 			for ($t = 0; $t -lt 40; $t++) {
-				Start-Sleep -Milliseconds 30
+				Start-Sleep -Milliseconds 10
 				$count = ItemCount
 				if ($count -ge 1) { $found = $true; break }
 			}
@@ -8529,11 +8534,13 @@ function Invoke-S48throw {
 			$items = @(ConvertFrom-EntityDump (Rc 'execute as @e[type=item,x=88,y=199,z=-62,dx=24,dy=6,dz=24] run data get entity @s'))
 			if ($frozen) { Rc 'tick unfreeze' | Out-Null; Start-Sleep -Milliseconds 200 }
 			$itemsJson = @($items | ForEach-Object {
+					$stackCount = if ($_.snbt -match 'count:\s*(\d+)') { [int]$Matches[1] } else { -1 }
 					[PSCustomObject]@{
 						x = $_.pos[0]; y = $_.pos[1]; z = $_.pos[2]
 						mx = $_.motion[0]; my = $_.motion[1]; mz = $_.motion[2]
 						onGround = $_.onGround; age = $_.age
 						pickupDelay = $_.pickupDelay; uuid = $_.uuid
+						itemCount = $stackCount
 					}
 				})
 			$dropItem = if ($drop) { $drop.result.item } else { '' }
