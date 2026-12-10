@@ -1,0 +1,9 @@
+{
+  "id": "s48throw-all",
+  "title": "S48throw-all vanilla Ctrl+Q drop spawn data",
+  "playerA": "ThrowAA",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "tags": ["item"],
+  "notes": "Step 48a-4b. Vanilla-only, survival, a full stack of 64 stone. The client sends the real player_action DROP_ALL_ITEMS via MultiPlayerGameMode.dropItem(all=true) (Ctrl+Q); twenty repeats, same per-tick-entity fields and player state as s48throw-q."
+}

@@ -1,0 +1,9 @@
+{
+  "id": "s48water",
+  "title": "S48water vanilla item physics in water per tick",
+  "playerA": "WaterA",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "tags": ["item"],
+  "notes": "Step 48a-2. Vanilla-only, tick frozen and stepped one tick at a time. A walled basin three water blocks deep (source blocks at y=200..202, surface at y=203). Twenty lanes per series: horizontal x=1.0 at y=200.5, at rest at y=200.5, and a downward y=-0.5 start at y=202.0; Pos/Motion/OnGround/Age read after every step (30-40 ticks)."
+}

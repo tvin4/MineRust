@@ -1,0 +1,9 @@
+{
+  "id": "s48throw-move",
+  "title": "S48throw-move vanilla drop while walking",
+  "playerA": "ThrowMA",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "tags": ["item"],
+  "notes": "Step 48a-4c. Vanilla-only, survival. The client holds the up key (real KeyMapping path) for 500 ms and drops the held stack mid-walk (Q path); twenty repeats. Records player Pos before the walk, at the drop and after it, plus the item Pos/Motion/PickupDelay/Age."
+}

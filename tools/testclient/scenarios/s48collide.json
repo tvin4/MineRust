@@ -1,0 +1,9 @@
+{
+  "id": "s48collide",
+  "title": "S48collide vanilla item collisions per tick",
+  "playerA": "CollideA",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "tags": ["item"],
+  "notes": "Step 48a-3. Vanilla-only, tick frozen and stepped one tick at a time. Twenty lanes per series, exact Pos/Motion/OnGround from /data get after every step: a wall at x=101 with the item moving +x, a ceiling at y=201 with the item moving +y, a corner (walls at x=101 and z=lane+1) with a diagonal start, and a one-block gap between x=100 and x=102."
+}

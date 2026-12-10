@@ -1,0 +1,9 @@
+{
+  "id": "s48phys",
+  "title": "S48phys vanilla item physics on the ground per tick",
+  "playerA": "PhysA",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "tags": ["item"],
+  "notes": "Step 48a-1. Vanilla-only. A spectator stays out of pickup range; the tick is frozen and stepped one tick at a time. Twenty lanes per series, exact Pos/Motion/OnGround/Age from `execute as @e[type=item] run data get entity @s` after every step. Series: horizontal friction at x=1.0 on grass, stone, ice, blue ice and soul sand (20 ticks), the same at x=0.2 on stone, a short fall from y=200.5 (30 ticks), and the stop threshold at x=0.01 and x=0.003."
+}

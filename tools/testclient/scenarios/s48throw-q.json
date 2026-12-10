@@ -1,0 +1,9 @@
+{
+  "id": "s48throw-q",
+  "title": "S48throw-q vanilla Q drop spawn data",
+  "playerA": "ThrowQA",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "tags": ["item"],
+  "notes": "Step 48a-4a. Vanilla-only, survival. The client sends the real player_action DROP_ITEM via MultiPlayerGameMode.dropItem (Q); twenty repeats. Each repeat records the player Pos/Rotation before the drop, the mod's reported item/count, and every item entity's exact Pos/Motion/OnGround/Age/PickupDelay from /data get."
+}

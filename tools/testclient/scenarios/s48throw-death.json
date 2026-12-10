@@ -1,0 +1,9 @@
+{
+  "id": "s48throw-death",
+  "title": "S48throw-death vanilla death item drops",
+  "playerA": "ThrowDA",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "tags": ["item"],
+  "notes": "Step 48a-4d. Vanilla-only, survival, keep_inventory=false. /kill takes the player with one full stack of stone in the hotbar; the dropped item entities are read (Pos/Motion/PickupDelay/Age/UUID), then the mod respawn command (LocalPlayer.respawn, the death-screen button path) brings the player back. Twenty repeats."
+}
