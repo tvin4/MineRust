@@ -1,5 +1,8 @@
 # AGENTS.md — правила для ИИ-агента (opencode)
 
+Стоячие правила и формат отчёта: `docs/WORKFLOW.md`. Список работ:
+`docs/BACKLOG.md`.
+
 Проект: многопоточный Minecraft: Java Edition 26.3 на Rust (сервер + клиент + лаунчер).
 Рабочее название: <PROJECT_NAME>. Полный план: `ARCHITECTURE.md`. Прогресс: `docs/PROGRESS.md`.
 

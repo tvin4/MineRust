@@ -813,3 +813,5 @@ simulationDistance и т. д.), и вызывается при каждом за
 
 **Prism-экземпляры владельца не трогаются**: модуль пишет только в
 `%MINERUST_DATA%\clients\<nick>\options.txt`.
+
+Стоячие правила и формат отчёта: docs/WORKFLOW.md; список работ: docs/BACKLOG.md.
