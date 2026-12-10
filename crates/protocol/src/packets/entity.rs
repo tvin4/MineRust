@@ -18,21 +18,17 @@ use crate::codec::{CodecError, PacketReader, PacketWriter, Uuid};
 /// UUID, `VarInt` entity type, three `f64` coordinates, the velocity vector,
 /// `u8 pitch`, `u8 yaw`, `u8 head yaw`, `VarInt data`.
 ///
-/// The velocity is **optional in width**: a zero vector is one `0x00` byte, a
-/// non-zero vector is three big-endian `i16` (the same representation
-/// `set_entity_motion` uses for the same entity; confirmed for ids 26/23/49/37
-/// in the s30 trace). That is why the zero-velocity payloads are 5 tail bytes
+/// The velocity is an [`LpVec3`](crate::encode_lp_vec3) (step 50a): a zero
+/// vector is one `0x00` byte, otherwise six bytes plus an optional `VarInt`
+/// continuation. That is why the zero-velocity payloads are 5 tail bytes
 /// (`00`, three angles, `00`) while moving item spawns are 10.
 ///
 /// The angle order is verified by the S1b player spawn, whose pitch/yaw match
 /// the observer's `observe` reading (`00 40 45 45 00` with zero velocity:
 /// pitch 0x40 = 90 deg, yaw 0x45 = 97.03 deg, head 0x45, data 0).
 ///
-/// SOURCE: S1/S1b player spawns and s30/s33 item spawns. The zero/non-zero
-/// width rule is inferred from the two lengths; a non-zero vector whose first
-/// byte is `0x00` was not recorded, so that corner is `unverified` and the
-/// decoder prefers the zero form when both parse (documented, no guess beyond
-/// the records).
+/// SOURCE: S1/S1b player spawns, s30/s33 item spawns and the s50vec sweep
+/// (25 samples, zero threshold and continuation).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AddEntity {
     /// Entity id assigned by the server for this connection.
@@ -47,9 +43,8 @@ pub struct AddEntity {
     pub y: f64,
     /// Z coordinate.
     pub z: f64,
-    /// Velocity vector: zero is one `0x00` byte on the wire, otherwise three
-    /// big-endian `i16` (the `set_entity_motion` representation).
-    pub velocity: [i16; 3],
+    /// Velocity vector in the coded doubles (see [`crate::encode_lp_vec3`]).
+    pub velocity: [f64; 3],
     /// Pitch angle byte (`u8`, 360/256 per unit).
     pub pitch: u8,
     /// Yaw angle byte (`u8`, 360/256 per unit).
@@ -70,13 +65,7 @@ impl AddEntity {
         writer.write_f64(self.x);
         writer.write_f64(self.y);
         writer.write_f64(self.z);
-        if self.velocity == [0, 0, 0] {
-            writer.write_u8(0);
-        } else {
-            for component in self.velocity {
-                writer.write_u16(component as u16);
-            }
-        }
+        writer.write_bytes(&crate::encode_lp_vec3(self.velocity));
         writer.write_u8(self.pitch);
         writer.write_u8(self.yaw);
         writer.write_u8(self.head_yaw);
@@ -117,17 +106,11 @@ impl AddEntity {
     }
 }
 
-/// Decodes the optional velocity, the three angle bytes and the trailing
-/// `VarInt data`; see [`AddEntity::decode_payload`].
-fn decode_tail(rest: &[u8]) -> Result<([i16; 3], u8, u8, u8, i32), CodecError> {
-    if let Some(decoded) = try_zero_velocity(rest) {
-        return Ok(decoded);
-    }
-    let mut tail = PacketReader::new(rest);
-    let mut velocity = [0i16; 3];
-    for component in &mut velocity {
-        *component = tail.read_u16()? as i16;
-    }
+/// Decodes the [`LpVec3`](crate::decode_lp_vec3) velocity, the three angle
+/// bytes and the trailing `VarInt data`; see [`AddEntity::decode_payload`].
+fn decode_tail(rest: &[u8]) -> Result<([f64; 3], u8, u8, u8, i32), CodecError> {
+    let (velocity, consumed) = crate::decode_lp_vec3_slice(rest)?;
+    let mut tail = PacketReader::new(&rest[consumed..]);
     let pitch = tail.read_u8()?;
     let yaw = tail.read_u8()?;
     let head_yaw = tail.read_u8()?;
@@ -136,23 +119,42 @@ fn decode_tail(rest: &[u8]) -> Result<([i16; 3], u8, u8, u8, i32), CodecError> {
     Ok((velocity, pitch, yaw, head_yaw, data))
 }
 
-/// Tries the zero-velocity form: `0x00`, three angles, `VarInt data`.
-fn try_zero_velocity(rest: &[u8]) -> Option<([i16; 3], u8, u8, u8, i32)> {
-    if rest.first() != Some(&0) {
-        return None;
-    }
-    let mut tail = PacketReader::new(&rest[1..]);
-    let pitch = tail.read_u8().ok()?;
-    let yaw = tail.read_u8().ok()?;
-    let head_yaw = tail.read_u8().ok()?;
-    let data = tail.read_varint().ok()?;
-    if tail.remaining() != 0 {
-        return None;
-    }
-    Some(([0, 0, 0], pitch, yaw, head_yaw, data))
+play_packet!(AddEntity, 0x01, "minecraft:add_entity");
+
+/// Set Entity Motion (clientbound, play id 103): the velocity update for one
+/// entity (step 50a).
+///
+/// Payload: `VarInt` entity id followed by an [`LpVec3`](crate::encode_lp_vec3)
+/// velocity. SOURCE: s49vec/s50vec item motion packets.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SetEntityMotion {
+    /// Entity whose velocity changes.
+    pub entity_id: i32,
+    /// New velocity in absolute units.
+    pub velocity: [f64; 3],
 }
 
-play_packet!(AddEntity, 0x01, "minecraft:add_entity");
+impl SetEntityMotion {
+    /// Encodes the payload (packet id excluded).
+    pub fn encode_payload(&self) -> Result<Vec<u8>, CodecError> {
+        let mut writer = PacketWriter::new();
+        writer.write_varint(self.entity_id);
+        writer.write_bytes(&crate::encode_lp_vec3(self.velocity));
+        Ok(writer.into_bytes())
+    }
+
+    /// Decodes the payload; the packet id must already be consumed.
+    pub fn decode_payload(reader: &mut PacketReader<'_>) -> Result<Self, CodecError> {
+        let entity_id = reader.read_varint()?;
+        let velocity = crate::decode_lp_vec3(reader)?;
+        Ok(Self {
+            entity_id,
+            velocity,
+        })
+    }
+}
+
+play_packet!(SetEntityMotion, 0x67, "minecraft:set_entity_motion");
 
 /// Remove Entities: drops entities from the client's world.
 ///
@@ -278,7 +280,7 @@ mod tests {
                 x: 96.5,
                 y: 145.0,
                 z: -31.5,
-                velocity: [0, 0, 0],
+                velocity: [0.0, 0.0, 0.0],
                 pitch: 0,
                 yaw: 0,
                 head_yaw: 0,
@@ -306,7 +308,7 @@ mod tests {
                 x: 93.30152942206422,
                 y: 126.0,
                 z: -21.75903247201455,
-                velocity: [0, 0, 0],
+                velocity: [0.0, 0.0, 0.0],
                 pitch: 0x40,
                 yaw: 0x45,
                 head_yaw: 0x45,
@@ -331,7 +333,7 @@ mod tests {
                 74.75899870745975,
                 -41.0,
                 -79.4870582402406,
-                [0i16, 0, 0],
+                [0.0, 0.0, 0.0],
                 0x69u8,
             ),
             (
@@ -341,7 +343,7 @@ mod tests {
                 147.5052567949049,
                 -1.0,
                 0.875,
-                [0i16, 0, 0],
+                [0.0, 0.0, 0.0],
                 0x70u8,
             ),
             (
@@ -351,7 +353,7 @@ mod tests {
                 147.29794407610584,
                 -1.0,
                 0.875,
-                [-1537i16, 32766, -2623],
+                [0.0, -0.039980467557834354, 0.0],
                 0xc4,
             ),
             (
@@ -361,7 +363,7 @@ mod tests {
                 154.23841586925352,
                 14.0,
                 2.4367563082824844,
-                [-1537i16, 32766, -5247],
+                [0.0, -0.08002197399743638, 0.0],
                 0xaa,
             ),
         ] {
@@ -375,7 +377,9 @@ mod tests {
             assert_eq!(packet.x, x);
             assert_eq!(packet.y, y);
             assert_eq!(packet.z, z);
-            assert_eq!(packet.velocity, velocity);
+            for (got, want) in packet.velocity.iter().zip(velocity.iter()) {
+                assert!((got - want).abs() < 1e-6, "velocity {got} vs {want}");
+            }
             assert_eq!(packet.data, 0);
             assert_eq!(packet.pitch, 0);
             assert_eq!(packet.yaw, yaw);

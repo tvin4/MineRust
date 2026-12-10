@@ -12,12 +12,15 @@
 
 mod codec;
 mod frame;
+mod lp_vec3;
 mod nbt;
 mod packet_id;
 mod packets;
 mod status;
 
 pub use packet_id::{Direction, PacketKey, ProtocolState};
+
+pub use lp_vec3::{decode_lp_vec3, decode_lp_vec3_slice, encode_lp_vec3, LP_VEC3_ZERO_SQUARED};
 
 pub use codec::{
     decode_varint, encode_varint, CodecError, PacketReader, PacketWriter, Position, Uuid,
@@ -43,9 +46,9 @@ pub use packets::{
     PlayerInfoGameMode, PlayerInfoRemove, PlayerInfoUpdate, PlayerInput, PongResponse,
     ProfileProperty, Punch, RegistryData, RegistryEntry, RegistryTag, RemoveEntities, RotateHead,
     SetCarriedItem, SetCenterChunk, SetCompression, SetCreativeModeSlot, SetDefaultSpawnPosition,
-    SetEntityData, SetHealth, SetHeldSlot, SetTime, StatusRequest, StatusResponse, StringKind,
-    SwingAnimation, SynchronizePlayerPosition, SystemChat, TagRegistry, UpdateAttributes,
-    UpdateTags, UseItemOn, BIOME_CELLS, BLOCK_CELLS, COMMANDS_TREE,
+    SetEntityData, SetEntityMotion, SetHealth, SetHeldSlot, SetTime, StatusRequest, StatusResponse,
+    StringKind, SwingAnimation, SynchronizePlayerPosition, SystemChat, TagRegistry,
+    UpdateAttributes, UpdateTags, UseItemOn, BIOME_CELLS, BLOCK_CELLS, COMMANDS_TREE,
     CONFIGURATION_CLIENTBOUND_PLUGIN_MESSAGE, CONFIGURATION_PLUGIN_MESSAGE, LIGHT_ARRAY_BYTES,
     MOVE_PLAYER_POS, MOVE_PLAYER_POS_ROT, MOVE_PLAYER_ROT, MOVE_PLAYER_STATUS_ONLY,
     PLAY_PLUGIN_MESSAGE, SELECT_KNOWN_PACKS, SELECT_KNOWN_PACKS_SERVERBOUND,

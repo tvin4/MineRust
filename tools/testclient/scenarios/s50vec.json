@@ -1,0 +1,9 @@
+{
+  "id": "s50vec",
+  "title": "S50vec independent LpVec3 samples",
+  "playerA": "LpA",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "tags": ["item"],
+  "notes": "Step 50a. Vanilla-only, spectator, frozen. 25 known Motion vectors, one item each: zero-threshold values 1e-7/1e-5/3e-5/6e-5/1e-4 and negatives, scales 0.5..3, continuation candidates 3.5/5/10/100 and negatives, mixed axes. Records exact NBT Motion at tick 0 and after one step plus the UUID; the trace keeps add_entity and set_entity_motion bytes."
+}

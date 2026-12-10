@@ -9314,6 +9314,75 @@ function Invoke-S49window {
 	}
 }
 
+# S50vec (step 50a): independent LpVec3 samples. Known Motion, spectator,
+# frozen; one item per sample. The artifact stores UUID, exact NBT Motion at
+# tick 0 and after step 1; the trace keeps add_entity/set_entity_motion bytes.
+function Invoke-S50vec {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Info $Result 'S50vec: vanilla-only data collection' 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$null = Start-Client $nickA $portA (Get-Date)
+	Start-Sleep -Milliseconds $settle
+	function Rc([string]$c) { Send-StandRcon $c }
+	function ReadItems { return ConvertFrom-EntityDump (Rc 'execute as @e[type=item,tag=s48] run data get entity @s') }
+	Connect-StandRcon
+	try {
+		Rc 'gamerule spawn_mobs false' | Out-Null
+		Rc 'gamerule random_tick_speed 0' | Out-Null
+		Rc 'difficulty peaceful' | Out-Null
+		Rc ("gamemode spectator " + $nickA) | Out-Null
+		Rc ("tp " + $nickA + " 100 203 -50") | Out-Null
+		Rc 'forceload add 88 -62 112 -38' | Out-Null
+		Start-Sleep -Milliseconds 900
+		Rc 'kill @e[type=item,tag=s48]' | Out-Null
+		Rc 'fill 88 198 -62 112 198 -38 minecraft:bedrock' | Out-Null
+		Rc 'fill 88 199 -62 112 199 -38 minecraft:stone' | Out-Null
+		Rc 'fill 88 200 -62 112 202 -38 minecraft:air' | Out-Null
+		Rc 'tick freeze' | Out-Null
+		Start-Sleep -Milliseconds 300
+		$motions = New-Object System.Collections.ArrayList
+		foreach ($m in @(
+				@(0.000032, 0.0, 0.0), @(0.00004, 0.0, 0.0), @(0.00005, 0.0, 0.0),
+				@(20.0, 0.0, 0.0), @(-20.0, 0.0, 0.0), @(30.0, 0.0, 0.0),
+				@(0.00001, 0.0, 0.0), @(0.00003, 0.0, 0.0), @(0.00006, 0.0, 0.0), @(0.0001, 0.0, 0.0),
+				@(-0.00001, 0.0, 0.0), @(-0.00006, 0.0, 0.0),
+				@(0.5, 0.0, 0.0), @(1.0, 0.0, 0.0), @(1.5, 0.0, 0.0), @(2.0, 0.0, 0.0), @(2.5, 0.0, 0.0), @(3.0, 0.0, 0.0),
+				@(3.5, 0.0, 0.0), @(5.0, 0.0, 0.0), @(10.0, 0.0, 0.0), @(100.0, 0.0, 0.0),
+				@(-5.0, 0.0, 0.0), @(-10.0, 0.0, 0.0), @(-100.0, 0.0, 0.0),
+				@(2.0, -3.0, 0.5), @(-0.5, 0.25, -0.75), @(0.0, -10.0, 0.0), @(0.0, 0.0, 100.0),
+				@(0.999, 0.0, 0.0), @(0.0000001, 0.0, 0.0)
+			)) { $motions.Add($m) | Out-Null }
+		$rows = New-Object System.Collections.ArrayList
+		foreach ($m in $motions) {
+			Rc 'kill @e[type=item,tag=s48]' | Out-Null
+			Start-Sleep -Milliseconds 70
+			$null = Rc (New-S48ItemSummon 100.0 200.0 -50.0 $m[0] $m[1] $m[2] 'minecraft:stone' 32767 1)
+			Start-Sleep -Milliseconds 130
+			$t0 = @(ReadItems)
+			Step-StandTick
+			$t1 = @(ReadItems)
+			$rows.Add([PSCustomObject]@{
+					mx = $m[0]; my = $m[1]; mz = $m[2]
+					uuid = if ($t0.Count) { $t0[0].uuid } else { '' }
+					motion0 = if ($t0.Count) { $t0[0].motion } else { @() }
+					motion1 = if ($t1.Count) { $t1[0].motion } else { @() }
+				}) | Out-Null
+		}
+		Rc 'tick unfreeze' | Out-Null
+		Rc 'kill @e[type=item,tag=s48]' | Out-Null
+		$document = [PSCustomObject]@{ generated = (Get-Date).ToString('o'); scenario = 's50vec'; rows = $rows }
+		$null = Write-S40Artifact 's50vec' $document
+		Add-Info $Result 'S50vec artifact' (Join-Path $traceDir 's50vec-samples.json')
+		$null = Invoke-TestCmd $portA (New-SessionCmd 's50vec-off' 'disconnect')
+		Start-Sleep -Seconds 2
+	} finally { Close-StandRcon }
+}
+
 # S47b (step 47b-д): CLONE and QUICK_CRAFT with the client state id read first.
 function Invoke-S47b {
 	param($Cfg, $Result)
@@ -10125,6 +10194,7 @@ try {
 			's49fluid' { Invoke-S49fluid $cfg $result }
 			's49soul' { Invoke-S49soul $cfg $result }
 			's49window' { Invoke-S49window $cfg $result }
+			's50vec' { Invoke-S50vec $cfg $result }
 
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}

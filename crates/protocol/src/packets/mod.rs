@@ -39,7 +39,7 @@ pub use configuration::{
     CONFIGURATION_PLUGIN_MESSAGE, SELECT_KNOWN_PACKS, SELECT_KNOWN_PACKS_SERVERBOUND,
     UPDATE_ENABLED_FEATURES,
 };
-pub use entity::{AddEntity, PlayerInfoRemove, RemoveEntities, SwingAnimation};
+pub use entity::{AddEntity, PlayerInfoRemove, RemoveEntities, SetEntityMotion, SwingAnimation};
 pub use entity_meta::{
     AttributeEntry, AttributeModifier, EntityPositionSync, SetEntityData, UpdateAttributes,
 };
@@ -130,6 +130,7 @@ pub fn used_packet_keys() -> &'static [PacketKey] {
         SetHeldSlot::KEY,
         // play, clientbound entity stream (M4.5)
         AddEntity::KEY,
+        SetEntityMotion::KEY,
         RemoveEntities::KEY,
         PlayerInfoRemove::KEY,
         MoveEntityPos::KEY,

@@ -188,7 +188,7 @@ pub fn push_spawn(
         z: entity.position.z,
         // Zero: the player spawn is at rest, so the one-byte zero marker is
         // written (S1/S1b records; step 43a).
-        velocity: [0, 0, 0],
+        velocity: [0.0, 0.0, 0.0],
         // The posed-player trace (S1b) pins the angle order as pitch, yaw,
         // head yaw after the velocity marker.
         pitch: pitch_byte(entity.position.pitch) as u8,
