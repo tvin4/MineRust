@@ -1,0 +1,9 @@
+{
+  "id": "s49vec",
+  "title": "S49vec vanilla velocity wire format",
+  "playerA": "VecA",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "tags": ["item"],
+  "notes": "Step 49b. Vanilla-only, spectator, frozen. Nine known Motion vectors, three repeats each: exact NBT Motion at tick 0 and after one step, item UUID for trace matching. Then 20 summon/kill rounds and 20 live summons for the entity-id series. Proxy trace keeps add_entity velocity and set_entity_motion bytes."
+}

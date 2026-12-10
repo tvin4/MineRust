@@ -1028,13 +1028,13 @@ function ConvertFrom-EntityDump {
 # Summon command for one item entity with an exact double Motion and a
 # PickupDelay (32767 for physics probes that must never be picked up).
 function New-S48ItemSummon {
-	param([double]$X, [double]$Y, [double]$Z, [double]$Mx, [double]$My, [double]$Mz, [string]$Item = 'minecraft:stone', [int]$PickupDelay = 32767, [int]$Count = 1, [int]$Age = 0)
+	param([double]$X, [double]$Y, [double]$Z, [double]$Mx, [double]$My, [double]$Mz, [string]$Item = 'minecraft:stone', [int]$PickupDelay = 32767, [int]$Count = 1, [int]$Age = 0, [double]$Yaw = 0.0, [double]$Pitch = 0.0)
 	$inv = [Globalization.CultureInfo]::InvariantCulture
-	return ('summon minecraft:item {0} {1} {2} {{Item:{{id:"{3}",count:{8}}},Motion:[{4}d,{5}d,{6}d],PickupDelay:{7}s,Age:{9}s,Tags:["s48"]}}' -f
+	return ('summon minecraft:item {0} {1} {2} {{Item:{{id:"{3}",count:{8}}},Motion:[{4}d,{5}d,{6}d],Rotation:[{10}f,{11}f],PickupDelay:{7}s,Age:{9}s,Tags:["s48"]}}' -f
 		([string]::Format($inv, '{0}', $X)), ([string]::Format($inv, '{0}', $Y)), ([string]::Format($inv, '{0}', $Z)),
 		$Item, ([string]::Format($inv, '{0}', $Mx)), ([string]::Format($inv, '{0}', $My)), ([string]::Format($inv, '{0}', $Mz)),
 		([string]::Format($inv, '{0}', $PickupDelay)), ([string]::Format($inv, '{0}', $Count)),
-		([string]::Format($inv, '{0}', $Age)))
+		([string]::Format($inv, '{0}', $Age)), ([string]::Format($inv, '{0}', $Yaw)), ([string]::Format($inv, '{0}', $Pitch)))
 }
 
 # Launches one test client and waits for its fresh join line in the log,
@@ -8949,6 +8949,129 @@ function Invoke-S48merge {
 	}
 }
 
+# S49vec (step 49b): velocity wire format. One item at a time, known Motion,
+# spectator client, frozen world. The artifact stores the item UUID, exact
+# NBT Motion at tick 0 and after step 1; the proxy trace has add_entity and
+# set_entity_motion. Also: entity-id series with and without /kill.
+function Invoke-S49vec {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Info $Result 'S49vec: vanilla-only data collection' 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$null = Start-Client $nickA $portA (Get-Date)
+	Start-Sleep -Milliseconds $settle
+	function Rc([string]$c) { Send-StandRcon $c }
+	function ReadItems { return ConvertFrom-EntityDump (Rc 'execute as @e[type=item,tag=s48] run data get entity @s') }
+	Connect-StandRcon
+	try {
+		Rc 'gamerule spawn_mobs false' | Out-Null
+		Rc 'gamerule random_tick_speed 0' | Out-Null
+		Rc 'difficulty peaceful' | Out-Null
+		Rc ("gamemode spectator " + $nickA) | Out-Null
+		Rc ("tp " + $nickA + " 100 203 -50") | Out-Null
+		Rc 'forceload add 88 -62 112 -38' | Out-Null
+		Start-Sleep -Milliseconds 900
+		Rc 'kill @e[type=item,tag=s48]' | Out-Null
+		Rc 'fill 88 198 -62 112 198 -38 minecraft:bedrock' | Out-Null
+		Rc 'fill 88 199 -62 112 199 -38 minecraft:stone' | Out-Null
+		Rc 'fill 88 200 -62 112 202 -38 minecraft:air' | Out-Null
+		Rc 'tick freeze' | Out-Null
+		Start-Sleep -Milliseconds 300
+		$rows = New-Object System.Collections.ArrayList
+		$motions = New-Object System.Collections.ArrayList
+		$motions.Add(@(0.0, 0.0, 0.0)) | Out-Null
+		$motions.Add(@(0.1, 0.2, 0.3)) | Out-Null
+		$motions.Add(@(-0.1, 0.05, 0.4)) | Out-Null
+		$motions.Add(@(0.5, 0.0, 0.0)) | Out-Null
+		$motions.Add(@(0.0, -0.3, 0.0)) | Out-Null
+		$motions.Add(@(1.0, 1.0, 1.0)) | Out-Null
+		$motions.Add(@(0.003, 0.001, 0.002)) | Out-Null
+		$motions.Add(@(3.0, 0.0, 0.0)) | Out-Null
+		$motions.Add(@(0.0001, 0.0, 0.0)) | Out-Null
+		foreach ($m in $motions) {
+			foreach ($rep in 1..3) {
+				Rc 'kill @e[type=item,tag=s48]' | Out-Null
+				Start-Sleep -Milliseconds 80
+				$null = Rc (New-S48ItemSummon 100.0 200.0 -50.0 $m[0] $m[1] $m[2] 'minecraft:stone' 32767 1)
+				Start-Sleep -Milliseconds 150
+				$t0 = @(ReadItems)
+				Step-StandTick
+				$t1 = @(ReadItems)
+				$rows.Add([PSCustomObject]@{
+						series = 'motion'; mx = $m[0]; my = $m[1]; mz = $m[2]; rep = $rep
+						uuid = if ($t0.Count) { $t0[0].uuid } else { '' }
+						motion0 = if ($t0.Count) { $t0[0].motion } else { @() }
+						motion1 = if ($t1.Count) { $t1[0].motion } else { @() }
+						age1 = if ($t1.Count) { $t1[0].age } else { -1 }
+					}) | Out-Null
+			}
+		}
+		# Axis/rotation probes: does the 6-byte field depend on the item's yaw/pitch?
+		$extras = New-Object System.Collections.ArrayList
+		$extras.Add(@(0.5, 0.0, 0.0, 0.0, 0.0, 'x-yaw0')) | Out-Null
+		$extras.Add(@(0.5, 0.0, 0.0, 90.0, 0.0, 'x-yaw90')) | Out-Null
+		$extras.Add(@(0.5, 0.0, 0.0, 0.0, 90.0, 'x-pitch90')) | Out-Null
+		$extras.Add(@(0.0, 0.0, 0.5, 0.0, 0.0, 'z-yaw0')) | Out-Null
+		$extras.Add(@(0.0, 0.0, 0.5, 90.0, 0.0, 'z-yaw90')) | Out-Null
+		$extras.Add(@(0.0, 0.0, 3.0, 0.0, 0.0, 'z3-yaw0')) | Out-Null
+		$extras.Add(@(0.0, 0.5, 0.0, 0.0, 0.0, 'y-yaw0')) | Out-Null
+		foreach ($e in $extras) {
+			foreach ($rep in 1..2) {
+				Rc 'kill @e[type=item,tag=s48]' | Out-Null
+				Start-Sleep -Milliseconds 80
+				$null = Rc (New-S48ItemSummon 100.0 200.0 -50.0 $e[0] $e[1] $e[2] 'minecraft:stone' 32767 1 0 $e[3] $e[4])
+				Start-Sleep -Milliseconds 150
+				$t0 = @(ReadItems)
+				Step-StandTick
+				$t1 = @(ReadItems)
+				$rows.Add([PSCustomObject]@{
+						series = 'axis'; label = $e[5]; mx = $e[0]; my = $e[1]; mz = $e[2]; yaw = $e[3]; pitch = $e[4]; rep = $rep
+						uuid = if ($t0.Count) { $t0[0].uuid } else { '' }
+						motion0 = if ($t0.Count) { $t0[0].motion } else { @() }
+						motion1 = if ($t1.Count) { $t1[0].motion } else { @() }
+					}) | Out-Null
+			}
+		}
+		# id after kill: summon, read UUID, kill, repeat 20 times (frozen).
+		$idKill = New-Object System.Collections.ArrayList
+		for ($i = 0; $i -lt 20; $i++) {
+			Rc 'kill @e[type=item,tag=s48]' | Out-Null
+			Start-Sleep -Milliseconds 50
+			$null = Rc (New-S48ItemSummon 100.0 200.0 -50.0 0.0 0.0 0.0 'minecraft:stone' 32767 1)
+			Start-Sleep -Milliseconds 80
+			$items = @(ReadItems)
+			$idKill.Add([PSCustomObject]@{ i = $i; uuid = if ($items.Count) { $items[0].uuid } else { '' } }) | Out-Null
+		}
+		# id without kill: 20 live items in z lanes.
+		Rc 'kill @e[type=item,tag=s48]' | Out-Null
+		Start-Sleep -Milliseconds 80
+		for ($i = 0; $i -lt 20; $i++) {
+			$null = Rc (New-S48ItemSummon 100.0 200.0 (-60.0 + $i * 1.5) 0.0 0.0 0.0 'minecraft:stone' 32767 1)
+		}
+		Start-Sleep -Milliseconds 200
+		$idLive = @(ReadItems | ForEach-Object { [PSCustomObject]@{ uuid = $_.uuid; z = $_.pos[2] } })
+		Rc 'tick unfreeze' | Out-Null
+		Rc 'kill @e[type=item,tag=s48]' | Out-Null
+		$document = [PSCustomObject]@{
+			generated = (Get-Date).ToString('o')
+			scenario  = 's49vec'
+			rows      = $rows
+			idKill    = $idKill
+			idLive    = $idLive
+		}
+		$null = Write-S40Artifact 's49vec' $document
+		Add-Info $Result 'S49vec artifact' (Join-Path $traceDir 's49vec-samples.json')
+		$null = Invoke-TestCmd $portA (New-SessionCmd 's49vec-off' 'disconnect')
+		Start-Sleep -Seconds 2
+	} finally {
+		Close-StandRcon
+	}
+}
+
 # S47b (step 47b-д): CLONE and QUICK_CRAFT with the client state id read first.
 function Invoke-S47b {
 	param($Cfg, $Result)
@@ -9672,6 +9795,7 @@ try {
 			's48quickcraft' { Invoke-S48quickcraft $cfg $result }
 			's48pickup2' { Invoke-S48pickup2 $cfg $result }
 			's48merge' { Invoke-S48merge $cfg $result }
+			's49vec' { Invoke-S49vec $cfg $result }
 
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}
