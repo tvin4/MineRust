@@ -660,3 +660,13 @@ QUICK_CRAFT (`start 9/0, add 10/1, 11/1, end −999/2, mode 5`) сняты; CLON
 Pos = ноги+(0,1.32,0), `Motion = look·0.3 + (0,0.1,0)` + разброс; Ctrl+Q — то же, `count=64`;
 в движении скорость ходьбы не добавляется; смерть — `count=64`, `PickupDelay=40`, `my=0.2`,
 горизонталь ±~0.5. Артефакты `step48a-throwq2`, `step48a-throw3`, `step48a-death3`; таблица 7.7.
+
+**48b — пикап (сделано).** Сценарии `s48pickup`, `s48pickup2`, `s48quickcraft`.
+`take_item_entity` = VarInt itemId, collectorId, count; count — размер стака (1/64).
+Порядок: take → `container_set_slot` (slot 36) → `remove_entities`; отдельного
+звукового пакета нет. Пакет получают **все трекающие** (A и B в двухклиентном
+тесте), не только собиратель. Радиус 1.4/1.5; PD0 — сразу, PD40 — на 40-м тике;
+частичный подбор (32 из 64) take-пакета не даёт, только `container_set_slot` +
+`set_entity_data`; полный инвентарь блокирует, creative берёт, spectator нет.
+Survival QUICK_CRAFT: stateId=3, 64 камня разложены 32/32 в слоты 10/11.
+Не проверено: пикап после смерти; `take_item_entity` для дальнего наблюдателя.
