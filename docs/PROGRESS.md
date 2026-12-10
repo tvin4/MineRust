@@ -654,3 +654,9 @@ QUICK_CRAFT (`start 9/0, add 10/1, 11/1, end −999/2, mode 5`) сняты; CLON
 
 Артефакты: `E:\MineRust-data\step48a-phys5`, `step48a-water2`,
 `step48a-col3`; таблицы 7.1–7.6 в `docs/STEP40-VANILLA-TRACES.md`.
+
+**48a-4 — броски (сделано).** Сценарии `s48throw-q/-all/-move/-death`
+(мир замораживается на дроп, поэтому Age=0). Q: одна сущность `Item.count=1`, `PickupDelay=40`,
+Pos = ноги+(0,1.32,0), `Motion = look·0.3 + (0,0.1,0)` + разброс; Ctrl+Q — то же, `count=64`;
+в движении скорость ходьбы не добавляется; смерть — `count=64`, `PickupDelay=40`, `my=0.2`,
+горизонталь ±~0.5. Артефакты `step48a-throwq2`, `step48a-throw3`, `step48a-death3`; таблица 7.7.
