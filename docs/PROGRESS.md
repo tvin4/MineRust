@@ -730,3 +730,35 @@ HANDOFF/PROGRESS, problems (49b).
 0.58799/0.34572/0.20332/… и my −0.03998/−0.08/−0.12. 49b закрыт.
 
 **50b–50i — не выполнялись** (сессия завершилась на 50a).
+
+## Шаг 51: предметы, подготовка (11.12.2026)
+
+51.0/51.1/51a/51a2/51b/51c/51d приняты как **подготовка**: данные Pos/uuid
+(сценарий `s51drop`), `ItemEntity`, детерминированный аллокатор id, пакетный
+слой `block_drop` (`drop_position`/`drop_velocity`/`spawn_item`). Механика
+«предмет в мире» закрывается в 52–54. Полный отчёт — `docs/reports/step-51.md`.
+
+## Шаг 52: предметы в мире (11.12.2026)
+
+**52a — реестр дропа (сделано, `f0abaf7`).** `crates/data/src/loot.rs`:
+парсер `reports/loot_tables.json` → «блок → основной дроп» (первый пул, первая
+ветка без silk touch/shears). 1099 блоков; stone→cobblestone, dirt→dirt,
+oak_leaves→oak_sapling. protocol-id — через `RegistryIds::entry_id`. Тесты.
+
+**52b — слой предметов в регионе (сделано, `0a150fd`).** `Region.items`
+(`BTreeMap<i32, ItemEntity>`) рядом с игроками, без блокировок; insert/remove/
+item(s)/item_count. `Scheduler::insert_item` кладёт предмет в регион по гриду;
+id — `EntityIdAllocator` (база `ITEM_IDS_START`), разброс/uuid — `DropRng`.
+
+**52c — спавн при ломании (сделано, `0a150fd`).** `DropRules` протянут
+`apply→start/finish→break_blocks`; по успешному ломанию (не creative)
+`spawn_block_drop` создаёт предмет и шлёт `add_entity` (тип 72) +
+`set_entity_data` в порядке S3: level_event → add_entity → set_entity_data →
+block_update → ack. In-process тесты: сломал → предмет; id растёт, uuid разные;
+ровно 2 пакета. Конфиг: `loot_report` + `load_loot`.
+
+**Хвосты 52:** fortune/shears/шёлк не моделируются; каскад келпа дроп не
+спавнит; видимость A/B и `s50` — шаг 53; физика — шаг 54.
+
+**Gate 52:** fmt 0, clippy `-D warnings` 0, `cargo test --workspace` 0,
+тайминг-набор 0. `repo 4 241 МБ, data 18 076 МБ, free 159.5 ГБ`.
