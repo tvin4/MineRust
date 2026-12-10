@@ -715,3 +715,18 @@ HANDOFF/PROGRESS, problems (49b).
 (`step48a-death3` 669 МБ, `step48a-throw3` 661, `step48a-death2` 654, …).
 Итог: **repo 1 423 МБ, data 17 745 МБ, свободно 162.5 ГБ**; журнал
 `cleanup-20261210-191519.log`.
+
+## Шаг 50: WORKFLOW, LpVec3 (10–11.12.2026)
+
+**50.0 — WORKFLOW/BACKLOG (сделано).** `docs/WORKFLOW.md` (стоячие правила,
+формат digest ≤ 40 строк, политика решений), `docs/BACKLOG.md` (50a–50i с
+критериями + хвосты 49), ссылки в `AGENTS.md` и `tools/testclient/README.md`.
+
+**50a — LpVec3 (сделано).** Формат скорости раскрыт по 25+ образцам: ноль `00`,
+иначе 6 байт + VarInt при continuation; `scale=(extra<<2)|base`,
+`component=(raw*2/32766−1)*scale`, порог `|v|²<1e-9`. Реализовано в
+`crates/protocol/src/lp_vec3.rs`, `AddEntity.velocity:[f64;3]`, новый
+`SetEntityMotion` (0x67), побайтные тесты на 26 образцах. Ряд 48a сходится:
+0.58799/0.34572/0.20332/… и my −0.03998/−0.08/−0.12. 49b закрыт.
+
+**50b–50i — не выполнялись** (сессия завершилась на 50a).
