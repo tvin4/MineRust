@@ -72,3 +72,21 @@ pickup_delay }` и `metadata()` = `08 07` + `protocol::ItemStack` + `0xFF`.
 
 fmt 0, clippy `-D warnings` 0, `cargo test --workspace` 0, тайминг-набор 0.
 repo 4 030 МБ, data 18 043 МБ, free 159.7 ГБ.
+
+## 51d — спавн предмета при ломании (частично, `feebd1d`, `39cb107`)
+
+**Данные (`feebd1d`).** Повторный `s51drop` с игроком в 3 блоках: 20/20
+дропов, Age=1, `PickupDelay=9` (спавн 10), `my=0.2`. Смещение спавна:
+x/z = центр блока + U(−0.25,0.25) (наблюдаемое −0.226..0.247), y =
+block.y + 0.4 ±0.25 (наблюдаемое 200.16..200.62; константа +0.4
+`unverified`, разброс ±0.25 подтверждён). UUID 20/20 уникальны. STEP40 7.13.
+
+**Код (`39cb107`).** `net::game::block_drop`: `drop_position`,
+`drop_velocity` (`(±0.1,+0.2,±0.1)`), `spawn_item` (AddEntity тип 72 с LpVec3
++ SetEntityData с ItemStack). Побайтные тесты: метаданные `08 07 01 01 00 00`,
+payload `a7 04 08 07 01 01 00 00 ff`, round-trip AddEntity.
+
+**Блокер.** «В мире появился предмет» и отправка пакетов игрокам не сделаны:
+нет реестра item protocol-id (block→item id) в рантайме и нет слоя предметов
+в `Region`/`Scheduler`; видимость/стрим предметов вынесены в шаг 52. Решение
+владельца: делать item-registry + регион-предметы в 51d или в шаге 52.
