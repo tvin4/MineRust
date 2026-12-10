@@ -12,6 +12,7 @@
 //! where no trace backs them (see `docs/ARCH-M4.md` §0/§1/§3).
 
 mod block_action;
+mod block_drop;
 mod break_block;
 mod chat;
 pub mod clock;
@@ -64,6 +65,7 @@ mod test_support;
 #[cfg(test)]
 mod tests;
 
+pub use block_drop::{drop_position, drop_velocity, spawn_item, ITEM_ENTITY_TYPE};
 pub use clock::WorldClock;
 pub use entities::{
     byte_angle, is_swimming, pitch_byte, pose_and_flags, pose_of, relative_delta, state_flags,
