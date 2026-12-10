@@ -9951,6 +9951,81 @@ try {
 			$script:s7Facts.Add(("vanilla gamerule: {0}={1}" -f $rule.Name, $rule.Value)) | Out-Null
 		}
 	}
+	# Step 49d: record one perf-baseline entry for our server after the run.
+	# Recording only: no thresholds, no comparisons.
+	function Write-PerfBaseline {
+		param([string]$Scenario, [datetime]$Started, [string]$RunDir)
+		if ($isVanilla -or -not $script:oursPid) { return }
+		$end = Get-Date
+		$proc = Get-Process -Id $script:oursPid -ErrorAction SilentlyContinue
+		$rssEnd = if ($proc) { [double]$proc.WorkingSet64 } else { 0.0 }
+		$cpuEnd = if ($proc) { [double]$proc.CPU } else { 0.0 }
+		$rssStart = if ($script:perfStartRss) { [double]$script:perfStartRss } else { $rssEnd }
+		$cpuStart = if ($null -ne $script:perfStartCpu) { [double]$script:perfStartCpu } else { $cpuEnd }
+		$duration = ($end - $Started).TotalSeconds
+		$cpuAvg = if ($duration -gt 0) { ($cpuEnd - $cpuStart) / $duration * 100.0 } else { 0.0 }
+		$p50 = $null; $p99 = $null; $max = $null; $late = $null
+		if ($script:oursLog -and (Test-Path -LiteralPath $script:oursLog)) {
+			$line = Select-String -LiteralPath $script:oursLog -Pattern 'game tick' -ErrorAction SilentlyContinue | Select-Object -Last 1
+			if ($line) {
+				$plain = $line.Line -replace '\x1b\[[0-9;]*m', ''
+				$m = [regex]::Match($plain, 'duration_p50_ms:\s*([0-9.]+)')
+				if ($m.Success) { $p50 = [double]$m.Groups[1].Value }
+				$m = [regex]::Match($plain, 'duration_p99_ms:\s*([0-9.]+)')
+				if ($m.Success) { $p99 = [double]$m.Groups[1].Value }
+				$m = [regex]::Match($plain, 'duration_max_ms:\s*([0-9.]+)')
+				if ($m.Success) { $max = [double]$m.Groups[1].Value }
+				$m = [regex]::Match($plain, 'late_ticks:\s*(\d+)')
+				if ($m.Success) { $late = [int]$m.Groups[1].Value }
+			}
+		}
+		$mrchunk = 0.0
+		if ($OursSaveDir) {
+			$chunkDir = Join-Path $OursSaveDir 'chunks'
+			if (Test-Path -LiteralPath $chunkDir) {
+				$sum = (Get-ChildItem -LiteralPath $chunkDir -Filter '*.mrchunk' -File -ErrorAction SilentlyContinue |
+					Measure-Object -Property Length -Sum).Sum
+				if ($sum) { $mrchunk = [double]$sum }
+			}
+		}
+		$secondJoin = $null
+		if ($script:oursLog -and (Test-Path -LiteralPath $script:oursLog)) {
+			$joins = @(Select-String -LiteralPath $script:oursLog -Pattern 'joined the game' -ErrorAction SilentlyContinue)
+			if ($joins.Count -ge 2) {
+				$plain = $joins[1].Line -replace '\x1b\[[0-9;]*m', ''
+				$m = [regex]::Match($plain, '\[(\d{2}):(\d{2}):(\d{2})\]')
+				if ($m.Success) {
+					$t = $Started.Date.AddHours([int]$m.Groups[1].Value).AddMinutes([int]$m.Groups[2].Value).AddSeconds([int]$m.Groups[3].Value)
+					if ($t -lt $Started) { $t = $t.AddDays(1) }
+					$secondJoin = [math]::Round(($t - $Started).TotalSeconds, 3)
+				}
+			}
+		}
+		$doc = [PSCustomObject]@{
+			scenario = $Scenario
+			started = $Started.ToString('o')
+			duration_s = [math]::Round($duration, 3)
+			rss_start_mb = [math]::Round($rssStart / 1MB, 3)
+			rss_end_mb = [math]::Round($rssEnd / 1MB, 3)
+			rss_peak_mb = [math]::Round(([math]::Max($rssStart, $rssEnd)) / 1MB, 3)
+			cpu_start_s = [math]::Round($cpuStart, 3)
+			cpu_end_s = [math]::Round($cpuEnd, 3)
+			cpu_avg_pct = [math]::Round($cpuAvg, 3)
+			tick_p50_ms = $p50
+			tick_p99_ms = $p99
+			tick_max_ms = $max
+			late_ticks = $late
+			second_client_join_s = $secondJoin
+			mrchunk_bytes = [math]::Round($mrchunk, 0)
+		}
+		$path = Join-Path $RunDir 'perf-baseline.json'
+		$list = @()
+		if (Test-Path -LiteralPath $path) {
+			try { $list = @(Get-Content -LiteralPath $path -Raw | ConvertFrom-Json) } catch { $list = @() }
+		}
+		$list = @($list) + $doc
+		$list | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $path -Encoding UTF8
+	}
 	foreach ($id in $Scenarios) {
 		# The scenario id in the file is authoritative: `s13-stop` must not be
 		# picked by a prefix filter for `s13`.
@@ -9966,6 +10041,15 @@ try {
 			traces  = @()
 		}
 		$before = Get-Date
+		$script:perfStartRss = $null
+		$script:perfStartCpu = $null
+		if (-not $isVanilla -and $script:oursPid) {
+			$perfProc = Get-Process -Id $script:oursPid -ErrorAction SilentlyContinue
+			if ($perfProc) {
+				$script:perfStartRss = [double]$perfProc.WorkingSet64
+				$script:perfStartCpu = [double]$perfProc.CPU
+			}
+		}
 		# Clients must be dead before a scenario starts and after it ends:
 		# a leftover process keeps the natives dir locked (Remove-Item in
 		# New-ClientLaunch fails) and sits on the server-list screen.
@@ -10047,6 +10131,7 @@ try {
 		Stop-ClientByName $cfg.playerA
 		Stop-ClientByName $cfg.playerB
 		Start-Sleep -Seconds 3
+		Write-PerfBaseline -Scenario $cfg.id -Started $before -RunDir $RunDir
 		# Step 27b: vanilla stores/refreshes the baseline, ours compares to it.
 		if (-not $OursOnly -and (Test-GoldenCapable $cfg.id)) {
 			$parts = Get-GoldenKeyForScenario $cfg.id

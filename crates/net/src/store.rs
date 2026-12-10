@@ -228,6 +228,23 @@ pub struct LightStats {
     pub edges: u64,
 }
 
+/// A snapshot of the store counters (step 49d).
+///
+/// `bytes` is an estimate of the payload the store holds: two bytes per block
+/// cell per section plus the light arrays and a small per-block-entity
+/// allowance. It is a load indicator, not the exact `.mrchunk` size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChunkStoreStats {
+    /// Chunks in the current snapshot.
+    pub chunks: u64,
+    /// Estimated payload bytes.
+    pub bytes: u64,
+    /// Chunks with unsaved changes.
+    pub dirty: u64,
+    /// Sections across all chunks.
+    pub sections: u64,
+}
+
 /// The shared world state: the current wire snapshot and the block report.
 ///
 /// See the module docs and `docs/DECISIONS.md` («Шаг 13a») for the single
@@ -263,6 +280,11 @@ pub struct ChunkStore {
     /// The lock is taken only by a block write and by the autosave snapshot,
     /// never by a tick that changes no block (docs/DECISIONS.md «Шаг 22b»).
     dirty: Mutex<DirtyState>,
+    /// Step 49d counters. They are updated when a snapshot is published, so
+    /// the 10-second log never scans the chunks or takes a payload lock.
+    stats_chunks: AtomicU64,
+    stats_sections: AtomicU64,
+    stats_bytes: AtomicU64,
 }
 
 impl std::fmt::Debug for ChunkStore {
@@ -294,6 +316,7 @@ impl ChunkStore {
         blocks: Arc<BlockStates>,
         collisions: Arc<CollisionShapes>,
     ) -> Self {
+        let (chunks, sections, bytes) = chunk_totals(ready.chunks());
         Self {
             current: RwLock::new(Arc::new(ready)),
             blocks,
@@ -304,6 +327,9 @@ impl ChunkStore {
             pending_light_count: AtomicUsize::new(0),
             light_stats: LightStatsCounters::default(),
             dirty: Mutex::new(DirtyState::default()),
+            stats_chunks: AtomicU64::new(chunks),
+            stats_sections: AtomicU64::new(sections),
+            stats_bytes: AtomicU64::new(bytes),
         }
     }
 
@@ -396,6 +422,9 @@ impl ChunkStore {
             let touched: Vec<LevelChunkWithLight> = job.into_chunks().collect();
             for chunk in touched {
                 if let Some(position) = current.position(chunk.chunk_x, chunk.chunk_z) {
+                    if let Some(old) = current.chunks().get(position) {
+                        self.adjust_stats(old, &chunk);
+                    }
                     current = Arc::new(current.with_chunk(position, Arc::new(chunk)));
                 }
             }
@@ -532,6 +561,9 @@ impl ChunkStore {
             let mut current = Arc::clone(&guard);
             for chunk in job.chunks() {
                 if let Some(position) = current.position(chunk.chunk_x, chunk.chunk_z) {
+                    if let Some(old) = current.chunks().get(position) {
+                        self.adjust_stats(old, chunk);
+                    }
                     current = Arc::new(current.with_chunk(position, Arc::new(chunk.clone())));
                 }
             }
@@ -876,6 +908,9 @@ impl ChunkStore {
         let mut current = Arc::clone(&snapshot);
         for payload in touched {
             if let Some(position) = current.position(payload.chunk_x, payload.chunk_z) {
+                if let Some(old) = current.chunks().get(position) {
+                    self.adjust_stats(old, &payload);
+                }
                 current = Arc::new(current.with_chunk(position, Arc::new(payload)));
             }
         }
@@ -1127,6 +1162,32 @@ impl ChunkStore {
         self.lock_dirty().chunks.len()
     }
 
+    /// The counters the server logs every 10 seconds (step 49d).
+    ///
+    /// `chunks`/`sections`/`bytes` are atomics published with every snapshot;
+    /// `dirty` reads the dirty map once per log line, never in the tick hot
+    /// path.
+    pub fn stats(&self) -> ChunkStoreStats {
+        ChunkStoreStats {
+            chunks: self.stats_chunks.load(Ordering::Relaxed),
+            bytes: self.stats_bytes.load(Ordering::Relaxed),
+            dirty: self.dirty_chunks() as u64,
+            sections: self.stats_sections.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Adjusts the snapshot counters when one chunk is replaced.
+    fn adjust_stats(&self, old: &LevelChunkWithLight, new: &LevelChunkWithLight) {
+        self.stats_sections
+            .fetch_add(chunk_sections(new), Ordering::Relaxed);
+        self.stats_sections
+            .fetch_sub(chunk_sections(old), Ordering::Relaxed);
+        self.stats_bytes
+            .fetch_add(chunk_bytes(new), Ordering::Relaxed);
+        self.stats_bytes
+            .fetch_sub(chunk_bytes(old), Ordering::Relaxed);
+    }
+
     /// Forgets every change: the in-memory world stays as it is, but nothing
     /// is saved.
     ///
@@ -1202,6 +1263,39 @@ pub fn chunk_cell_state(chunk: &LevelChunkWithLight, cell: u32) -> Option<i32> {
 
 /// Puts `state_id` into one cell of a chunk payload, extending the palette
 /// and fixing the section counts — the read of a saved diff (`Шаг 22b`).
+/// Sections in one chunk payload.
+fn chunk_sections(chunk: &LevelChunkWithLight) -> u64 {
+    chunk.sections.len() as u64
+}
+
+/// Estimated in-memory payload of one chunk: block cells, light arrays and a
+/// small allowance per block entity (step 49d).
+fn chunk_bytes(chunk: &LevelChunkWithLight) -> u64 {
+    let blocks = chunk_sections(chunk) * BLOCK_CELLS as u64 * 2;
+    let light = chunk
+        .light
+        .block_arrays
+        .iter()
+        .chain(chunk.light.sky_arrays.iter())
+        .map(|array| array.len() as u64)
+        .sum::<u64>();
+    let entities = chunk.block_entities.len() as u64 * 16;
+    blocks + light + entities
+}
+
+/// `(chunks, sections, bytes)` of a ready snapshot.
+fn chunk_totals(chunks: &[Arc<LevelChunkWithLight>]) -> (u64, u64, u64) {
+    let mut sections = 0;
+    let mut bytes = 0;
+    for chunk in chunks {
+        sections += chunk_sections(chunk);
+        bytes += chunk_bytes(chunk);
+    }
+    (chunks.len() as u64, sections, bytes)
+}
+
+/// Sets one cell of one chunk payload, keeping the section counters and the
+/// palette in sync.
 pub fn set_chunk_cell(
     chunk: &mut LevelChunkWithLight,
     cell: u32,
@@ -1450,6 +1544,19 @@ mod tests {
     /// A store over `chunks` with the fixture report.
     fn store_with(chunks: Vec<LevelChunkWithLight>) -> ChunkStore {
         ChunkStore::new(ReadyChunks::new(chunks), test_blocks())
+    }
+
+    /// Step 49d: the counters published for the 10-second log.
+    #[test]
+    fn stats_count_chunks_sections_bytes_and_dirty() {
+        let store = store_with(vec![test_chunk(0, 0), test_chunk(1, 0)]);
+        let stats = store.stats();
+        assert_eq!(stats.chunks, 2);
+        assert_eq!(stats.sections, 48);
+        assert!(stats.bytes > 0, "the payload estimate is positive");
+        assert_eq!(stats.dirty, 0);
+        store.set_block(4, 64, 8, 5).expect("writable");
+        assert_eq!(store.stats().dirty, 1, "one edited chunk is dirty");
     }
 
     /// A store over `chunks` with a collision report mapping stone (1) to a

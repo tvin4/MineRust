@@ -543,6 +543,7 @@ fn game_loop(
     let started = Instant::now();
     let mut deadline = started + config.period;
     let mut last_log = started;
+    let mut last_stats = started;
     let mut tick: u64 = 0;
     let mut disconnected = false;
     loop {
@@ -734,6 +735,22 @@ fn game_loop(
         if now.saturating_duration_since(last_log) >= LOG_EVERY {
             last_log = now;
             info!(ticks = tick, metrics = ?metrics.snapshot(), "game tick");
+        }
+        // Step 49d: the chunk-store counters every ten seconds. The values come
+        // from atomics published with the snapshots; only `dirty` reads the
+        // dirty map, once per line and never per tick.
+        if now.saturating_duration_since(last_stats) >= Duration::from_secs(10) {
+            last_stats = now;
+            if let Some(store) = config.store.as_deref() {
+                let stats = store.stats();
+                info!(
+                    chunks = stats.chunks,
+                    bytes = stats.bytes,
+                    dirty = stats.dirty,
+                    sections = stats.sections,
+                    "chunkstore stats"
+                );
+            }
         }
         if disconnected {
             break;

@@ -159,11 +159,20 @@ function Write-Summaries {
 	$skipped = @($script:steps | Where-Object { $_.status -eq 'SKIP' }).Count
 	$info = @($script:steps | Where-Object { $_.status -eq 'INFO' }).Count
 	$flaky = @($script:steps | Where-Object { $_.status -eq 'FLAKY' }).Count
+	$chunkstore = $null
+	$scenariosDir = Join-Path $RunDir 'scenarios'
+	if (Test-Path -LiteralPath $scenariosDir) {
+		$line = Get-ChildItem -LiteralPath $scenariosDir -Recurse -Filter 'ours-stdout-*.log' -File -ErrorAction SilentlyContinue |
+			ForEach-Object { Select-String -LiteralPath $_.FullName -Pattern 'chunkstore stats' -ErrorAction SilentlyContinue | Select-Object -Last 1 } |
+			Select-Object -Last 1
+		if ($line) { $chunkstore = ($line.Line -replace '\x1b\[[0-9;]*m', '').Trim() }
+	}
 	$summary = [PSCustomObject]@{
 		runDir = $RunDir; mode = if ($Full) { 'full' } else { 'quick' }
 		generated = (Get-Date).ToString('s')
 		durationSec = [Math]::Round(((Get-Date) - $script:runStartedAt).TotalSeconds, 1)
 		counts = [PSCustomObject]@{ passed = $passed; failed = $failed; skipped = $skipped; info = $info; flaky = $flaky }
+		chunkstore = $chunkstore
 		steps = $script:steps
 	}
 	$summary | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $RunDir 'summary-all.json') -Encoding utf8
