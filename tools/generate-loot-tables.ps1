@@ -9,6 +9,12 @@
 # Usage:
 #   powershell -File tools/generate-loot-tables.ps1
 #   powershell -File tools/generate-loot-tables.ps1 -ServerJar <path> -Out <path>
+#
+# Retention (AGENTS.md, step 44.0): %MINERUST_DATA%\reports\loot_tables.json is
+# class C — never deleted by tools/cleanup-data.ps1 (reports hold generated data
+# the server needs). The script writes only that one file; it reads the owner's
+# server jar and copies nothing into the repository. Re-run this script (or
+# tools/generate-recipes.ps1 -Refresh) after a game update to regenerate it.
 [CmdletBinding()]
 param(
 	[string]$ServerJar = '',
