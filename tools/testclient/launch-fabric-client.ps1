@@ -12,10 +12,15 @@ param(
     [int]$ControlPort = 25571,
     # Per-client directory suffix (Шаг 20a); empty keeps the plain per-nick dir.
     [string]$Instance = '',
+    # Step 49a: per-launch volume overrides (defaults from the environment or
+    # 0.2 / 0.0). Values are validated by Set-ClientOptions.
+    [Nullable[double]]$MasterVolume,
+    [Nullable[double]]$MusicVolume,
     [switch]$Wait
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $here 'client-options.ps1')
 $launch = & (Join-Path $here 'New-FabricLaunch.ps1') -Nick $Nick -Address $Address `
     -Width $Width -Height $Height -ControlPort $ControlPort -Instance $Instance
 
@@ -47,6 +52,13 @@ if (Test-Path $opt) {
     )
     [System.IO.File]::WriteAllLines($opt, $lines)
 }
+
+# Step 49a: master 20 %, music 0 % by default; update or append without
+# touching the other keys (renderDistance etc. stay as seeded above).
+$volumeArgs = @{ Path = $opt }
+if ($PSBoundParameters.ContainsKey('MasterVolume')) { $volumeArgs.MasterVolume = $MasterVolume }
+if ($PSBoundParameters.ContainsKey('MusicVolume')) { $volumeArgs.MusicVolume = $MusicVolume }
+$null = Set-ClientOptions @volumeArgs
 
 # --- java invocation -------------------------------------------------------
 # Same structure as launch-client.ps1: JvmArgs carry -Djava.library.path

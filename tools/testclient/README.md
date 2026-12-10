@@ -794,3 +794,22 @@ Bot replay сам ищет ванильные трейсы (`s26b.*vanilla`, `va
   `world.stale-*`. Профиль debug/test = `line-tables-only`, `incremental=false`.
 - Тайминг-тесты (`#[ignore = "timing"]`) идут отдельным шагом `L0 timing tests`
   последовательно после основной сюиты.
+
+## Громкость клиентов (шаг 49a)
+
+Все наши тестовые клиенты по умолчанию стартуют с общей громкостью **20 %**
+и категорией **Музыка 0 %**. Это делает общий модуль
+`client-options.ps1` (`Set-ClientOptions`): он обновляет или добавляет
+`soundCategory_master` и `soundCategory_music` в уже существующем
+`<gameDir>/options.txt`, не трогая остальные ключи (renderDistance,
+simulationDistance и т. д.), и вызывается при каждом запуске
+`launch-client.ps1` / `launch-fabric-client.ps1` (включая клиентов
+`run-scenario`/`run-all`).
+
+Переопределение: `-MasterVolume` / `-MusicVolume` у лаунчеров или
+переменные `MINERUST_MASTER_VOLUME` / `MINERUST_MUSIC_VOLUME`
+(значения 0..1, по умолчанию 0.2 / 0.0). Тест:
+`powershell -NoProfile -File tools\testclient\tests\client-options.Tests.ps1`.
+
+**Prism-экземпляры владельца не трогаются**: модуль пишет только в
+`%MINERUST_DATA%\clients\<nick>\options.txt`.
