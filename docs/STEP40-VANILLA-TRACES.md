@@ -724,3 +724,36 @@ extra>2 нужен `set_entity_motion`, а не `/summon`.
 Решение: `AddEntity.velocity` и новый `SetEntityMotion` используют LpVec3
 (`crates/protocol/src/lp_vec3.rs`), прежние 3×i16 удалены; побайтные тесты на
 26 образцах.
+
+### 7.13 Таблица «блок → дроп» и параметры спавна предмета (51a)
+
+Источник дропа — loot-таблицы data-pack серверного jar, экспорт
+`tools/generate-loot-tables.ps1` → `%MINERUST_DATA%\reports\loot_tables.json`
+(1447 таблиц, в репозиторий не коммитится). У типа предмета protocol_id **72**
+(`add_entity` в s30 и s47drop).
+
+| блок | без шёлкового касания | с шёлковым | источник |
+|---|---|---|---|
+| stone | cobblestone | stone | `blocks/stone` |
+| grass_block | dirt | grass_block | `blocks/grass_block` |
+| dirt | dirt | dirt | `blocks/dirt` |
+| oak_log | oak_log | oak_log | `blocks/oak_log` |
+| sand | sand | sand | `blocks/sand` |
+| gravel | flint (10 %, таблица fortune) или gravel | gravel | `blocks/gravel` |
+| coal_ore | coal (×1, fortune ore_drops) | coal_ore | `blocks/coal_ore` |
+| oak_leaves | саженец/яблоко (chances, `unverified` полностью) | oak_leaves | `blocks/oak_leaves` |
+
+Параметры спавна (s47drop golden, `step40/s47drop-samples.json`):
+
+| поле | значение | источник |
+|---|---|---|
+| `PickupDelay` | 10 | s47drop (20 повторов) |
+| `Age` | 0 | s47drop |
+| `Motion` | x/z случайно ±~0.1, y = +0.2 | s47drop |
+| `Pos` | точка блока + смещение — **не записано**, `unverified` | нет записи |
+| `uuid` | генерируется сервером — **не записано**, `unverified` | нет записи |
+| `id` | из монотонного счётчика соединения (49b: +1, без reuse) | s50vec/49b |
+
+Дальнейшая формула позиции/скорости берётся из 48a (таблица 7.1) при
+реализации 51d; если понадобится точное смещение — снять отдельной серией
+(в s47drop добавить `Pos` в артефакт).
