@@ -185,6 +185,15 @@ pub struct ServerConfig {
     /// result stays empty.
     #[serde(default)]
     pub recipes_report: Option<String>,
+    /// Optional path to a loot-table report
+    /// (`reports/loot_tables.json`, Шаг 52a).
+    ///
+    /// It maps every block to the item it drops in survival (without silk
+    /// touch or shears); the break spawns that item (Шаг 52c). Generated from
+    /// the user's own server jar by `tools/generate-loot-tables.ps1`; without
+    /// it a broken block leaves no item.
+    #[serde(default)]
+    pub loot_report: Option<String>,
     /// Optional path to a block-light properties report
     /// (`reports/lightprops.json`, Шаг 32c).
     ///
@@ -445,6 +454,13 @@ impl ServerConfig {
             .is_some_and(|path| path.trim().is_empty())
         {
             return Err(ConfigError::Invalid("recipes_report is empty".to_owned()));
+        }
+        if self
+            .loot_report
+            .as_deref()
+            .is_some_and(|path| path.trim().is_empty())
+        {
+            return Err(ConfigError::Invalid("loot_report is empty".to_owned()));
         }
         if self
             .light_report

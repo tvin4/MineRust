@@ -30,6 +30,22 @@ use super::messages::{PlayerId, PlayerJoin, ServerMessage};
 use super::pool::{Job, Pool};
 use super::region::{Kick, Player, Region, RegionId, TickOutcome};
 
+/// First network id handed to a dropped item (Шаг 52c).
+///
+/// Player entity ids come from the connection counter that starts at `1`
+/// ([`GameHandle::next_player_id`](super::GameHandle::next_player_id)) and is
+/// shared by the whole server, so item ids start well above any plausible
+/// number of connections. The two counters are separate because the player id
+/// is drawn on the connection thread before the player reaches the scheduler;
+/// unifying them would move the id draw into the game thread and is recorded
+/// as debt (`docs/DECISIONS.md`). Ids are monotonic and never reused.
+pub const ITEM_IDS_START: i32 = 1_000_000;
+
+/// Seed of the dropped-item scatter/uuid stream (Шаг 52c). A fixed value keeps
+/// runs reproducible; vanilla seeds it from the world seed, which is not
+/// modelled (see [`super::rng::DropRng`]).
+pub const DROP_RNG_SEED: u64 = 0x4D69_6E65_5275_7374;
+
 /// Ticks every region once per tick, inline or through the region pool, then
 /// applies the transfers.
 #[derive(Debug, Default)]
@@ -71,6 +87,13 @@ pub struct Scheduler {
     /// The shared world clock (Шаг 37b): `/time` reads and moves it, the game
     /// loop advances it. Set from `GameConfig` after construction.
     clock: std::sync::Arc<super::clock::WorldClock>,
+    /// Network ids of dropped items (Шаг 52c). Handed out on the game thread in
+    /// one deterministic order and never reused (Шаг 51b, `EntityIdAllocator`).
+    /// Seeded above the connection id space ([`ITEM_IDS_START`]) so an item
+    /// never shares an id with a player.
+    entity_ids: super::entity_ids::EntityIdAllocator,
+    /// Scatter/uuid stream of dropped items (Шаг 52c).
+    drop_rng: super::rng::DropRng,
 }
 
 impl Scheduler {
@@ -124,6 +147,8 @@ impl Scheduler {
             #[cfg(test)]
             force_dispatch: false,
             clock: std::sync::Arc::new(super::clock::WorldClock::new(true)),
+            entity_ids: super::entity_ids::EntityIdAllocator::new(ITEM_IDS_START),
+            drop_rng: super::rng::DropRng::new(DROP_RNG_SEED),
         }
     }
 
@@ -230,6 +255,27 @@ impl Scheduler {
     pub fn player_mut(&mut self, id: PlayerId) -> Option<&mut Player> {
         let region_id = self.region_of(id)?;
         self.region_mut(region_id)?.get_mut(id)
+    }
+
+    /// Hands out the next dropped-item network id (Шаг 52c).
+    pub(crate) fn allocate_entity_id(&mut self) -> i32 {
+        self.entity_ids.allocate()
+    }
+
+    /// The dropped-item scatter/uuid stream (Шаг 52c).
+    pub(crate) fn drop_rng(&mut self) -> &mut super::rng::DropRng {
+        &mut self.drop_rng
+    }
+
+    /// Adds an item to the region that owns its chunk (Шаг 52c) and returns
+    /// that region's id. The region comes from the same grid that routes
+    /// joins, so an item lands where a player standing there would.
+    pub(crate) fn insert_item(&mut self, item: super::item_entity::ItemEntity) -> RegionId {
+        let region_id = self
+            .grid
+            .region_of_block(item.pos[0].floor() as i32, item.pos[2].floor() as i32);
+        self.region_or_create(region_id).insert_item(item);
+        region_id
     }
 
     /// Every online player across all regions, in region then id order

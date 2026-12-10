@@ -34,6 +34,7 @@ use tokio::sync::oneshot;
 use tokio::time::Instant;
 use tracing::{debug, info, trace, warn};
 
+use crate::entity_packets;
 use crate::error::ConnectionError;
 use crate::frame::{read_tracked, write_tracked};
 use crate::game::{
@@ -493,6 +494,17 @@ where
                 match message {
                     Some(ServerMessage::Send { id, payload }) => {
                         write_tracked(&mut writer, ProtocolState::Play, id, &payload).await?;
+                    }
+                    // A block break dropped an item (Шаг 52c): exactly two
+                    // packets in the traced order, `add_entity` then
+                    // `set_entity_data`.
+                    Some(ServerMessage::SpawnItem { add, data }) => {
+                        let mut packets: Vec<(protocol::PacketKey, Vec<u8>)> = Vec::new();
+                        entity_packets::push_item_spawn(&add, &data, &mut packets)?;
+                        for (key, payload) in packets {
+                            write_tracked(&mut writer, ProtocolState::Play, ids.id(key), &payload)
+                                .await?;
+                        }
                     }
                     // A block changed (Шаг 13b): the connection resolves the
                     // wire id and writes `block_update`.

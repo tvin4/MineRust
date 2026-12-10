@@ -474,3 +474,40 @@ fn a_long_move_crossing_a_region_emits_one_stream_at_the_new_centre() {
         other => panic!("the post-transfer owner must receive the stream, got {other:?}"),
     }
 }
+
+/// Items are owned by the region that holds their chunk, next to the players
+/// (Шаг 52b): insertion through the scheduler, lookup and removal, with ids
+/// that are never reused.
+#[test]
+fn items_are_owned_and_removed_by_their_region() {
+    let mut scheduler = Scheduler::new(vec![Region::new(SINGLE_REGION)]);
+    let item = super::ItemEntity {
+        id: 7,
+        uuid: [0x42; 16],
+        stack: protocol::ItemStack::new(1, 1),
+        pos: [0.5, 64.0, 0.5],
+        velocity: [0.0, 0.2, 0.0],
+        age: 0,
+        pickup_delay: 10,
+    };
+
+    let region = scheduler.insert_item(item.clone());
+    assert_eq!(region, SINGLE_REGION, "the chunk 0,0 region");
+    let owned = scheduler.region(SINGLE_REGION).expect("the region");
+    assert_eq!(owned.item_count(), 1);
+    assert_eq!(owned.item(7), Some(&item));
+    assert_eq!(owned.items().count(), 1);
+
+    let removed = scheduler
+        .region_mut(SINGLE_REGION)
+        .expect("the region")
+        .remove_item(7);
+    assert_eq!(removed, Some(item));
+    assert_eq!(
+        scheduler
+            .region(SINGLE_REGION)
+            .expect("the region")
+            .item_count(),
+        0
+    );
+}

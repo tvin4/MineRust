@@ -45,6 +45,7 @@ use tracing::{debug, warn};
 
 use crate::store::ChunkStore;
 
+use super::block_drop::DropRules;
 use super::break_block;
 use super::dig::{self, DigRules, PROGRESS_DIVISOR, TOOL_REQUIRED_DIVISOR};
 use super::messages::{BlockAction, PlayerId, ServerMessage};
@@ -77,6 +78,7 @@ pub(super) fn apply<W: std::io::Write>(
     tick: u64,
     store: Option<&Arc<ChunkStore>>,
     rules: DigRules<'_>,
+    drops: DropRules<'_>,
     action: BlockAction,
 ) {
     let BlockAction {
@@ -111,10 +113,12 @@ pub(super) fn apply<W: std::io::Write>(
         )
     {
         // The instant break, unchanged by the timer: a start is a finish.
+        // Creative leaves no item, so the drop rules are suppressed.
         finish(
             scheduler,
             store,
             DigRules::trusting(),
+            DropRules::none(),
             id,
             position,
             sequence,
@@ -122,8 +126,10 @@ pub(super) fn apply<W: std::io::Write>(
         return;
     }
     match action {
-        PlayerAction::ACTION_START => start(scheduler, store, rules, id, position, sequence),
-        PlayerAction::ACTION_FINISH => finish(scheduler, store, rules, id, position, sequence),
+        PlayerAction::ACTION_START => start(scheduler, store, rules, drops, id, position, sequence),
+        PlayerAction::ACTION_FINISH => {
+            finish(scheduler, store, rules, drops, id, position, sequence)
+        }
         PlayerAction::ACTION_ABORT => abort(scheduler, id, sequence),
         // Unknown actions only acknowledge; the traces carry no other value.
         _ => ack(scheduler, id, sequence),
@@ -145,6 +151,7 @@ fn start(
     scheduler: &mut Scheduler,
     store: &Arc<ChunkStore>,
     rules: DigRules<'_>,
+    drops: DropRules<'_>,
     id: PlayerId,
     position: Position,
     sequence: i32,
@@ -166,7 +173,7 @@ fn start(
         // The instant break of Шаг 18: the start removes the block and
         // announces it, with no timer and no crack stages.
         stop_dig(scheduler, id, None);
-        break_block::break_blocks(scheduler, store, id, position, state);
+        break_block::break_blocks(scheduler, store, id, position, state, drops);
         ack(scheduler, id, sequence);
         return;
     }
@@ -268,6 +275,7 @@ fn finish(
     scheduler: &mut Scheduler,
     store: &Arc<ChunkStore>,
     rules: DigRules<'_>,
+    drops: DropRules<'_>,
     id: PlayerId,
     position: Position,
     sequence: i32,
@@ -322,7 +330,7 @@ fn finish(
             return;
         }
     }
-    break_block::break_blocks(scheduler, store, id, position, state);
+    break_block::break_blocks(scheduler, store, id, position, state, drops);
     ack(scheduler, id, sequence);
 }
 

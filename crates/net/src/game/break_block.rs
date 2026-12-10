@@ -38,6 +38,7 @@ use tracing::warn;
 use crate::store::ChunkStore;
 
 use super::block_action::{deliver, AIR_STATE};
+use super::block_drop::{self, DropRules};
 use super::messages::{PlayerId, ServerMessage};
 use super::scheduler::Scheduler;
 
@@ -75,11 +76,20 @@ pub(super) fn break_blocks(
     digger: PlayerId,
     position: Position,
     state: i32,
+    drops: DropRules<'_>,
 ) {
     let next_due = scheduler.current_tick() + 2;
-    break_one(scheduler, store, position, state, Some(digger), next_due);
+    break_one(
+        scheduler,
+        store,
+        position,
+        state,
+        Some(digger),
+        next_due,
+        drops,
+    );
     for (target, broken) in instant_cascade(store, position, state) {
-        break_one(scheduler, store, target, broken, None, next_due);
+        break_one(scheduler, store, target, broken, None, next_due, drops);
     }
 }
 
@@ -100,12 +110,21 @@ pub(super) fn tick_pending(scheduler: &mut Scheduler, tick: u64) {
         if !is_kelp(&store, state) {
             continue;
         }
-        break_one(scheduler, &store, position, state, None, tick + 1);
+        break_one(
+            scheduler,
+            &store,
+            position,
+            state,
+            None,
+            tick + 1,
+            DropRules::none(),
+        );
     }
 }
 
 /// Removes one block, announces it and, when it was kelp, queues the block
-/// above for `next_due`.
+/// above for `next_due`. A survival break also spawns the block's drop item
+/// ([`block_drop::spawn_block_drop`], Шаг 52c).
 fn break_one(
     scheduler: &mut Scheduler,
     store: &Arc<ChunkStore>,
@@ -113,11 +132,18 @@ fn break_one(
     state: i32,
     aimed: Option<PlayerId>,
     next_due: u64,
+    drops: DropRules<'_>,
 ) {
     let new_state = replacement(store, state);
     match store.set_block(position.x, position.y, position.z, new_state) {
         Ok(_) => {
-            announce(scheduler, aimed, position, state, new_state);
+            // The traced order (S3, `docs/BLOCK-BREAKING.md` §1.2/1.3): the
+            // break effect to the observers, then the dropped item
+            // (`add_entity` + `set_entity_data`), then the `block_update` of
+            // the replacement to everyone. The ack follows in the caller.
+            announce_level_event(scheduler, aimed, position, state);
+            block_drop::spawn_block_drop(scheduler, drops, store, state, position);
+            announce_block_update(scheduler, position, new_state);
             if is_kelp(store, state) {
                 queue_above(scheduler, store, position, next_due);
             }
@@ -198,22 +224,20 @@ fn instant_cascade(store: &ChunkStore, position: Position, state: i32) -> Vec<(P
     }
 }
 
-/// Announces one broken block: the break `level_event` (with the removed
-/// state id) and then the `block_update` of the replacement.
+/// Sends the break `level_event` (with the removed state id) to the observers
+/// of the break.
 ///
-/// The audience of the `level_event` depends on what the block is (S14 trace,
+/// The audience depends on what the block is (S14 trace,
 /// `docs/BLOCK-BREAKING.md` §1.12): the **aimed** block reaches the observers
 /// only — never the digger, as in S3/S9 — while a **cascade** part (the other
 /// `tall_seagrass` half, the kelp above) reaches **everyone, the digger
 /// included**: the trace's digger received `2001` for the tall-seagrass lower
-/// half and for kelp y203 but not for the block it aimed at. The
-/// `block_update` always reaches everyone.
-fn announce(
+/// half and for kelp y203 but not for the block it aimed at.
+fn announce_level_event(
     scheduler: &mut Scheduler,
     aimed: Option<PlayerId>,
     position: Position,
     broken_state: i32,
-    replacement: i32,
 ) {
     let ids: Vec<PlayerId> = scheduler
         .regions()
@@ -233,6 +257,16 @@ fn announce(
             },
         );
     }
+}
+
+/// Sends the `block_update` of the replacement to every player, the digger
+/// included (S3/S9/S14).
+fn announce_block_update(scheduler: &mut Scheduler, position: Position, replacement: i32) {
+    let ids: Vec<PlayerId> = scheduler
+        .regions()
+        .iter()
+        .flat_map(|region| region.player_ids())
+        .collect();
     for id in ids {
         deliver(
             scheduler,

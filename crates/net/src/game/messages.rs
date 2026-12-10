@@ -250,6 +250,17 @@ pub enum ServerMessage {
         /// in ascending subject id.
         swings: Vec<PlayerId>,
     },
+    /// A block break dropped an item (Шаг 52c): the connection writes
+    /// `add_entity` (type 72, LpVec3 velocity) and then `set_entity_data`
+    /// (the stack), in that order.
+    ///
+    /// SOURCE: s51drop/s47drop — exactly two packets, `add_entity` first.
+    SpawnItem {
+        /// The `add_entity` packet (id resolved at runtime).
+        add: protocol::AddEntity,
+        /// The `set_entity_data` packet (id resolved at runtime).
+        data: protocol::SetEntityData,
+    },
     /// One block changed this tick (Шаг 13b): the connection writes
     /// `block_update` (id resolved at runtime from `BlockUpdate::KEY`). Sent
     /// to every observer, the digger included.

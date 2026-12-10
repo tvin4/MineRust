@@ -10,8 +10,8 @@ use std::time::Instant;
 
 use data::{BlockHardness, BlockStates};
 use protocol::{
-    ChunkSection, HeightmapRecord, LevelChunkWithLight, LightData, PaletteContainer, PlayerAction,
-    Position,
+    ChunkSection, HeightmapRecord, ItemStack, LevelChunkWithLight, LightData, PaletteContainer,
+    PlayerAction, Position,
 };
 use tokio::sync::mpsc;
 
@@ -20,8 +20,8 @@ use crate::store::ChunkStore;
 
 use super::test_support::{join_at, join_at_mode};
 use super::{
-    block_action, movement::MoveUpdate, BlockAction, PlayerId, Region, Replay, Scheduler,
-    ServerMessage, ToGame, SINGLE_REGION,
+    block_action, block_drop::DropRules, movement::MoveUpdate, BlockAction, PlayerId, Region,
+    Replay, Scheduler, ServerMessage, ToGame, SINGLE_REGION,
 };
 
 /// A block report with air, stone, water and the Шаг 18 states: a waterlogged
@@ -161,6 +161,7 @@ fn act_with(
             hardness,
             tolerance_ticks,
         },
+        DropRules::none(),
         BlockAction {
             id: 1,
             action,
@@ -309,6 +310,7 @@ fn a_finish_in_a_missing_chunk_only_acknowledges() {
         0,
         Some(&store),
         super::dig::DigRules::trusting(),
+        DropRules::none(),
         BlockAction {
             id: 1,
             action: PlayerAction::ACTION_FINISH,
@@ -369,6 +371,7 @@ fn without_a_store_the_action_is_only_acknowledged() {
         0,
         None,
         super::dig::DigRules::trusting(),
+        DropRules::none(),
         BlockAction {
             id: 1,
             action: PlayerAction::ACTION_FINISH,
@@ -405,6 +408,7 @@ fn the_tick_accepts_the_traced_break_message() {
                 0,
                 Some(&store),
                 super::dig::DigRules::trusting(),
+                DropRules::none(),
                 action,
             );
         }
@@ -1362,4 +1366,168 @@ fn the_same_pose_on_dry_ground_is_still_refused() {
         "a refused break never reaches the observer"
     );
     assert_eq!(store.block(93, 123, -22), Some(1), "the block stays");
+}
+
+/// Registries with the one item a dropped stone resolves to (protocol 48).
+fn drop_registries() -> Arc<data::RegistryIds> {
+    Arc::new(
+        data::registries_from_json(
+            r#"{"minecraft:item": {"entries": {"minecraft:cobblestone": {"protocol_id": 48}}}}"#,
+        )
+        .expect("valid registries"),
+    )
+}
+
+/// A loot report whose only block is stone → cobblestone (Шаг 52a).
+fn drop_loot() -> data::LootTables {
+    data::LootTables::parse(
+        r#"{"lootTables": {"minecraft:blocks/stone": {"type": "minecraft:block",
+            "pools": [{"rolls": 1, "entries": [
+                {"type": "minecraft:item", "name": "minecraft:cobblestone"}]}]}}}"#,
+        "test".to_owned(),
+    )
+    .expect("valid loot")
+}
+
+/// Expects the one item-spawn message on the queue: `add_entity` (type 72, id
+/// `entity_id`) plus its `set_entity_data` (the one-item stack). The connection
+/// turns the single message into exactly those two packets.
+fn expect_spawn_item(receiver: &mut mpsc::Receiver<ServerMessage>, entity_id: i32, item: i32) {
+    match receiver.try_recv().expect("a spawn_item") {
+        ServerMessage::SpawnItem { add, data } => {
+            assert_eq!(add.entity_id, entity_id);
+            assert_eq!(add.entity_type, 72, "minecraft:item");
+            assert_eq!(data.entity_id, entity_id);
+            // The metadata is the stack: index 8, type 7, then the ItemStack.
+            let mut expected = vec![0x08u8, 0x07];
+            let mut writer = protocol::PacketWriter::new();
+            ItemStack::new(item, 1).encode(&mut writer);
+            expected.extend_from_slice(&writer.into_bytes());
+            assert_eq!(data.metadata, expected);
+        }
+        other => panic!("expected spawn_item, got {other:?}"),
+    }
+}
+
+/// A survival break leaves the block's drop in the world and sends the two
+/// item packets before the `block_update`, in the S3 order (Шаг 52c).
+#[test]
+fn a_survival_break_spawns_the_drop_item_before_the_block_update() {
+    let store = store_with_traced_chunk();
+    let (mut scheduler, mut receiver_a, mut receiver_b) = two_players();
+    let registries = drop_registries();
+    let loot = drop_loot();
+    let drops = DropRules {
+        loot: Some(&loot),
+        registries: Some(&registries),
+    };
+    let mut replay = Replay::<Vec<u8>>::new(None);
+
+    block_action::apply(
+        &mut scheduler,
+        &mut replay,
+        0,
+        Some(&store),
+        super::dig::DigRules::trusting(),
+        drops,
+        BlockAction {
+            id: 1,
+            action: PlayerAction::ACTION_FINISH,
+            position: traced_position(),
+            sequence: 7,
+        },
+    );
+
+    // The item is in the region with the expected stack and the first id.
+    let expected_id = super::scheduler::ITEM_IDS_START;
+    let region = scheduler.region(SINGLE_REGION).expect("the region");
+    assert_eq!(region.item_count(), 1);
+    let item = region.items().next().expect("one item");
+    assert_eq!(item.id, expected_id);
+    assert_eq!(item.stack, ItemStack::new(48, 1));
+    assert_eq!(item.age, 0);
+    assert_eq!(item.pickup_delay, 10, "block drops start at 10");
+    // The scatter is bounded by the recorded ±0.25/±0.1 (Шаг 51d).
+    assert!((93.25..=93.75).contains(&item.pos[0]), "x {}", item.pos[0]);
+    assert!(
+        (123.15..=123.65).contains(&item.pos[1]),
+        "y {}",
+        item.pos[1]
+    );
+    assert!(
+        (-21.75..=-21.25).contains(&item.pos[2]),
+        "z {}",
+        item.pos[2]
+    );
+    assert!((-0.1..=0.1).contains(&item.velocity[0]));
+    assert_eq!(item.velocity[1], 0.2);
+    assert!((-0.1..=0.1).contains(&item.velocity[2]));
+
+    // The digger never gets the break effect (aimed); the item spawn precedes
+    // the block_update, which precedes the ack.
+    expect_spawn_item(&mut receiver_a, expected_id, 48);
+    expect_block_update(&mut receiver_a, traced_position());
+    expect_ack(&mut receiver_a, 7);
+    assert!(receiver_a.try_recv().is_err());
+    // The observer: the break effect first, then the item, then the update.
+    expect_level_event(&mut receiver_b, traced_position(), 1);
+    expect_spawn_item(&mut receiver_b, expected_id, 48);
+    expect_block_update(&mut receiver_b, traced_position());
+    assert!(receiver_b.try_recv().is_err());
+}
+
+/// Two breaks get rising ids and different uuids, and the same seed replays
+/// the same scatter (Шаг 51b + 52c).
+#[test]
+fn two_breaks_get_rising_ids_and_different_uuids() {
+    let store = store_with_traced_chunk();
+    let (mut scheduler, mut receiver_a, mut receiver_b) = two_players();
+    let registries = drop_registries();
+    let loot = drop_loot();
+    let drops = DropRules {
+        loot: Some(&loot),
+        registries: Some(&registries),
+    };
+    let mut replay = Replay::<Vec<u8>>::new(None);
+    let action = |sequence| BlockAction {
+        id: 1,
+        action: PlayerAction::ACTION_FINISH,
+        position: traced_position(),
+        sequence,
+    };
+
+    block_action::apply(
+        &mut scheduler,
+        &mut replay,
+        0,
+        Some(&store),
+        super::dig::DigRules::trusting(),
+        drops,
+        action(1),
+    );
+    // Put the stone back so a second break drops the same item.
+    store
+        .set_block(93, 123, -22, 1)
+        .expect("the write succeeds");
+    block_action::apply(
+        &mut scheduler,
+        &mut replay,
+        0,
+        Some(&store),
+        super::dig::DigRules::trusting(),
+        drops,
+        action(2),
+    );
+
+    let region = scheduler.region(SINGLE_REGION).expect("the region");
+    assert_eq!(region.item_count(), 2);
+    let items: Vec<_> = region.items().collect();
+    let base = super::scheduler::ITEM_IDS_START;
+    assert_eq!(items[0].id, base);
+    assert_eq!(items[1].id, base + 1, "ids rise monotonically");
+    assert_ne!(items[0].uuid, items[1].uuid, "each item gets its own uuid");
+    // Drain the queues so the receivers are dropped cleanly.
+    for receiver in [&mut receiver_a, &mut receiver_b] {
+        while receiver.try_recv().is_ok() {}
+    }
 }

@@ -31,6 +31,7 @@ mod playerdata;
 mod pool;
 mod region;
 mod replay;
+mod rng;
 mod scheduler;
 mod worldsave;
 
@@ -259,6 +260,10 @@ pub struct GameConfig {
     /// 2×2 crafting recipes (Шаг 41), read from the optional `recipes_report`.
     /// `None` leaves the crafting result empty (clicks still work).
     pub recipes: Option<Arc<data::Recipes>>,
+    /// Primary block drops (Шаг 52a), read from the optional `loot_report`.
+    /// `None` leaves a broken block without an item; with it the break spawns
+    /// the block's drop (Шаг 52c).
+    pub loot: Option<Arc<data::LootTables>>,
     /// Operator UUIDs (Шаг 25b): every listed player joins with operator
     /// level [`OP_LEVEL`], the other connections with 0. The server resolves
     /// the configured names to offline UUIDs at startup; the level itself is
@@ -297,6 +302,7 @@ impl Default for GameConfig {
             registries: None,
             items: None,
             recipes: None,
+            loot: None,
             ops: Vec::new(),
         }
     }
@@ -982,6 +988,10 @@ fn apply<W: std::io::Write>(
                 tick,
                 config.store.as_ref(),
                 rules,
+                block_drop::DropRules {
+                    loot: config.loot.as_deref(),
+                    registries: config.registries.as_deref(),
+                },
                 action,
             );
         }

@@ -245,6 +245,33 @@ fn load_items(config: &ServerConfig) -> Result<Option<Arc<data::ItemInfo>>, RunE
     Ok(Some(Arc::new(items)))
 }
 
+/// Loads the primary block drops (Шаг 52a/52c).
+///
+/// Optional: without it a broken block leaves no item. Drop names are resolved
+/// through the registries report, so a loot report without one is skipped with
+/// a warning (the break would have no item id to send).
+fn load_loot(
+    config: &ServerConfig,
+    registries: Option<&data::RegistryIds>,
+) -> Result<Option<Arc<data::LootTables>>, RunError> {
+    let Some(path) = config.loot_report.as_deref() else {
+        tracing::warn!(
+            "no loot_report: broken blocks leave no item; set loot_report=<path>, \
+             generate the file with tools/generate-loot-tables.ps1"
+        );
+        return Ok(None);
+    };
+    if registries.is_none() {
+        tracing::warn!(
+            "loot_report needs registries_report to resolve item ids: broken blocks leave no item"
+        );
+        return Ok(None);
+    }
+    let loot = data::LootTables::load(path)?;
+    tracing::info!(path, blocks = loot.len(), "loot table report loaded");
+    Ok(Some(Arc::new(loot)))
+}
+
 /// Loads the 2×2 crafting recipes (Шаг 41).
 ///
 /// Optional: without it the crafting result slot stays empty and other clicks
@@ -657,6 +684,7 @@ pub async fn run(config: ServerConfig, game_data: Arc<GameData>) -> Result<(), R
     let shutdown_store = store.clone();
     let registries = load_registries(&config)?;
     let recipes = load_recipes(&config, registries.as_deref())?;
+    let loot = load_loot(&config, registries.as_deref())?;
     let game_config = net::game::GameConfig {
         workers: config.workers,
         region_side: config.region_side,
@@ -673,6 +701,7 @@ pub async fn run(config: ServerConfig, game_data: Arc<GameData>) -> Result<(), R
         registries,
         items: load_items(&config)?,
         recipes,
+        loot,
         ops: load_ops(&config)?,
         clock: Arc::clone(&clock),
         ..net::game::GameConfig::default()
@@ -855,6 +884,7 @@ mod tests {
             hardness_report: None,
             items_report: None,
             recipes_report: None,
+            loot_report: None,
             light_report: None,
             light_recalc: false,
             light_budget_cells: config::DEFAULT_LIGHT_BUDGET_CELLS,

@@ -260,6 +260,21 @@ pub fn push_spawn(
     Ok(())
 }
 
+/// Pushes the two packets of one dropped item spawn, in the traced order:
+/// `add_entity` (type 72) then `set_entity_data` (the stack).
+///
+/// SOURCE: s30/S3 (`docs/BLOCK-BREAKING.md` §1.2/1.3) and s51drop/s47drop —
+/// exactly these two packets, `add_entity` first.
+pub fn push_item_spawn(
+    add: &AddEntity,
+    data: &SetEntityData,
+    out: &mut Vec<(PacketKey, Vec<u8>)>,
+) -> Result<(), CodecError> {
+    out.push((AddEntity::KEY, add.encode_payload()?));
+    out.push((SetEntityData::KEY, data.encode_payload()?));
+    Ok(())
+}
+
 /// Pushes one movement update: relative position (optionally with rotation),
 /// a rotation-only pair, or an absolute sync for a jump too large to encode.
 pub fn push_motion(
@@ -1136,5 +1151,40 @@ mod tests {
             info.players[0].game_mode, 1,
             "creative from the spawn record"
         );
+    }
+
+    /// A dropped item spawn is exactly two packets, `add_entity` then
+    /// `set_entity_data`, with the S1b-style item payload (Шаг 52c).
+    ///
+    /// SOURCE: S3 `docs/BLOCK-BREAKING.md` §1.3 (observer `add_entity` seq
+    /// 5455, `set_entity_data` seq 5456) and s51drop.
+    #[test]
+    fn an_item_spawn_is_exactly_add_entity_then_set_entity_data() {
+        let add = AddEntity {
+            entity_id: 1350,
+            uuid: [0x33; 16],
+            entity_type: 72,
+            x: 93.688,
+            y: 123.546,
+            z: -21.708,
+            velocity: [0.0, 0.2, 0.0],
+            pitch: 0,
+            yaw: 0,
+            head_yaw: 0,
+            data: 0,
+        };
+        let data = SetEntityData {
+            entity_id: 1350,
+            metadata: vec![0x08, 0x07, 0x01, 0x37, 0x00, 0x00],
+        };
+        let mut out = Vec::new();
+        push_item_spawn(&add, &data, &mut out).expect("encodable");
+        assert_eq!(out.len(), 2, "exactly two packets");
+        assert_eq!(out[0].0, AddEntity::KEY, "add_entity first");
+        assert_eq!(out[1].0, SetEntityData::KEY, "set_entity_data second");
+        // The set_entity_data payload is the entity id varint, the metadata
+        // and the 0xFF terminator.
+        let hex: Vec<String> = out[1].1.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex.join(" "), "c6 0a 08 07 01 37 00 00 ff");
     }
 }

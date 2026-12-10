@@ -13,7 +13,7 @@
 //! created and the id only orders the simulation.
 
 /// Monotonic network entity-id allocator.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EntityIdAllocator {
     next: i32,
 }

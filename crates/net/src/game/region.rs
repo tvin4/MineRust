@@ -15,6 +15,7 @@ use tracing::warn;
 use super::entities::{Forced, StreamEntities};
 use super::grid::{chunk_of_position, RegionGrid};
 use super::inventory::Inventory;
+use super::item_entity::ItemEntity;
 use super::messages::{
     KickFlag, KickReason, MoveState, PlayerConnection, PlayerId, PlayerJoin, ServerMessage,
 };
@@ -886,6 +887,12 @@ impl TickOutcome {
 pub struct Region {
     id: RegionId,
     players: BTreeMap<PlayerId, Player>,
+    /// The dropped item entities the region owns (Шаг 52b), keyed by network
+    /// id. Items live next to the players under the same single-owner rule:
+    /// no lock in the tick, the game thread (or the region's pool worker)
+    /// owns the whole region. The map is ordered by id, so every traversal is
+    /// deterministic like the player map.
+    items: BTreeMap<i32, ItemEntity>,
     /// Test-only slowdown of [`Region::tick`] (ordering measurement of the
     /// pool); zero in production.
     #[cfg(test)]
@@ -903,6 +910,7 @@ impl Region {
         Self {
             id,
             players: BTreeMap::new(),
+            items: BTreeMap::new(),
             #[cfg(test)]
             delay: Duration::ZERO,
             workload: Duration::ZERO,
@@ -973,6 +981,41 @@ impl Region {
     /// Looks a player up, mutably.
     pub fn get_mut(&mut self, id: PlayerId) -> Option<&mut Player> {
         self.players.get_mut(&id)
+    }
+
+    /// Number of dropped item entities the region owns (Шаг 52b).
+    pub fn item_count(&self) -> usize {
+        self.items.len()
+    }
+
+    /// The items the region owns, in ascending id (deterministic order, the
+    /// same rule as the player map).
+    pub fn items(&self) -> impl Iterator<Item = &ItemEntity> + '_ {
+        self.items.values()
+    }
+
+    /// One item by network id.
+    pub fn item(&self, id: i32) -> Option<&ItemEntity> {
+        self.items.get(&id)
+    }
+
+    /// One item by network id, mutably (the later item physics reads this the
+    /// same single-owner way as the player map).
+    pub fn item_mut(&mut self, id: i32) -> Option<&mut ItemEntity> {
+        self.items.get_mut(&id)
+    }
+
+    /// Adds an item; returns the one already under that id, if any.
+    ///
+    /// Network ids are never reused (Шаг 51b), so a returned item means two
+    /// live entities share an id — a caller bug, not a normal path.
+    pub fn insert_item(&mut self, item: ItemEntity) -> Option<ItemEntity> {
+        self.items.insert(item.id, item)
+    }
+
+    /// Removes an item.
+    pub fn remove_item(&mut self, id: i32) -> Option<ItemEntity> {
+        self.items.remove(&id)
     }
 
     /// Ticks the region once: applies the newest movement of every player and
