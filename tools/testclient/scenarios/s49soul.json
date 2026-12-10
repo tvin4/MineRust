@@ -1,0 +1,9 @@
+{
+  "id": "s49soul",
+  "title": "S49soul independent soul-sand friction check",
+  "playerA": "SoulA",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "tags": ["item"],
+  "notes": "Step 49c. Vanilla-only, spectator, frozen. Two 20-lane series with Motion x=0.5: stone control and soul sand, 10 ticks each. Confirms whether soul sand uses friction 0.4 or a 0.6 friction with a separate 0.4 multiplier."
+}

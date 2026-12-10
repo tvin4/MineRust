@@ -1,0 +1,9 @@
+{
+  "id": "s49window",
+  "title": "S49window closing a full inventory with a cursor stack",
+  "playerA": "WinA",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "tags": ["inventory"],
+  "notes": "Step 49c. Vanilla-only, survival. Case 'full': all 36 slots are full stone stacks; case 'one-empty': 35 stacks. In both the player opens the inventory, picks a 64 stack onto the cursor (mod container_click) and closes the window (mod container_close). Records the carried stack, the item entities dropped into the platform volume and the inventory after the close."
+}

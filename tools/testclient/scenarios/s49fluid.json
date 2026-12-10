@@ -1,0 +1,9 @@
+{
+  "id": "s49fluid",
+  "title": "S49fluid vanilla item in water and lava",
+  "playerA": "FluidA",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "tags": ["item"],
+  "notes": "Step 49c. Vanilla-only, spectator, frozen. One item in a three-layer water basin for 60 ticks, one in a two-layer lava basin for 100 ticks, and one falling from y=210 into water for 60 ticks. Per tick Age/Health/Fire/Pos/Motion/OnGround/PickupDelay; the trace keeps entity_event, sound and remove_entities."
+}

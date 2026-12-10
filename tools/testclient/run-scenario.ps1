@@ -1011,6 +1011,8 @@ function ConvertFrom-EntityDump {
 		}
 		$onGround = if ($t -match 'OnGround:\s*(\d)b') { [int]$Matches[1] } else { -1 }
 		$age = if ($t -match 'Age:\s*(-?\d+)s') { [int]$Matches[1] } else { -1 }
+		$health = if ($t -match 'Health:\s*(-?\d+)s') { [int]$Matches[1] } else { -1 }
+		$fire = if ($t -match 'Fire:\s*(-?\d+)s') { [int]$Matches[1] } else { -1 }
 		$pickup = if ($t -match 'PickupDelay:\s*(-?\d+)s') { [int]$Matches[1] } else { -1 }
 		$uuid = ''
 		if ($t -match 'UUID:\s*\[I;\s*(-?\d+),\s*(-?\d+),\s*(-?\d+),\s*(-?\d+)\]') {
@@ -1019,6 +1021,7 @@ function ConvertFrom-EntityDump {
 		}
 		$rows.Add([PSCustomObject]@{
 				pos = $pos; motion = $motion; onGround = $onGround; age = $age
+				health = $health; fire = $fire
 				pickupDelay = $pickup; uuid = $uuid; snbt = $t
 			}) | Out-Null
 	}
@@ -9072,6 +9075,245 @@ function Invoke-S49vec {
 	}
 }
 
+# S49fluid (step 49c): item in water/lava and a fall into water. Vanilla-only,
+# spectator, frozen, one item, per-tick Age/Health/Fire/Pos/Motion; the trace
+# keeps entity_event/sound/remove_entities.
+function Invoke-S49fluid {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Info $Result 'S49fluid: vanilla-only data collection' 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$null = Start-Client $nickA $portA (Get-Date)
+	Start-Sleep -Milliseconds $settle
+	function Rc([string]$c) { Send-StandRcon $c }
+	function ReadItems { return ConvertFrom-EntityDump (Rc 'execute as @e[type=item,tag=s48] run data get entity @s') }
+	Connect-StandRcon
+	try {
+		Rc 'gamerule spawn_mobs false' | Out-Null
+		Rc 'gamerule random_tick_speed 0' | Out-Null
+		Rc 'difficulty peaceful' | Out-Null
+		Rc ("gamemode spectator " + $nickA) | Out-Null
+		Rc ("tp " + $nickA + " 100 212 -50") | Out-Null
+		Rc 'forceload add 88 -62 112 -38' | Out-Null
+		Start-Sleep -Milliseconds 900
+		Rc 'kill @e[type=item,tag=s48]' | Out-Null
+		Rc 'fill 88 198 -62 112 198 -38 minecraft:bedrock' | Out-Null
+		Rc 'fill 88 199 -62 112 199 -38 minecraft:stone' | Out-Null
+		Rc 'fill 88 200 -62 112 206 -38 minecraft:air' | Out-Null
+		$rows = New-Object System.Collections.ArrayList
+		function StepRows([string]$name, [int]$ticks) {
+			$count = 0
+			for ($t = 0; $t -le $ticks; $t++) {
+				if ($t -gt 0) { Step-StandTick }
+				$items = @(ReadItems)
+				$count = $items.Count
+				$e = if ($count) { $items[0] } else { $null }
+				$rows.Add([PSCustomObject]@{
+						series = $name; tick = $t; count = $count
+						x = if ($e) { $e.pos[0] } else { 0 }; y = if ($e) { $e.pos[1] } else { 0 }; z = if ($e) { $e.pos[2] } else { 0 }
+						mx = if ($e) { $e.motion[0] } else { 0 }; my = if ($e) { $e.motion[1] } else { 0 }; mz = if ($e) { $e.motion[2] } else { 0 }
+						age = if ($e) { $e.age } else { -1 }; health = if ($e) { $e.health } else { -1 }
+						fire = if ($e) { $e.fire } else { -1 }; onGround = if ($e) { $e.onGround } else { -1 }
+						pickupDelay = if ($e) { $e.pickupDelay } else { -1 }
+					}) | Out-Null
+				if ($count -eq 0 -and $t -gt 0) { continue }
+			}
+		}
+		# Water basin (stones walls, three water layers).
+		Rc 'fill 94 200 -68 106 202 -32 minecraft:stone' | Out-Null
+		Rc 'fill 95 200 -67 105 202 -33 minecraft:water' | Out-Null
+		Start-Sleep -Milliseconds 500
+		$waterCheck = Rc 'execute if block 100 201 -50 minecraft:water'
+		Rc 'tick freeze' | Out-Null
+		Start-Sleep -Milliseconds 300
+		$null = Rc (New-S48ItemSummon 100.0 200.5 -50.0 0.0 0.0 0.0 'minecraft:stone' 32767 1)
+		StepRows 'water' 60
+		# Lava basin (replaces the water area, lava two layers).
+		Rc 'tick unfreeze' | Out-Null
+		Rc 'kill @e[type=item,tag=s48]' | Out-Null
+		Rc 'fill 94 200 -68 106 202 -32 minecraft:air' | Out-Null
+		Rc 'fill 94 200 -60 106 202 -45 minecraft:stone' | Out-Null
+		Rc 'fill 95 200 -59 105 201 -46 minecraft:lava' | Out-Null
+		Start-Sleep -Milliseconds 500
+		$lavaCheck = Rc 'execute if block 100 200 -52 minecraft:lava'
+		Rc 'tick freeze' | Out-Null
+		Start-Sleep -Milliseconds 300
+		$null = Rc (New-S48ItemSummon 100.0 200.5 -52.0 0.0 0.0 0.0 'minecraft:stone' 32767 1)
+		StepRows 'lava' 100
+		# Fall into water from y=210.
+		Rc 'tick unfreeze' | Out-Null
+		Rc 'kill @e[type=item,tag=s48]' | Out-Null
+		Rc 'fill 94 200 -60 106 202 -45 minecraft:air' | Out-Null
+		Rc 'fill 94 200 -60 106 202 -45 minecraft:stone' | Out-Null
+		Rc 'fill 95 200 -59 105 202 -46 minecraft:water' | Out-Null
+		Rc 'fill 95 203 -59 105 210 -46 minecraft:air' | Out-Null
+		Start-Sleep -Milliseconds 500
+		Rc 'tick freeze' | Out-Null
+		Start-Sleep -Milliseconds 300
+		$null = Rc (New-S48ItemSummon 100.0 210.0 -52.0 0.0 0.0 0.0 'minecraft:stone' 32767 1)
+		StepRows 'fall-water' 60
+		Rc 'tick unfreeze' | Out-Null
+		Rc 'kill @e[type=item,tag=s48]' | Out-Null
+		$document = [PSCustomObject]@{
+			generated = (Get-Date).ToString('o')
+			scenario  = 's49fluid'
+			waterCheck = $waterCheck
+			lavaCheck  = $lavaCheck
+			rows       = $rows
+		}
+		$null = Write-S40Artifact 's49fluid' $document
+		Add-Info $Result 'S49fluid artifact' (Join-Path $traceDir 's49fluid-samples.json')
+		$null = Invoke-TestCmd $portA (New-SessionCmd 's49fluid-off' 'disconnect')
+		Start-Sleep -Seconds 2
+	} finally {
+		Close-StandRcon
+	}
+}
+
+# S49soul (step 49c): independent soul-sand friction check. Two 20-lane
+# series at x=0.5, soul sand vs stone, frozen per-tick Pos/Motion.
+function Invoke-S49soul {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Info $Result 'S49soul: vanilla-only data collection' 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$null = Start-Client $nickA $portA (Get-Date)
+	Start-Sleep -Milliseconds $settle
+	function Rc([string]$c) { Send-StandRcon $c }
+	function ReadItems { return ConvertFrom-EntityDump (Rc 'execute as @e[type=item,tag=s48] run data get entity @s') }
+	Connect-StandRcon
+	try {
+		Rc 'gamerule spawn_mobs false' | Out-Null
+		Rc 'gamerule random_tick_speed 0' | Out-Null
+		Rc 'difficulty peaceful' | Out-Null
+		Rc ("gamemode spectator " + $nickA) | Out-Null
+		Rc ("tp " + $nickA + " 100 203 -50") | Out-Null
+		Rc 'forceload add 88 -62 112 -38' | Out-Null
+		Start-Sleep -Milliseconds 900
+		Rc 'kill @e[type=item,tag=s48]' | Out-Null
+		Rc 'fill 88 198 -62 112 198 -38 minecraft:bedrock' | Out-Null
+		Rc 'fill 88 199 -62 112 199 -38 minecraft:stone' | Out-Null
+		Rc 'fill 88 200 -62 112 202 -38 minecraft:air' | Out-Null
+		Rc 'tick freeze' | Out-Null
+		Start-Sleep -Milliseconds 300
+		$rows = New-Object System.Collections.ArrayList
+		foreach ($surface in @('minecraft:stone', 'minecraft:soul_sand')) {
+			Rc 'kill @e[type=item,tag=s48]' | Out-Null
+			Rc ("fill 88 199 -62 112 199 -38 " + $surface) | Out-Null
+			Start-Sleep -Milliseconds 120
+			for ($i = 0; $i -lt 20; $i++) {
+				$null = Rc (New-S48ItemSummon 100.0 200.0 (-60.0 + $i * 1.5) 0.5 0.0 0.0 'minecraft:stone' 32767 1)
+			}
+			Start-Sleep -Milliseconds 150
+			for ($t = 0; $t -le 10; $t++) {
+				if ($t -gt 0) { Step-StandTick }
+				foreach ($e in @(ReadItems)) {
+					$rows.Add([PSCustomObject]@{
+							surface = $surface; tick = $t; z = $e.pos[2]
+							x = $e.pos[0]; y = $e.pos[1]; mx = $e.motion[0]; my = $e.motion[1]
+						}) | Out-Null
+				}
+			}
+			Write-Host ("S49soul {0}: done" -f $surface)
+		}
+		Rc 'tick unfreeze' | Out-Null
+		Rc 'kill @e[type=item,tag=s48]' | Out-Null
+		$document = [PSCustomObject]@{
+			generated = (Get-Date).ToString('o')
+			scenario  = 's49soul'
+			rows      = $rows
+		}
+		$null = Write-S40Artifact 's49soul' $document
+		Add-Info $Result 'S49soul artifact' (Join-Path $traceDir 's49soul-samples.json')
+		$null = Invoke-TestCmd $portA (New-SessionCmd 's49soul-off' 'disconnect')
+		Start-Sleep -Seconds 2
+	} finally {
+		Close-StandRcon
+	}
+}
+
+# S49window (step 49c): closing the player inventory with a full inventory and
+# a cursor stack. Vanilla-only, survival. Two cases: all 36 slots full (the
+# cursor stack has nowhere to go) and one empty slot (it should return).
+function Invoke-S49window {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Info $Result 'S49window: vanilla-only data collection' 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$null = Start-Client $nickA $portA (Get-Date)
+	Start-Sleep -Milliseconds $settle
+	function Rc([string]$c) { Send-StandRcon $c }
+	function VolumeItems { return ConvertFrom-EntityDump (Rc 'execute as @e[type=item,x=88,y=199,z=-62,dx=24,dy=6,dz=24] run data get entity @s') }
+	Connect-StandRcon
+	try {
+		Rc 'gamerule spawn_mobs false' | Out-Null
+		Rc 'gamerule random_tick_speed 0' | Out-Null
+		Rc 'difficulty peaceful' | Out-Null
+		Rc 'forceload add 88 -62 112 -38' | Out-Null
+		Rc 'fill 88 198 -62 112 198 -38 minecraft:bedrock' | Out-Null
+		Rc 'fill 88 199 -62 112 199 -38 minecraft:stone' | Out-Null
+		Rc 'fill 88 200 -62 112 202 -38 minecraft:air' | Out-Null
+		Rc ("gamemode survival " + $nickA) | Out-Null
+		Rc ([string]::Format([Globalization.CultureInfo]::InvariantCulture, "tp {0} 100.5 200.0 -50.0 0 0", $nickA)) | Out-Null
+		Start-Sleep -Milliseconds 700
+		$rows = New-Object System.Collections.ArrayList
+		$frozen = $false
+		foreach ($case in @('full', 'full-refill', 'one-empty')) {
+			Rc 'kill @e[type=item,x=88,y=199,z=-62,dx=24,dy=6,dz=24]' | Out-Null
+			Rc ('clear ' + $nickA) | Out-Null
+			$slots = if ($case -eq 'one-empty') { 35 } else { 36 }
+			for ($s = 0; $s -lt $slots; $s++) {
+				$slot = if ($s -lt 9) { 'hotbar.' + $s } else { 'inventory.' + ($s - 9) }
+				Rc ('item replace entity ' + $nickA + ' ' + $slot + ' with minecraft:stone 64') | Out-Null
+			}
+			Start-Sleep -Milliseconds 150
+			$null = Invoke-TestCmd $portA (New-ContainerOpenCmd ('s49w-open-' + $case))
+			Start-Sleep -Milliseconds 500
+			$null = Invoke-TestCmd $portA (New-ContainerClickCmd ('s49w-pick-' + $case) 36 0 'pick')
+			Start-Sleep -Milliseconds 300
+			if ($case -eq 'full-refill') {
+				Rc ('item replace entity ' + $nickA + ' hotbar.0 with minecraft:stone 64') | Out-Null
+				Start-Sleep -Milliseconds 200
+			}
+			$carriedPick = (Invoke-TestCmd $portA (New-InventoryCmd ('s49w-carried-' + $case))).result.carried
+			$null = Invoke-TestCmd $portA (New-ContainerCloseCmd ('s49w-close-' + $case))
+			Start-Sleep -Milliseconds 600
+			$items = @(VolumeItems)
+			$inv = Rc ('data get entity ' + $nickA + ' Inventory')
+			$rows.Add([PSCustomObject]@{
+					case = $case; slots = $slots
+					carried = $carriedPick
+					itemsAfter = @($items | ForEach-Object { [PSCustomObject]@{ x = $_.pos[0]; y = $_.pos[1]; z = $_.pos[2]; mx = $_.motion[0]; my = $_.motion[1]; mz = $_.motion[2]; age = $_.age; pickupDelay = $_.pickupDelay } })
+					inventory = $inv
+				}) | Out-Null
+			Write-Host ("S49window {0}: items={1}" -f $case, $items.Count)
+		}
+		$document = [PSCustomObject]@{
+			generated = (Get-Date).ToString('o')
+			scenario  = 's49window'
+			rows      = $rows
+		}
+		$null = Write-S40Artifact 's49window' $document
+		Add-Info $Result 'S49window artifact' (Join-Path $traceDir 's49window-samples.json')
+		$null = Invoke-TestCmd $portA (New-SessionCmd 's49window-off' 'disconnect')
+		Start-Sleep -Seconds 2
+	} finally {
+		Close-StandRcon
+	}
+}
+
 # S47b (step 47b-д): CLONE and QUICK_CRAFT with the client state id read first.
 function Invoke-S47b {
 	param($Cfg, $Result)
@@ -9796,6 +10038,9 @@ try {
 			's48pickup2' { Invoke-S48pickup2 $cfg $result }
 			's48merge' { Invoke-S48merge $cfg $result }
 			's49vec' { Invoke-S49vec $cfg $result }
+			's49fluid' { Invoke-S49fluid $cfg $result }
+			's49soul' { Invoke-S49soul $cfg $result }
+			's49window' { Invoke-S49window $cfg $result }
 
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}
