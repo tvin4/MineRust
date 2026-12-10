@@ -184,6 +184,22 @@ pub enum DataError {
         path: String,
     },
 
+    /// The loot-table report file cannot be read.
+    #[error("cannot read loot table report {path}: {source}")]
+    LootReportRead {
+        /// Path of the report file.
+        path: String,
+        /// Underlying I/O error.
+        source: io::Error,
+    },
+
+    /// The loot-table report describes no table.
+    #[error("loot table report {path} contains no loot tables")]
+    EmptyLootReport {
+        /// Path of the report file.
+        path: String,
+    },
+
     /// The recipe report file cannot be read.
     #[error("cannot read recipe report {path}: {source}")]
     RecipesReportRead {
