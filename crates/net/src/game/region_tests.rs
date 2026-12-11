@@ -489,6 +489,7 @@ fn items_are_owned_and_removed_by_their_region() {
         velocity: [0.0, 0.2, 0.0],
         age: 0,
         pickup_delay: 10,
+        on_ground: false,
     };
 
     let region = scheduler.insert_item(item.clone());

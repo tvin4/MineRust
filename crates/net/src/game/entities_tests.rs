@@ -775,6 +775,7 @@ fn dropped_item(id: i32, x: f64, y: f64, z: f64) -> ItemEntity {
         velocity: [0.0, 0.2, 0.0],
         age: 0,
         pickup_delay: 10,
+        on_ground: false,
     }
 }
 

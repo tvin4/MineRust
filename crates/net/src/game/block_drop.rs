@@ -150,6 +150,7 @@ pub(super) fn spawn_block_drop(
         velocity,
         age: 0,
         pickup_delay: 10,
+        on_ground: false,
     };
     scheduler.insert_item(item);
     Some(id)

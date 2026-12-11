@@ -36,6 +36,9 @@ pub struct ItemEntity {
     pub age: i32,
     /// `PickupDelay`; block drops start at 10 (51a), player drops at 40.
     pub pickup_delay: i32,
+    /// Whether the item rested on a block at the end of the last physics tick
+    /// (Шаг 54). A grounded item sleeps between its phase ticks.
+    pub on_ground: bool,
 }
 
 impl ItemEntity {
@@ -71,6 +74,7 @@ mod tests {
             velocity: [0.0, 0.0, 0.0],
             age: 0,
             pickup_delay: 10,
+            on_ground: false,
         };
         assert_eq!(item.metadata(), vec![0x08, 0x07, 0x01, 0x01, 0x00, 0x00]);
         // Full set_entity_data payload: id, metadata, 0xFF.
@@ -99,6 +103,7 @@ mod tests {
             velocity: [0.0, 0.0, 0.0],
             age: 0,
             pickup_delay: 10,
+            on_ground: false,
         };
         let packet = protocol::SetEntityData {
             entity_id: item.id,

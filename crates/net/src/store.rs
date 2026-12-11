@@ -799,6 +799,43 @@ impl ChunkStore {
         container_state(&section.blocks, cell_index(x, y, z))
     }
 
+    /// Whether the block at `(x, y, z)` stops a dropped item (Шаг 54b): it has
+    /// a collision box the item box cannot pass. The item world treats every
+    /// such block as a full cube — the collision report carries only the shape
+    /// bottom, so slabs and stairs are approximated (see [`crate::game::item_physics`]).
+    ///
+    /// An unloaded cell answers `false`: an item is only stepped in a loaded
+    /// region, so a hole here means the chunk left the window, not a free fall.
+    pub fn item_solid(&self, x: i32, y: i32, z: i32) -> bool {
+        let Some(state) = self.block(x, y, z) else {
+            return false;
+        };
+        if self.is_air(state) || self.is_water(state) {
+            return false;
+        }
+        self.collisions.bottom(state).is_some()
+    }
+
+    /// Slipperiness of the block at `(x, y, z)` for item friction (Шаг 54a).
+    ///
+    /// SOURCE: the 48a series (`docs/STEP40-VANILLA-TRACES.md` 7.1) measured
+    /// grass/stone `0.6`, ice `0.98`, blue ice `0.989` and soul sand `0.4`;
+    /// `packed_ice`/`frosted_ice` (0.98) and `slime_block` (0.8) are vanilla
+    /// values not measured here and stay `unverified`. Anything else is 0.6.
+    pub fn item_slipperiness(&self, x: i32, y: i32, z: i32) -> f64 {
+        use crate::game::item_physics::DEFAULT_SLIPPERINESS;
+        let Some(state) = self.block(x, y, z) else {
+            return DEFAULT_SLIPPERINESS;
+        };
+        match self.blocks().block_name(state) {
+            Some("minecraft:ice" | "minecraft:packed_ice" | "minecraft:frosted_ice") => 0.98,
+            Some("minecraft:blue_ice") => 0.989,
+            Some("minecraft:slime_block") => 0.8,
+            Some("minecraft:soul_sand") => 0.4,
+            _ => DEFAULT_SLIPPERINESS,
+        }
+    }
+
     /// Sets the block at `(x, y, z)` to `state_id`, rebuilding only the
     /// chunk it sits in and publishing a new snapshot.
     ///

@@ -395,6 +395,7 @@ impl Scheduler {
         // region. Entity streaming is transport state: it never touches the
         // replay journal.
         self.update_swimming();
+        self.step_items();
         outcome.entities = self.refresh_entities();
         self.current_tick = tick;
         outcome
@@ -458,6 +459,39 @@ impl Scheduler {
                     let headroom = store.free_headroom(position.x, position.y, position.z);
                     player.set_forced(super::entities::Forced::from_headroom(headroom));
                 }
+            }
+        }
+    }
+
+    /// Steps every dropped item's physics once (Шаг 54a–54c).
+    ///
+    /// Runs after the region ticks and before the visibility pass, so the
+    /// packets of this tick carry the already-stepped position and velocity.
+    /// The store is the world; without it items stay where they were spawned.
+    /// A resting item's `step` is cheap (its phase ticks still run, but the
+    /// collision scan is skipped under the stop threshold).
+    fn step_items(&mut self) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        for region in &mut self.regions {
+            let ids: Vec<i32> = region.items().map(|item| item.id).collect();
+            for id in ids {
+                let Some(item) = region.item_mut(id) else {
+                    continue;
+                };
+                let body = super::item_physics::Body {
+                    id: item.id,
+                    pos: item.pos,
+                    motion: item.velocity,
+                    on_ground: item.on_ground,
+                    age: item.age,
+                };
+                let stepped = super::item_physics::step(store.as_ref(), &body);
+                item.pos = stepped.pos;
+                item.velocity = stepped.motion;
+                item.on_ground = stepped.on_ground;
+                item.age = item.age.saturating_add(1);
             }
         }
     }

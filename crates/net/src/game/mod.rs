@@ -23,6 +23,7 @@ mod entity_ids;
 mod grid;
 mod inventory;
 mod item_entity;
+pub(crate) mod item_physics;
 mod messages;
 mod metrics;
 mod movement;
