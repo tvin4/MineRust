@@ -822,7 +822,7 @@ distance); живое удаление при выходе из зоны (пок
 сверять. Нужен ванильный трейс движения предмета — вопрос владельцу.
 
 **Gate 54:** fmt 0, clippy `-D warnings` 0, `cargo test --workspace` 0,
-`run-all -Standard` PASS=22 FAIL=0. `repo 4 329 МБ, data 18 261 МБ, free 159.2 ГБ`.
+`run-all -Standard` PASS=22 FAIL=0. `repo 4 332 МБ, data 18 261 МБ, free 159.2 ГБ`.
 
 **54d0 — движение предмета по проводу (сделано, `41a5a18`).** Ванильный трейс
 `s54move` (`/tick freeze` + `/tick step 1`, mcproxy): спавн `add_entity` +
@@ -838,3 +838,22 @@ distance); живое удаление при выходе из зоны (пок
 гарантировать «лишних пакетов нет», поэтому поток не реализован и `s51` не
 построен. Нужен либо контролируемый трейс без `/tick freeze`, либо решение
 принять отклонение частоты.
+
+**54d0b — второй трейс (сделано, `41a5a18`).** Ванильный `s54tick` без
+`/tick freeze`: интервал движения предмета — **20 тиков (1 с)** (отношения
+`set_entity_motion` = `0.98²⁰`), выбор `move_entity_pos` (дельта ≤±8) против
+`entity_position_sync` (больше). 9-байтовый хвост item-варианта sync —
+`unverified`. STEP40 7.14.
+
+**54d — поток движения (сделано, `a59e72a`).** `ItemEntity`
+`ticks_since_update`/`last_update_pos`/`update_due`; `step_items` ставит due
+каждые 20 тиков и на посадке; `item_visibility_pass` → `ItemMove`;
+`push_item_motion` = `set_entity_motion` + `move_entity_pos`. При дельте > i16
+шлётся только `set_entity_motion` (item-sync не разобран — отклонение).
+
+**54f — сценарий `s51` (сделано, см. коммит).** Ours survival: A ломает камень,
+дроп падает/останавливается; проверки — предмет на проводе, ≥1 `set_entity_motion`,
+последняя |v| мала (цикл сна). `s51` в `run-all -Standard`.
+
+**Gate 54 (продолжение):** fmt 0, clippy `-D warnings` 0, `cargo test --workspace`
+0, `run-all -Standard` PASS=23 FAIL=0.

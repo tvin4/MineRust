@@ -75,7 +75,7 @@
 `cargo fmt --all --check` 0, `cargo clippy --workspace --all-targets -- -D warnings`
 0, `cargo test --workspace` 0.
 `run-all -Standard`: PASS=22 FAIL=0.
-`repo 4 329 МБ, data 18 261 МБ, free 159.2 ГБ`.
+`repo 4 332 МБ, data 18 261 МБ, free 159.2 ГБ`.
 
 ## Вопрос владельцу
 
@@ -136,3 +136,43 @@
 
 Физика 54a–54c и 54e уже закрыты и тестируются; s54move в ванильном списке
 `run-all` для будущих снятий.
+
+## 54d0b — второй трейс: интервал и выбор пакета (сделано, `41a5a18`)
+
+Ванильный `s54tick` (**без** `/tick freeze`, штатный тик): предмет summoned на
+y=300, Motion [0.3,0,0]; `gametime` сэмплирован против ms (19.96 tps).
+**Интервал — ровно 20 тиков (1 с):** отношения `set_entity_motion` равны
+`0.98²⁰` (0.3·0.98²⁰=0.2003). Плюс лишняя отправка на посадке (`11.96+7.97=19.93`).
+**Выбор пакета:** `move_entity_pos` (относительная дельта i16) пока ≤±8 блоков,
+иначе `entity_position_sync`. Значения снова сходятся с 48a/54a.
+Таблица — STEP40 7.14. **Не установлено:** 9-байтовый хвост item-варианта
+`entity_position_sync` (36 байт; последний байт = onGround).
+
+## 54d — поток пакетов движения (сделано, `a59e72a`)
+
+`ItemEntity` получил `ticks_since_update`/`last_update_pos`/`update_due`;
+`Scheduler::step_items` ставит `update_due` каждые `ITEM_UPDATE_INTERVAL = 20`
+тиков и на посадке; `item_visibility_pass` строит `ItemMove { id, velocity,
+position: Option<[i16;3]> }` (relative delta, `None` при переполнении i16).
+`entity_packets::push_item_motion` шлёт `set_entity_motion` + `move_entity_pos`.
+Тесты: `a_due_item_move_carries_velocity_and_delta`,
+`an_item_move_is_set_entity_motion_then_move_entity_pos`.
+
+**Отклонение (записано):** при дельте > i16 шлётся только `set_entity_motion`
+(item-`entity_position_sync` не разобран, 54d0b); для падений >8 блоков за
+интервал позиция не корректируется абсолютом.
+
+## 54f — сценарий `s51` и run-all (сделано, см. коммит)
+
+`s51` (ours-only, survival): A ломает камень, дроп падает/скользит/останавливается.
+Проверки A: предмет есть на проводе, ≥1 `set_entity_motion`, последняя |v|≈0
+(покой). Water/коллизии — юнит-тестами 48a; контролируемое длинное падение
+требует `/summon`, которого у нашего сервера нет (golden diff объяснён). `s51` в
+`run-all -Standard`.
+
+## Gate и размеры
+
+`cargo fmt --all --check` 0, `cargo clippy --workspace --all-targets -- -D warnings`
+0, `cargo test --workspace` 0.
+`run-all -Standard`: PASS=23 FAIL=0.
+`repo 4 332 МБ, data 18 500 МБ, free 158.8 ГБ`.
