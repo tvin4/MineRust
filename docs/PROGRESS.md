@@ -823,3 +823,18 @@ distance); живое удаление при выходе из зоны (пок
 
 **Gate 54:** fmt 0, clippy `-D warnings` 0, `cargo test --workspace` 0,
 `run-all -Standard` PASS=22 FAIL=0. `repo 4 329 МБ, data 18 261 МБ, free 159.2 ГБ`.
+
+**54d0 — движение предмета по проводу (сделано, `41a5a18`).** Ванильный трейс
+`s54move` (`/tick freeze` + `/tick step 1`, mcproxy): спавн `add_entity` +
+`set_entity_data` + нулевой `move_entity_pos` + второй `set_entity_data`;
+движение — `set_entity_motion` (LpVec3) + позиция (`move_entity_pos` в воздухе
+с накопленной дельтой, `entity_position_sync` на земле). Значения
+`set_entity_motion` сходятся с 48a/54a (0.2940/0.1729…, тики сна `my=−0.04`).
+Таблица — STEP40 7.14.
+
+**54d/54f — блокер (решение владельца).** Частота пакетов идёт пачками (burst:
+~4 тика между обновлениями), точный порог/интервал записью не снят; выбор
+`move_entity_pos`/`entity_position_sync` тоже `unverified`. Без этого нельзя
+гарантировать «лишних пакетов нет», поэтому поток не реализован и `s51` не
+построен. Нужен либо контролируемый трейс без `/tick freeze`, либо решение
+принять отклонение частоты.
