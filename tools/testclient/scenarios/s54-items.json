@@ -1,0 +1,21 @@
+{
+  "tags": ["item"],
+  "id": "s54",
+  "title": "our server: an item dropped into lava dies with a sound (57c)",
+  "playerA": "LavaA",
+  "controlPortA": 25571,
+  "settleMs": 700,
+  "holdMs": 14000,
+  "afterMs": 2500,
+  "target": [100, 200, -50],
+  "standA": [100.5, 199.0, -47.5],
+  "yaw": 180,
+  "pitch": 0,
+  "geometry": [
+    "fill 98 198 -52 104 198 -48 minecraft:stone",
+    "fill 98 199 -52 104 199 -48 minecraft:lava",
+    "fill 98 200 -52 104 203 -48 minecraft:air",
+    "setblock 100 200 -50 minecraft:stone"
+  ],
+  "notes": "Ours-only (step 57c). The whole floor cell layer y=199 is lava over stone at y=198; A stands on the stone (feet y=199, in the lava - player damage is not modelled) two blocks from a target stone at y=200 and breaks it. The drop falls into the lava wherever its random drift takes it and dies on the second tick (49c). Checks on A's trace: the item add_entity, remove_entities for it, and the death sound (minecraft:sound, sound_event 700). The sound seed is random, so only the prefix is compared (STEP40 7.11/57a)."
+}
