@@ -213,22 +213,25 @@ pub struct ItemSpawn {
 }
 
 /// A movement update for one dropped item, as one viewer must receive it
-/// (Шаг 54d): `set_entity_motion` with the new velocity and a `move_entity_pos`
-/// with the relative delta when it fits `i16` (±8 blocks per axis).
+/// (Шаг 54d): `set_entity_motion` with the new velocity and a position packet.
 ///
 /// Vanilla sends this pair once per 20 ticks (1 s, 54d0b) and on landing; the
-/// item's velocity lets the client extrapolate between updates. When the delta
-/// overflows `i16` vanilla uses `entity_position_sync`, whose item layout is not
-/// decoded yet (54d0b), so `position` is `None` there and only the velocity
-/// goes out (documented gap).
+/// item's velocity lets the client extrapolate between updates. The position is
+/// a relative `move_entity_pos` (1/4096 blocks) while the delta fits `i16`
+/// (±8 blocks per axis) and an absolute `entity_position_sync` otherwise
+/// (54d0b).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ItemMove {
     /// Item network id.
     pub id: i32,
     /// The item's velocity after this tick.
     pub velocity: [f64; 3],
+    /// Absolute position, used by `entity_position_sync`.
+    pub pos: [f64; 3],
+    /// Whether the item rests on a block (the sync packet's last flag).
+    pub on_ground: bool,
     /// Relative delta since the last sent position, in 1/4096 blocks, or `None`
-    /// when it does not fit `i16`.
+    /// when it does not fit `i16` (then the absolute sync is sent).
     pub position: Option<[i16; 3]>,
 }
 
@@ -822,6 +825,7 @@ pub(crate) fn item_visibility_pass(regions: &mut [Region]) -> Vec<StreamEntities
         spawn: ItemSpawn,
         last: [f64; 3],
         due: bool,
+        on_ground: bool,
     }
     let mut items: Vec<Snap> = Vec::new();
     for region in regions.iter() {
@@ -836,6 +840,7 @@ pub(crate) fn item_visibility_pass(regions: &mut [Region]) -> Vec<StreamEntities
                 },
                 last: item.last_update_pos,
                 due: item.update_due,
+                on_ground: item.on_ground,
             });
         }
     }
@@ -862,6 +867,8 @@ pub(crate) fn item_visibility_pass(regions: &mut [Region]) -> Vec<StreamEntities
                 ItemMove {
                     id: snap.spawn.id,
                     velocity: snap.spawn.velocity,
+                    pos: snap.spawn.pos,
+                    on_ground: snap.on_ground,
                     position,
                 },
             )

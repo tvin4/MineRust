@@ -495,12 +495,14 @@ pub fn push_swings(
 }
 
 /// Pushes one dropped-item movement update (Шаг 54d): `set_entity_motion` with
-/// the new velocity, then `move_entity_pos` with the relative delta when it fits
-/// `i16`. When the delta overflows, only the velocity goes out — the item
-/// `entity_position_sync` layout is not decoded yet (54d0b).
+/// the new velocity, then the position — a relative `move_entity_pos` while the
+/// delta fits `i16`, otherwise an absolute `entity_position_sync`.
 ///
-/// SOURCE: 54d0b (`s54tick`): every 20 ticks vanilla sends this pair, relative
-/// while the delta is within ±8 blocks per axis.
+/// SOURCE: 54d0b (`s54tick`). The item `entity_position_sync` layout is
+/// `id VarInt, teleport VarInt (0), x f64, y f64, z f64, yaw f32, pitch f32,
+/// onGround bool` (36 bytes for a two-byte id); the template items' non-zero
+/// tail bytes are their yaw. It has no `flags`/`rotation` VarInt the player
+/// variant carries, so it is encoded here, not through `EntityPositionSync`.
 pub fn push_item_motion(
     moved: &ItemMove,
     out: &mut Vec<(PacketKey, Vec<u8>)>,
@@ -510,18 +512,32 @@ pub fn push_item_motion(
         velocity: moved.velocity,
     };
     out.push((SetEntityMotion::KEY, motion.encode_payload()?));
-    if let Some([dx, dy, dz]) = moved.position {
-        let pos = MoveEntityPos {
-            entity_id: moved.id,
-            header: MoveHeader {
-                flags: 0x00,
-                kind: None,
-            },
-            dx,
-            dy,
-            dz,
-        };
-        out.push((MoveEntityPos::KEY, pos.encode_payload()?));
+    match moved.position {
+        Some([dx, dy, dz]) => {
+            let pos = MoveEntityPos {
+                entity_id: moved.id,
+                header: MoveHeader {
+                    flags: 0x00,
+                    kind: None,
+                },
+                dx,
+                dy,
+                dz,
+            };
+            out.push((MoveEntityPos::KEY, pos.encode_payload()?));
+        }
+        None => {
+            let mut writer = PacketWriter::new();
+            writer.write_varint(moved.id);
+            writer.write_varint(0); // teleport id
+            writer.write_f64(moved.pos[0]);
+            writer.write_f64(moved.pos[1]);
+            writer.write_f64(moved.pos[2]);
+            writer.write_f32(0.0); // yaw
+            writer.write_f32(0.0); // pitch
+            writer.write_bool(moved.on_ground);
+            out.push((EntityPositionSync::KEY, writer.into_bytes()));
+        }
     }
     Ok(())
 }
@@ -1304,6 +1320,8 @@ mod tests {
         let moved = ItemMove {
             id: 9001,
             velocity: [0.1, 0.2, -0.05],
+            pos: [1.5, 64.4, 2.5],
+            on_ground: false,
             position: Some([409, -819, 0]),
         };
         let mut out = Vec::new();
@@ -1315,14 +1333,24 @@ mod tests {
         assert_eq!(decoded.entity_id, 9001);
         assert_eq!((decoded.dx, decoded.dy, decoded.dz), (409, -819, 0));
 
+        // Overflow: the absolute item sync goes out (54d0b layout).
         let far = ItemMove {
             id: 9001,
             velocity: [2.0, 0.0, 0.0],
+            pos: [108.814_496_665_324_71, 274.321_354_781_633_3, -49.5],
+            on_ground: true,
             position: None,
         };
         let mut out = Vec::new();
         push_item_motion(&far, &mut out).expect("encodable");
-        assert_eq!(out.len(), 1, "no position packet when the delta overflows");
-        assert_eq!(out[0].0, SetEntityMotion::KEY);
+        let keys: Vec<PacketKey> = out.iter().map(|(key, _)| *key).collect();
+        assert_eq!(keys, vec![SetEntityMotion::KEY, EntityPositionSync::KEY]);
+        let hex: Vec<String> = out[1].1.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            hex.join(" "),
+            "a9 46 00 40 5b 34 20 b6 9f 11 53 40 71 25 24 44 e9 58 74 \
+             c0 48 c0 00 00 00 00 00 00 00 00 00 00 00 00 00 01",
+            "the captured item entity_position_sync layout"
+        );
     }
 }
