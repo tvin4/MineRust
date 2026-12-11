@@ -2825,6 +2825,14 @@ function Write-DevGeometryFile {
 		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
 		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
+	if ($Scenarios -contains 's51') {
+		# Шаг 54f: the same fixture as s50; A breaks the target stone and the
+		# drop's fall/slide/rest is read from the wire.
+		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's51-*.json' | Select-Object -First 1
+		if (-not $scenarioFile) { throw 'no s51 scenario file to build the geometry from' }
+		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
+		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
+	}
 	if ($lines.Count -eq 0) { throw 'no dev geometry for the selected scenarios' }
 	$lines | Set-Content -LiteralPath $Path -Encoding utf8
 	Write-Host ("  [info] dev geometry: {0} commands written to {1}" -f $lines.Count, $Path)
@@ -9476,6 +9484,186 @@ function Invoke-S51drop {
 	} finally { Close-StandRcon }
 }
 
+# S51 (step 54f): a dropped item falls, slides and rests, and the viewers get
+# motion updates. Ours-only; the drop comes from a real break (no /summon).
+function Invoke-S51 {
+	param($Cfg, $Result)
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$holdMs = [int]$Cfg.holdMs
+	$afterMs = [int]$Cfg.afterMs
+	$target = @($Cfg.target)
+	$standA = @($Cfg.standA)
+
+	if ($isVanilla) {
+		Add-Info $Result 'S51: ours-only' 'run with -Target ours (the physics is our mechanic)'
+		return
+	}
+	if (-not $OursDevGeometry) {
+		Add-Check $Result 'S51 geometry is available on our server' $false `
+			'pass -OursDevGeometry <file>: the runner writes the s51 fixture there before start'
+		return
+	}
+	if (-not $HardnessReport) {
+		Add-Check $Result 'the survival dig timer is on' $false `
+			'pass -HardnessReport <hardness.json>: without it our server trusts every finish and times nothing'
+		return
+	}
+	if (-not $LootReport) {
+		Add-Check $Result 'the block drop table is loaded' $false `
+			'pass -LootReport <loot_tables.json>: without it a broken block leaves no item'
+		return
+	}
+	$script:s7Facts.Add("S51 dev geometry applied at startup: $OursDevGeometry")
+
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	$null = Invoke-TestCmd $portA (New-TpCmd 's51-tp' $standA[0] $standA[1] $standA[2] 0 90)
+	Start-Sleep -Milliseconds $settle
+
+	$aimed = $false
+	$deadline = (Get-Date).AddSeconds(8)
+	while ((Get-Date) -lt $deadline) {
+		Start-Sleep -Milliseconds 250
+		$aim = (Invoke-TestCmd $portA (New-ObserveCmd 's51-aim')).result
+		if ($null -eq $aim -or $null -eq $aim.hitBlock) { continue }
+		if ($aim.hitType -eq 'BLOCK' -and [int]$aim.hitBlock.x -eq [int]$target[0] -and `
+				[int]$aim.hitBlock.y -eq [int]$target[1] -and [int]$aim.hitBlock.z -eq [int]$target[2]) {
+			$aimed = $true
+			break
+		}
+	}
+	Add-Check $Result 'A aims at the target block' $aimed 'see s50 for the same fixture'
+
+	$null = Invoke-TestCmd $portA (New-KeyCmd 's51-atk-on' 'attack' 'down')
+	Start-Sleep -Milliseconds $holdMs
+	$null = Invoke-TestCmd $portA (New-KeyCmd 's51-atk-up' 'attack' 'up')
+	Start-Sleep -Milliseconds $afterMs
+
+	# Parse A's trace: the item add_entity (type 72) and its set_entity_motion
+	# velocities in order.
+	$files = @(Get-NewTraceFiles $traceDir $watermark)
+	$aTrace = Select-TraceByPattern $files 'minecraft:(set_entity_motion|set_entity_data)'
+	$motions = @()
+	$idOk = $false
+	if ($null -ne $aTrace) {
+		$rows = @(Select-String -LiteralPath $aTrace.FullName -Pattern 'minecraft:(add_entity|set_entity_motion)' |
+				ForEach-Object { $_.Line | ConvertFrom-Json } |
+				Where-Object { $_.dir -eq 'clientbound' -and $_.state -eq 'play' } |
+				Sort-Object { [int]$_.seq })
+		$itemId = -1
+		foreach ($row in $rows) {
+			$p = ConvertFrom-TraceB64 $row.b64
+			$idv = ConvertFrom-TraceVarInt $p 0
+			if ($row.name -eq 'minecraft:add_entity') {
+				$tv = ConvertFrom-TraceVarInt $p ($idv.next + 16)
+				if ($tv.value -eq 72) { $itemId = $idv.value; $idOk = $true }
+				continue
+			}
+			if ($row.name -eq 'minecraft:set_entity_motion' -and $idv.value -eq $itemId) {
+				$motions += $row
+			}
+		}
+	}
+	Add-Check $Result 'the dropped item exists on the wire' $idOk ("item id seen: {0}" -f $(if ($idOk) { 'yes' } else { 'no' }))
+	Add-Check $Result 'the item got at least one motion update' ($motions.Count -ge 1) ("set_entity_motion count: {0}" -f $motions.Count)
+
+	# The last update's velocity magnitude: a rested item sends ~0.
+	$lastMag = -1.0
+	if ($motions.Count -ge 1) {
+		$p = ConvertFrom-TraceB64 $motions[-1].b64
+		$idv = ConvertFrom-TraceVarInt $p 0
+		$lastMag = Get-LpVec3Magnitude $p $idv.next
+	}
+	Add-Check $Result 'the item comes to rest (last velocity is small)' `
+		($motions.Count -ge 1 -and $lastMag -ge 0.0 -and $lastMag -lt 0.2) `
+		("last |v| = {0:N5} (a resting item reports the sleep cycle my, <=0.12)" -f $lastMag)
+
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's51-off' 'disconnect')
+	Start-Sleep -Seconds 2
+}
+
+# Decodes one LpVec3 at `offset` and returns the vector magnitude (Шаг 50a).
+function Get-LpVec3Magnitude {
+	param([byte[]]$Bytes, [int]$Offset)
+	if ($Bytes[$Offset] -eq 0) { return 0.0 }
+	$v = [uint64]$Bytes[$Offset] -bor ([uint64]$Bytes[$Offset + 1] -shl 8)
+	for ($i = 0; $i -lt 4; $i++) { $v = $v -bor ([uint64]$Bytes[$Offset + 2 + $i] -shl (16 + 8 * (3 - $i))) }
+	$base = $v -band 3
+	$cont = ($v -shr 2) -band 1
+	$raw = @()
+	foreach ($shift in 3, 18, 33) { $raw += [int](($v -shr $shift) -band 0x7fff) }
+	$scale = [int]$base
+	if ($cont -eq 1) {
+		$i = $Offset + 6
+		$extra = 0
+		$s = 0
+		while ($true) { $c = [int]$Bytes[$i]; $i++; $extra = $extra -bor (($c -band 0x7f) -shl $s); if (($c -band 0x80) -eq 0) { break }; $s += 7 }
+		$scale = ($extra -shl 2) -bor $base
+	}
+	$sum = 0.0
+	foreach ($r in $raw) { $c = ($r * 2.0 / 32766.0 - 1.0) * $scale; $sum += $c * $c }
+	return [Math]::Sqrt($sum)
+}
+
+
+# S54tick (step 54d0b): item motion on the NORMAL tick (no /tick freeze). A tall
+# fall; /time query gametime is sampled against wall-clock ms so the packet
+# intervals can be converted to ticks. The wire is parsed from the proxy trace.
+function Invoke-S54tick {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Info $Result 'S54tick: vanilla-only data collection' 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$null = Start-Client $nickA $portA (Get-Date)
+	Start-Sleep -Milliseconds $settle
+	function Rc([string]$c) { Send-StandRcon $c }
+	Connect-StandRcon
+	try {
+		Rc 'gamerule spawn_mobs false' | Out-Null
+		Rc 'gamerule random_tick_speed 0' | Out-Null
+		Rc 'difficulty peaceful' | Out-Null
+		Rc ("gamemode creative " + $nickA) | Out-Null
+		Rc 'forceload add 80 -60 130 -10' | Out-Null
+		Start-Sleep -Milliseconds 1200
+		Rc 'kill @e[type=!player]' | Out-Null
+		Rc 'fill 88 198 -62 112 198 -38 minecraft:bedrock' | Out-Null
+		Rc 'fill 88 199 -62 112 199 -38 minecraft:stone' | Out-Null
+		Rc 'fill 88 200 -62 112 320 -38 minecraft:air' | Out-Null
+		Rc ([string]::Format([Globalization.CultureInfo]::InvariantCulture, "tp {0} 100.5 201.0 -45.5 0 0", $nickA)) | Out-Null
+		Start-Sleep -Milliseconds 1000
+
+		$t0 = Get-Date
+		$samples = New-Object System.Collections.ArrayList
+		$samples.Add([PSCustomObject]@{ ms = 0; gameTime = (Get-StandGameTime) }) | Out-Null
+		Rc 'summon minecraft:item 100.5 300.0 -49.5 {Tags:["s48"],Item:{id:"minecraft:stone",count:1},Motion:[0.3,0.0,0.0],PickupDelay:32767}' | Out-Null
+		for ($i = 0; $i -lt 14; $i++) {
+			Start-Sleep -Milliseconds 350
+			$samples.Add([PSCustomObject]@{
+					ms = [int]((Get-Date) - $t0).TotalMilliseconds
+					gameTime = (Get-StandGameTime)
+				}) | Out-Null
+		}
+		$finalData = Rc 'execute as @e[type=item,tag=s48] run data get entity @s'
+		$document = [PSCustomObject]@{
+			generated = (Get-Date).ToString('o')
+			scenario  = 's54tick'
+			samples   = $samples
+			finalData = $finalData
+		}
+		$null = Write-S40Artifact 's54tick' $document
+		Add-Info $Result 'S54tick artifact' (Join-Path $traceDir 's54tick-samples.json')
+		$null = Invoke-TestCmd $portA (New-SessionCmd 's54tick-off' 'disconnect')
+		Start-Sleep -Seconds 2
+	} finally { Close-StandRcon }
+}
+
+
 # S54move (step 54d0): the clientbound packets of one moving/falling item, one
 # tick at a time. Vanilla-only: a floor, /tick freeze and repeated /tick step 1;
 # the proxy records the wire and the artifact records /data get per tick. The
@@ -10281,10 +10469,10 @@ try {
 	# Step 30a: S17 needs its setblock/fill fixture too; without it our run
 	# stops at the "fixture blocks reached our store" check and reports a
 	# harness error instead of a placement result (seen in step30-live-r2).
-	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50'))) {
+	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51'))) {
 		$OursDevGeometry = Join-Path $RunDir ("{0}-dev-geometry.txt" -f ($Scenarios -join '-'))
 	}
-	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50'))) {
+	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51'))) {
 		Write-DevGeometryFile $OursDevGeometry
 	}
 	# Step 27b: fail fast on stale binaries, then fill a missing golden baseline
@@ -10521,6 +10709,8 @@ try {
 			's51drop' { Invoke-S51drop $cfg $result }
 			's50' { Invoke-S50 $cfg $result }
 			's54move' { Invoke-S54move $cfg $result }
+			's54tick' { Invoke-S54tick $cfg $result }
+			's51' { Invoke-S51 $cfg $result }
 
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}

@@ -1,0 +1,9 @@
+{
+  "tags": ["item"],
+  "id": "s54tick",
+  "title": "vanilla item motion on the normal tick, packets tied to gametime (54d0b)",
+  "playerA": "Tick54A",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "notes": "Vanilla-only data collection (step 54d0b). No /tick freeze: the server runs at its normal tick rate. A stone floor at y=199 with a tall air column is built, then one item is summoned at y=300 with Motion [0.3,0,0] and PickupDelay 32767; it falls for ~5 s while the connected client records the clientbound packets (mcproxy trace). The artifact samples /time query gametime against wall-clock ms before and during the fall, so the packet intervals can be converted to ticks (tps = gametime delta / wall delta). The interval between item motion updates and the move_entity_pos vs entity_position_sync choice are then read from the trace."
+}
