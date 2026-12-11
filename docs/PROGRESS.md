@@ -905,3 +905,23 @@ container_set_slot, remove_entities. `s52` в `run-all -Standard`.
 **Gate 56:** fmt 0, clippy `-D warnings` 0, `cargo test --workspace` 0,
 `run-all -Standard` PASS=25 FAIL=0.
 `repo 4 351 МБ, data 18 763 МБ, free 158.8 ГБ`.
+
+## Шаг 57: урон/смерть предметов — лава (11.12.2026)
+
+**57a — предмет в лаве (сделано, `9f63df4`).** Провод переснят (`s49fluid`):
+предмет в лаве не получает `set_entity_data` с Health/Fire (только метадата
+стека), затем `remove_entities` + `sound`. Health/Fire — серверные. Код:
+`Store::is_lava_at`, `ItemEntity.lava_ticks`, `Scheduler::damage_items` (2 тика →
+удаление + `sound`), новый пакет `Sound` (id 119; sound 700, source 8, volume 0.4,
+pitch 2.2602763, seed случаен). Тесты: префикс payload, смерть на 2-м тике.
+
+**57b — огонь вне лавы (не сделано, данных нет).** 49c огонь без лавы не покрыл;
+поведение помечено `unverified` и не используется.
+
+**57c — сценарий `s54` (сделано).** Над лавой целевой камень; A ломает, дроп
+падает в лаву и гибнет; проверки — предмет, `remove_entities`, `sound` 700. В
+`run-all -Standard`.
+
+**Gate 57:** fmt 0, clippy `-D warnings` 0, `cargo test --workspace` 0,
+`run-all -Standard` PASS=26 FAIL=0.
+`repo 4 354 МБ, data 18 909 МБ, free 158.4 ГБ`.
