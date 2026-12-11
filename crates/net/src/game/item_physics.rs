@@ -606,4 +606,54 @@ mod tests {
         let step = run(&world, &body);
         assert_eq!(step.pos, body.pos, "no position update below the threshold");
     }
+
+    /// 54e timing probe over hundreds of items. Run with
+    /// `cargo test -p net --lib benchmarks_hundreds_of_items -- --ignored --nocapture`.
+    ///
+    /// Not a gate: it prints `µs/tick` so the number can be recorded. The
+    /// resting items make 3 of every 4 ticks take the cheap sleep path (no
+    /// collision scan), which is the budget the prompt asks to measure; a
+    /// criterion bench in `crates/bench` is deferred (no criterion dependency
+    /// in the workspace).
+    #[test]
+    #[ignore]
+    fn benchmarks_hundreds_of_items() {
+        // A wide floor so the items rest instead of falling off it.
+        let mut world = TestWorld::default();
+        for x in -16..=1024 {
+            for z in -16..=16 {
+                world.solid.insert((x, 199, z));
+                world.friction.insert((x, 199, z), 0.6);
+            }
+        }
+        const COUNT: usize = 500;
+        const TICKS: u32 = 200;
+        let mut bodies: Vec<Body> = (0..COUNT)
+            .map(|i| Body {
+                id: i as i32 + 1_000_000,
+                pos: [i as f64 * 2.0, 200.0, 0.0],
+                // A slow drift: the resting threshold, so 3/4 ticks sleep.
+                motion: [0.001, 0.0, 0.0],
+                on_ground: true,
+                age: 0,
+            })
+            .collect();
+        let start = std::time::Instant::now();
+        for _ in 0..TICKS {
+            for body in &mut bodies {
+                let stepped = super::step(&world, body);
+                body.pos = stepped.pos;
+                body.motion = stepped.motion;
+                body.on_ground = stepped.on_ground;
+                body.age += 1;
+            }
+        }
+        let elapsed = start.elapsed();
+        let per_tick_us = elapsed.as_secs_f64() * 1e6 / f64::from(TICKS);
+        let per_item_ns = elapsed.as_secs_f64() * 1e9 / (f64::from(TICKS) * COUNT as f64);
+        println!(
+            "items bench: {COUNT} items x {TICKS} ticks = {:.2} µs/tick, {:.1} ns/item",
+            per_tick_us, per_item_ns
+        );
+    }
 }
