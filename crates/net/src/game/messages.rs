@@ -262,6 +262,31 @@ pub enum ServerMessage {
         /// `set_entity_motion` and, when the delta fits, a `move_entity_pos`.
         item_moves: Vec<ItemMove>,
     },
+    /// A player picked up an item (Шаг 55a): every viewer writes
+    /// `take_item_entity` (`TakeItemEntity::KEY`), then the collector writes
+    /// `container_set_slot`, then the item is removed (a separate
+    /// [`ServerMessage::RemoveEntities`]).
+    TakeItem {
+        /// Item entity id.
+        item_entity_id: i32,
+        /// Collecting player id.
+        collector_id: i32,
+        /// Size of the picked-up stack.
+        count: i32,
+    },
+    /// One `remove_entities` for a batch of entity ids (Шаг 55a item pickup).
+    RemoveEntities {
+        /// Entity ids to remove, ascending.
+        ids: Vec<i32>,
+    },
+    /// One `set_entity_data` for an entity (Шаг 55c partial item pickup: the
+    /// item's reduced count).
+    SetEntityData {
+        /// Entity id.
+        entity_id: i32,
+        /// Raw metadata bytes (the `0xFF` terminator included).
+        metadata: Vec<u8>,
+    },
     /// One block changed this tick (Шаг 13b): the connection writes
     /// `block_update` (id resolved at runtime from `BlockUpdate::KEY`). Sent
     /// to every observer, the digger included.

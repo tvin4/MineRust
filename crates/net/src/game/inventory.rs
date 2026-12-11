@@ -928,6 +928,88 @@ impl Inventory {
         }
     }
 
+    /// Adds a whole stack to the player inventory, merging into a same-item
+    /// stack with room first, otherwise the first empty slot (Шаг 55a).
+    ///
+    /// Returns the menu slot and the state id after the change, or `None` when
+    /// the stack does not fit whole (partial pickup, Шаг 55c).
+    pub fn add_stack(&mut self, stack: &ItemStack, max_stack: i32) -> Option<(i16, i32)> {
+        if stack.is_empty() {
+            return None;
+        }
+        for slot in (HOTBAR_START..=HOTBAR_END).chain(MAIN_START..=MAIN_END) {
+            let index = usize::from(slot as u16);
+            let current = &mut self.slots[index];
+            if !current.is_empty()
+                && current.item == stack.item
+                && current.components == stack.components
+                && current.count < max_stack
+                && max_stack - current.count >= stack.count
+            {
+                current.count += stack.count;
+                let updated = current.clone();
+                if let Some(remote) = self.remote.get_mut(index) {
+                    *remote = updated;
+                }
+                self.state_id = self.state_id.wrapping_add(1);
+                return Some((slot, self.state_id));
+            }
+        }
+        if let Some(slot) = (HOTBAR_START..=HOTBAR_END)
+            .chain(MAIN_START..=MAIN_END)
+            .find(|slot| self.slots[usize::from(*slot as u16)].is_empty())
+        {
+            let index = usize::from(slot as u16);
+            self.slots[index] = stack.clone();
+            if let Some(remote) = self.remote.get_mut(index) {
+                *remote = self.slots[index].clone();
+            }
+            self.state_id = self.state_id.wrapping_add(1);
+            return Some((slot, self.state_id));
+        }
+        None
+    }
+
+    /// Fills existing same-item stacks with as much of `stack` as fits (Шаг
+    /// 55c). Returns how many items were accepted and the `(slot, state id,
+    /// resulting stack)` of every changed slot, in ascending slot order.
+    pub fn add_partial(
+        &mut self,
+        stack: &ItemStack,
+        max_stack: i32,
+    ) -> (i32, Vec<(i16, i32, ItemStack)>) {
+        let mut remaining = stack.count;
+        let mut changed = Vec::new();
+        if stack.is_empty() || remaining <= 0 {
+            return (0, changed);
+        }
+        for slot in (HOTBAR_START..=HOTBAR_END).chain(MAIN_START..=MAIN_END) {
+            if remaining <= 0 {
+                break;
+            }
+            let index = usize::from(slot as u16);
+            let current = &mut self.slots[index];
+            if current.is_empty()
+                || current.item != stack.item
+                || current.components != stack.components
+                || current.count >= max_stack
+            {
+                continue;
+            }
+            let room = max_stack - current.count;
+            let taken = room.min(remaining);
+            current.count += taken;
+            remaining -= taken;
+            let updated = current.clone();
+            if let Some(remote) = self.remote.get_mut(index) {
+                *remote = updated.clone();
+            }
+            self.state_id = self.state_id.wrapping_add(1);
+            changed.push((slot, self.state_id, updated));
+        }
+        (stack.count - remaining, changed)
+    }
+
     /// Hotbar index (`0..=8`) of a slot holding the same item as `stack`.
     ///
     /// Vanilla matches the item and its components; the traces only carry
@@ -1620,4 +1702,33 @@ mod tests {
         assert_eq!(inventory.stack(36).expect("hotbar").item, 163);
         assert!(inventory.stack(1).expect("grid").is_empty());
     }
+}
+
+/// `add_stack` merges/places a whole stack; `add_partial` fills a partial
+/// stack (Шаг 55a/55c).
+#[test]
+fn pickup_adds_whole_or_partial_stacks() {
+    let stack = ItemStack::new(1, 64);
+    // Empty inventory: the first empty hotbar slot.
+    let mut inventory = Inventory::empty();
+    let (slot, _state) = inventory.add_stack(&stack, 64).expect("whole stack fits");
+    assert_eq!(slot, HOTBAR_START);
+    assert_eq!(inventory.slots[usize::from(slot as u16)].count, 64);
+
+    // Full inventory except the last main slot with 32: the whole stack
+    // does not fit, the partial fills that slot to 64 (7.8).
+    let mut inventory = Inventory::empty();
+    for slot in MAIN_START..=HOTBAR_END {
+        inventory.slots[usize::from(slot as u16)] = ItemStack::new(2, 64);
+    }
+    inventory.slots[usize::from(MAIN_END as u16)] = ItemStack::new(1, 32);
+    assert!(
+        inventory.add_stack(&stack, 64).is_none(),
+        "no room for the whole stack"
+    );
+    let (accepted, changed) = inventory.add_partial(&stack, 64);
+    assert_eq!(accepted, 32);
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0].0, MAIN_END);
+    assert_eq!(changed[0].2.count, 64);
 }

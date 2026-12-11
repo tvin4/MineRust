@@ -1532,3 +1532,135 @@ fn two_breaks_get_rising_ids_and_different_uuids() {
         while receiver.try_recv().is_ok() {}
     }
 }
+
+/// A player standing on an item picks it up: take to both, the slot to the
+/// collector, then the removal to both (Шаг 55a).
+#[test]
+fn a_nearby_player_picks_up_the_item() {
+    let (mut scheduler, mut receiver_a, mut receiver_b) = two_players();
+    let mut item = super::item_entity::ItemEntity {
+        id: 5,
+        uuid: [0x11; 16],
+        stack: ItemStack::new(1, 3),
+        pos: [0.5, 64.0, 0.5],
+        velocity: [0.0, 0.0, 0.0],
+        age: 0,
+        pickup_delay: 0,
+        on_ground: true,
+        ticks_since_update: 0,
+        last_update_pos: [0.5, 64.0, 0.5],
+        update_due: false,
+    };
+    item.pickup_delay = 0;
+    scheduler.insert_item(item);
+
+    scheduler.tick(1, Instant::now());
+
+    // Player 1 (nearest, at 0.5,64,0.5): take, slot, remove.
+    match receiver_a.try_recv().expect("take") {
+        ServerMessage::TakeItem {
+            item_entity_id,
+            collector_id,
+            count,
+        } => {
+            assert_eq!(item_entity_id, 5);
+            assert_eq!(collector_id, 1);
+            assert_eq!(count, 3);
+        }
+        other => panic!("expected take_item, got {other:?}"),
+    }
+    match receiver_a.try_recv().expect("slot") {
+        ServerMessage::ContainerSetSlot { slot, item, .. } => {
+            assert_eq!(slot, 36, "first empty hotbar slot");
+            assert_eq!(item.item, 1);
+            assert_eq!(item.count, 3);
+        }
+        other => panic!("expected container_set_slot, got {other:?}"),
+    }
+    match receiver_a.try_recv().expect("remove") {
+        ServerMessage::RemoveEntities { ids } => assert_eq!(ids, vec![5]),
+        other => panic!("expected remove_entities, got {other:?}"),
+    }
+    // Player 2 sees the take and the removal, never the slot.
+    match receiver_b.try_recv().expect("take b") {
+        ServerMessage::TakeItem { item_entity_id, .. } => assert_eq!(item_entity_id, 5),
+        other => panic!("expected take_item, got {other:?}"),
+    }
+    match receiver_b.try_recv().expect("remove b") {
+        ServerMessage::RemoveEntities { ids } => assert_eq!(ids, vec![5]),
+        other => panic!("expected remove_entities, got {other:?}"),
+    }
+    assert!(receiver_b.try_recv().is_err(), "no slot packet for B");
+    // The item is gone from the world.
+    assert_eq!(
+        scheduler
+            .region(SINGLE_REGION)
+            .expect("the region")
+            .item_count(),
+        0
+    );
+}
+
+/// The pickup delay blocks an early pickup and the item is taken on time.
+#[test]
+fn the_pickup_delay_blocks_the_early_pickup() {
+    let (mut scheduler, mut receiver_a, _receiver_b) = two_players();
+    let item = super::item_entity::ItemEntity {
+        id: 6,
+        uuid: [0x22; 16],
+        stack: ItemStack::new(1, 1),
+        pos: [0.5, 64.0, 0.5],
+        velocity: [0.0, 0.0, 0.0],
+        age: 0,
+        pickup_delay: 40,
+        on_ground: true,
+        ticks_since_update: 0,
+        last_update_pos: [0.5, 64.0, 0.5],
+        update_due: false,
+    };
+    scheduler.insert_item(item);
+
+    // Tick 1..39: nothing yet.
+    for tick in 1..40 {
+        scheduler.tick(tick, Instant::now());
+    }
+    assert!(
+        receiver_a.try_recv().is_err(),
+        "no pickup while the delay runs"
+    );
+    // The 40th tick takes it.
+    scheduler.tick(40, Instant::now());
+    assert!(
+        matches!(receiver_a.try_recv(), Ok(ServerMessage::TakeItem { .. })),
+        "the 40th tick picks the item up"
+    );
+}
+
+/// An item beyond 1.4 blocks is not picked up (Шаг 55b).
+#[test]
+fn an_item_beyond_the_pickup_radius_stays() {
+    let (mut scheduler, mut receiver_a, _receiver_b) = two_players();
+    let item = super::item_entity::ItemEntity {
+        id: 7,
+        uuid: [0x33; 16],
+        stack: ItemStack::new(1, 1),
+        pos: [2.5, 64.0, 0.5],
+        velocity: [0.0, 0.0, 0.0],
+        age: 0,
+        pickup_delay: 0,
+        on_ground: true,
+        ticks_since_update: 0,
+        last_update_pos: [2.5, 64.0, 0.5],
+        update_due: false,
+    };
+    scheduler.insert_item(item);
+    scheduler.tick(1, Instant::now());
+    assert!(receiver_a.try_recv().is_err(), "too far to pick up");
+    assert_eq!(
+        scheduler
+            .region(SINGLE_REGION)
+            .expect("the region")
+            .item_count(),
+        1
+    );
+}

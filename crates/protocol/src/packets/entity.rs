@@ -190,6 +190,43 @@ impl RemoveEntities {
 
 play_packet!(RemoveEntities, 0x4E, "minecraft:remove_entities");
 
+/// Take Item Entity: a collector picks up an item entity.
+///
+/// Sent to **every** player tracking the item, not only the collector (7.8,
+/// `s48pickup2`). Payload: `VarInt itemEntityId`, `VarInt collectorId`, `VarInt
+/// count` (the size of the picked-up stack, not the number of entities).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TakeItemEntity {
+    /// Item entity being picked up.
+    pub item_entity_id: i32,
+    /// Player that collected it.
+    pub collector_id: i32,
+    /// Size of the picked-up stack.
+    pub count: i32,
+}
+
+impl TakeItemEntity {
+    /// Encodes the payload (packet id excluded).
+    pub fn encode_payload(&self) -> Result<Vec<u8>, CodecError> {
+        let mut writer = PacketWriter::new();
+        writer.write_varint(self.item_entity_id);
+        writer.write_varint(self.collector_id);
+        writer.write_varint(self.count);
+        Ok(writer.into_bytes())
+    }
+
+    /// Decodes the payload; the packet id must already be consumed.
+    pub fn decode_payload(reader: &mut PacketReader<'_>) -> Result<Self, CodecError> {
+        Ok(Self {
+            item_entity_id: reader.read_varint()?,
+            collector_id: reader.read_varint()?,
+            count: reader.read_varint()?,
+        })
+    }
+}
+
+play_packet!(TakeItemEntity, 0x7F, "minecraft:take_item_entity");
+
 /// Player Info Remove: removes players from the tab list.
 ///
 /// Observed payload (len 17): `VarInt` count followed by that many UUIDs.

@@ -47,7 +47,7 @@ pub use packets::{
     ProfileProperty, Punch, RegistryData, RegistryEntry, RegistryTag, RemoveEntities, RotateHead,
     SetCarriedItem, SetCenterChunk, SetCompression, SetCreativeModeSlot, SetDefaultSpawnPosition,
     SetEntityData, SetEntityMotion, SetHealth, SetHeldSlot, SetTime, StatusRequest, StatusResponse,
-    StringKind, SwingAnimation, SynchronizePlayerPosition, SystemChat, TagRegistry,
+    StringKind, SwingAnimation, SynchronizePlayerPosition, SystemChat, TagRegistry, TakeItemEntity,
     UpdateAttributes, UpdateTags, UseItemOn, BIOME_CELLS, BLOCK_CELLS, COMMANDS_TREE,
     CONFIGURATION_CLIENTBOUND_PLUGIN_MESSAGE, CONFIGURATION_PLUGIN_MESSAGE, LIGHT_ARRAY_BYTES,
     MOVE_PLAYER_POS, MOVE_PLAYER_POS_ROT, MOVE_PLAYER_ROT, MOVE_PLAYER_STATUS_ONLY,

@@ -61,6 +61,14 @@ impl ItemEntity {
         out.extend_from_slice(&writer.into_bytes());
         out
     }
+
+    /// The metadata bytes of `set_entity_data` for this item, `0xFF` terminator
+    /// included (Шаг 55c partial pickup).
+    pub fn metadata_with_terminator(&self) -> Vec<u8> {
+        let mut metadata = self.metadata();
+        metadata.push(0xff);
+        metadata
+    }
 }
 
 #[cfg(test)]

@@ -39,7 +39,9 @@ pub use configuration::{
     CONFIGURATION_PLUGIN_MESSAGE, SELECT_KNOWN_PACKS, SELECT_KNOWN_PACKS_SERVERBOUND,
     UPDATE_ENABLED_FEATURES,
 };
-pub use entity::{AddEntity, PlayerInfoRemove, RemoveEntities, SetEntityMotion, SwingAnimation};
+pub use entity::{
+    AddEntity, PlayerInfoRemove, RemoveEntities, SetEntityMotion, SwingAnimation, TakeItemEntity,
+};
 pub use entity_meta::{
     AttributeEntry, AttributeModifier, EntityPositionSync, SetEntityData, UpdateAttributes,
 };
@@ -141,6 +143,7 @@ pub fn used_packet_keys() -> &'static [PacketKey] {
         UpdateAttributes::KEY,
         EntityPositionSync::KEY,
         SwingAnimation::KEY,
+        TakeItemEntity::KEY,
         // play, clientbound chat (Шаг 25a)
         PlayerChat::KEY,
         SystemChat::KEY,

@@ -99,6 +99,9 @@ pub struct Scheduler {
     entity_ids: super::entity_ids::EntityIdAllocator,
     /// Scatter/uuid stream of dropped items (Шаг 52c).
     drop_rng: super::rng::DropRng,
+    /// Item stack sizes for pickup (Шаг 55a), from the items report; 64 for an
+    /// unknown item.
+    items: Option<std::sync::Arc<data::ItemInfo>>,
 }
 
 impl Scheduler {
@@ -154,6 +157,7 @@ impl Scheduler {
             clock: std::sync::Arc::new(super::clock::WorldClock::new(true)),
             entity_ids: super::entity_ids::EntityIdAllocator::new(ITEM_IDS_START),
             drop_rng: super::rng::DropRng::new(DROP_RNG_SEED),
+            items: None,
         }
     }
 
@@ -401,6 +405,7 @@ impl Scheduler {
         // replay journal.
         self.update_swimming();
         self.step_items();
+        self.pickup_items();
         outcome.entities = self.refresh_entities();
         self.current_tick = tick;
         outcome
@@ -506,6 +511,206 @@ impl Scheduler {
                 if item.ticks_since_update >= ITEM_UPDATE_INTERVAL || landed {
                     item.ticks_since_update = 0;
                     item.update_due = true;
+                }
+            }
+        }
+    }
+
+    /// Attaches the item stats report item pickup reads for stack sizes
+    /// (Шаг 55a); without it every item is treated as a 64-stack.
+    pub(crate) fn set_items(&mut self, items: Option<std::sync::Arc<data::ItemInfo>>) {
+        self.items = items;
+    }
+
+    /// Picks up the items a nearby player can take (Шаг 55a/55b).
+    ///
+    /// Runs after the physics and before the visibility pass: an item a player
+    /// stands on is collected the same tick. The collector is the nearest
+    /// non-spectator player within `1.4` blocks of the item center; a whole
+    /// stack is added to the inventory (`Inventory::add_stack`), the item is
+    /// removed and the messages go out in the traced order: `take_item_entity`
+    /// to every viewer, `container_set_slot` to the collector, then
+    /// `remove_entities` to every viewer (7.8). A stack that does not fit whole
+    /// picks up nothing yet (partial pickup is Шаг 55c).
+    fn pickup_items(&mut self) {
+        // Every item is treated as a 64-stack without the items report.
+        let items = self.items.clone();
+        // The pickup delay ticks down first: PD 0 is taken immediately, PD 40
+        // on the 40th tick, PD 32767 effectively never (7.8).
+        for region in &mut self.regions {
+            let ids: Vec<i32> = region.items().map(|item| item.id).collect();
+            for id in ids {
+                if let Some(item) = region.item_mut(id) {
+                    if item.pickup_delay > 0 {
+                        item.pickup_delay -= 1;
+                    }
+                }
+            }
+        }
+
+        enum Pickup {
+            /// The whole stack was taken: take, slot, remove.
+            Full {
+                region: RegionId,
+                item: i32,
+                collector: PlayerId,
+                slot: i16,
+                state: i32,
+                stack: protocol::ItemStack,
+            },
+            /// Only part of the stack fit: slots + the reduced item (7.8).
+            Partial {
+                region: RegionId,
+                item: i32,
+                collector: PlayerId,
+                changed: Vec<(i16, i32, protocol::ItemStack)>,
+                accepted: i32,
+            },
+        }
+        let mut pickups: Vec<Pickup> = Vec::new();
+        for region in &mut self.regions {
+            let region_id = region.id();
+            let item_ids: Vec<i32> = region.items().map(|item| item.id).collect();
+            let player_ids: Vec<PlayerId> = region.player_ids().collect();
+            for item_id in item_ids {
+                let Some((item_pos, stack, delay)) = region
+                    .item(item_id)
+                    .map(|item| (item.pos, item.stack.clone(), item.pickup_delay))
+                else {
+                    continue;
+                };
+                if delay != 0 || stack.is_empty() {
+                    continue;
+                }
+                // The nearest non-spectator player within 1.4 blocks of the
+                // item center; ties break by ascending id for determinism.
+                let mut candidates: Vec<(PlayerId, f64)> = Vec::new();
+                for pid in &player_ids {
+                    let Some(player) = region.get(*pid) else {
+                        continue;
+                    };
+                    if player.game_mode() == 3 {
+                        continue;
+                    }
+                    let pose = player.position();
+                    let dx = pose.x - item_pos[0];
+                    let dy = pose.y + 0.9 - (item_pos[1] + 0.125);
+                    let dz = pose.z - item_pos[2];
+                    let dist_sq = dx * dx + dy * dy + dz * dz;
+                    if dist_sq <= 1.4 * 1.4 {
+                        candidates.push((*pid, dist_sq));
+                    }
+                }
+                candidates.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+                let max_stack = items.as_ref().map_or(64, |info| info.max_stack(stack.item));
+                for (pid, _) in candidates {
+                    let Some(player) = region.get_mut(pid) else {
+                        continue;
+                    };
+                    let inventory = player.inventory_mut();
+                    if let Some((slot, state)) = inventory.add_stack(&stack, max_stack) {
+                        pickups.push(Pickup::Full {
+                            region: region_id,
+                            item: item_id,
+                            collector: pid,
+                            slot,
+                            state,
+                            stack,
+                        });
+                        break;
+                    }
+                    // Partial: fill what existing stacks can take (7.8).
+                    let (accepted, changed) = inventory.add_partial(&stack, max_stack);
+                    if accepted > 0 {
+                        pickups.push(Pickup::Partial {
+                            region: region_id,
+                            item: item_id,
+                            collector: pid,
+                            changed,
+                            accepted,
+                        });
+                        break;
+                    }
+                }
+            }
+        }
+
+        for pickup in pickups {
+            match pickup {
+                Pickup::Full {
+                    region,
+                    item,
+                    collector,
+                    slot,
+                    state,
+                    stack,
+                } => {
+                    if let Some(region) = self.region_mut(region) {
+                        region.remove_item(item);
+                    }
+                    let viewers: Vec<PlayerId> = self.players().map(|player| player.id()).collect();
+                    for viewer in &viewers {
+                        self.deliver(
+                            *viewer,
+                            ServerMessage::TakeItem {
+                                item_entity_id: item,
+                                collector_id: collector,
+                                count: stack.count,
+                            },
+                        );
+                    }
+                    self.deliver(
+                        collector,
+                        ServerMessage::ContainerSetSlot {
+                            state_id: state,
+                            slot,
+                            item: stack,
+                        },
+                    );
+                    for viewer in viewers {
+                        self.deliver(viewer, ServerMessage::RemoveEntities { ids: vec![item] });
+                    }
+                }
+                Pickup::Partial {
+                    region,
+                    item,
+                    collector,
+                    changed,
+                    accepted,
+                } => {
+                    // The item keeps the remainder; the reduced stack goes to
+                    // every viewer as `set_entity_data`, the slots to the
+                    // collector, and no `take_item_entity` is sent (7.8).
+                    let Some((remaining_id, metadata)) = self
+                        .region_mut(region)
+                        .and_then(|region| region.item_mut(item))
+                        .map(|item| {
+                            item.stack.count -= accepted;
+                            (item.id, item.metadata_with_terminator())
+                        })
+                    else {
+                        continue;
+                    };
+                    for (slot, state, slot_stack) in changed {
+                        self.deliver(
+                            collector,
+                            ServerMessage::ContainerSetSlot {
+                                state_id: state,
+                                slot,
+                                item: slot_stack,
+                            },
+                        );
+                    }
+                    let viewers: Vec<PlayerId> = self.players().map(|player| player.id()).collect();
+                    for viewer in viewers {
+                        self.deliver(
+                            viewer,
+                            ServerMessage::SetEntityData {
+                                entity_id: remaining_id,
+                                metadata: metadata.clone(),
+                            },
+                        );
+                    }
                 }
             }
         }

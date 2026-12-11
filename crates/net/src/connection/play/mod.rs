@@ -22,10 +22,10 @@ use protocol::{
     ConfirmTeleportation, ContainerClick, ContainerClose, ContainerSetContent, ContainerSetSlot,
     DisconnectPlay, GameEvent, KeepAlive, LevelEvent, PacketReader, PickItemFromBlock,
     PlayerAbilities, PlayerAction, PlayerChat, PlayerCommand, PlayerInfoGameMode, PlayerInput,
-    Position, ProtocolState, Punch, SetCarriedItem, SetCreativeModeSlot, SetHeldSlot, SetTime,
-    StatusInfo, SynchronizePlayerPosition, SystemChat, UseItemOn, MAX_STRING_CHARS,
-    MOVE_PLAYER_POS, MOVE_PLAYER_POS_ROT, MOVE_PLAYER_ROT, MOVE_PLAYER_STATUS_ONLY,
-    PLAY_PLUGIN_MESSAGE,
+    Position, ProtocolState, Punch, RemoveEntities, SetCarriedItem, SetCreativeModeSlot,
+    SetEntityData, SetHeldSlot, SetTime, StatusInfo, SynchronizePlayerPosition, SystemChat,
+    TakeItemEntity, UseItemOn, MAX_STRING_CHARS, MOVE_PLAYER_POS, MOVE_PLAYER_POS_ROT,
+    MOVE_PLAYER_ROT, MOVE_PLAYER_STATUS_ONLY, PLAY_PLUGIN_MESSAGE,
 };
 use std::sync::Arc;
 
@@ -493,6 +493,55 @@ where
                 match message {
                     Some(ServerMessage::Send { id, payload }) => {
                         write_tracked(&mut writer, ProtocolState::Play, id, &payload).await?;
+                    }
+                    // A player picked up an item (Шаг 55a): `take_item_entity`.
+                    Some(ServerMessage::TakeItem {
+                        item_entity_id,
+                        collector_id,
+                        count,
+                    }) => {
+                        let packet = TakeItemEntity {
+                            item_entity_id,
+                            collector_id,
+                            count,
+                        };
+                        write_tracked(
+                            &mut writer,
+                            ProtocolState::Play,
+                            ids.id(TakeItemEntity::KEY),
+                            &packet.encode_payload()?,
+                        )
+                        .await?;
+                    }
+                    // A batch of entity ids goes away (Шаг 55a item pickup).
+                    Some(ServerMessage::RemoveEntities { ids: removed }) => {
+                        let packet = RemoveEntities {
+                            entity_ids: removed,
+                        };
+                        write_tracked(
+                            &mut writer,
+                            ProtocolState::Play,
+                            ids.id(RemoveEntities::KEY),
+                            &packet.encode_payload()?,
+                        )
+                        .await?;
+                    }
+                    // One set_entity_data (Шаг 55c partial item pickup).
+                    Some(ServerMessage::SetEntityData {
+                        entity_id,
+                        metadata,
+                    }) => {
+                        let packet = SetEntityData {
+                            entity_id,
+                            metadata,
+                        };
+                        write_tracked(
+                            &mut writer,
+                            ProtocolState::Play,
+                            ids.id(SetEntityData::KEY),
+                            &packet.encode_payload()?,
+                        )
+                        .await?;
                     }
                     // A block changed (Шаг 13b): the connection resolves the
                     // wire id and writes `block_update`.

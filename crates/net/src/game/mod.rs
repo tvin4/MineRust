@@ -541,6 +541,7 @@ fn game_loop(
         config.workers,
     );
     scheduler.set_store(config.store.clone());
+    scheduler.set_items(config.items.clone());
     scheduler.set_clock(Arc::clone(&config.clock));
     let mut recorder = Recorder::new(config.period);
     let mut replay = Replay::new(open_replay());
