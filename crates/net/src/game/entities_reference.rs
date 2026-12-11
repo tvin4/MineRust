@@ -222,6 +222,7 @@ pub(crate) fn naive_visibility_pass(regions: &mut [Region]) -> Vec<StreamEntitie
             swings: viewer_swings,
             item_spawn: Vec::new(),
             item_remove: Vec::new(),
+            item_moves: Vec::new(),
         };
         if !event.is_empty() {
             events.push(event);

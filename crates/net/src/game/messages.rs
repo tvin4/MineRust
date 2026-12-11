@@ -13,7 +13,9 @@ use std::sync::{Arc, Mutex};
 use protocol::{ItemStack, Position};
 use tokio::sync::mpsc;
 
-use super::entities::{EntityMove, EntityRemove, EntitySpawn, EntityStateUpdate, ItemSpawn};
+use super::entities::{
+    EntityMove, EntityRemove, EntitySpawn, EntityStateUpdate, ItemMove, ItemSpawn,
+};
 use super::region::PlayerPos;
 use playerdata::SavedItem;
 
@@ -256,6 +258,9 @@ pub enum ServerMessage {
         /// Dropped item ids to remove, in ascending id (Шаг 53a); one
         /// `remove_entities` for the batch.
         item_remove: Vec<i32>,
+        /// Dropped-item movement updates, in ascending id (Шаг 54d): each is a
+        /// `set_entity_motion` and, when the delta fits, a `move_entity_pos`.
+        item_moves: Vec<ItemMove>,
     },
     /// One block changed this tick (Шаг 13b): the connection writes
     /// `block_update` (id resolved at runtime from `BlockUpdate::KEY`). Sent

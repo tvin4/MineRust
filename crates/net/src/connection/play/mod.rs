@@ -654,6 +654,7 @@ where
                         moves,
                         item_spawn,
                         item_remove,
+                        item_moves,
                     }) => {
                         entities::write_entity_stream(
                             &mut writer,
@@ -665,6 +666,7 @@ where
                             &moves,
                             &item_spawn,
                             &item_remove,
+                            &item_moves,
                         )
                         .await?;
                     }

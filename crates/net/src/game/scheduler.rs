@@ -46,6 +46,11 @@ pub const ITEM_IDS_START: i32 = 1_000_000;
 /// modelled (see [`super::rng::DropRng`]).
 pub const DROP_RNG_SEED: u64 = 0x4D69_6E65_5275_7374;
 
+/// Ticks between dropped-item motion updates (Шаг 54d): vanilla sends the
+/// `set_entity_motion` + position pair once per second, i.e. every 20 ticks
+/// (54d0b, proved by the `0.98²⁰` velocity ratio), plus one on landing.
+pub const ITEM_UPDATE_INTERVAL: u32 = 20;
+
 /// Ticks every region once per tick, inline or through the region pool, then
 /// applies the transfers.
 #[derive(Debug, Default)]
@@ -487,11 +492,21 @@ impl Scheduler {
                     on_ground: item.on_ground,
                     age: item.age,
                 };
+                let was_on_ground = item.on_ground;
                 let stepped = super::item_physics::step(store.as_ref(), &body);
                 item.pos = stepped.pos;
                 item.velocity = stepped.motion;
                 item.on_ground = stepped.on_ground;
                 item.age = item.age.saturating_add(1);
+                // Vanilla sends the motion + position pair once per 20 ticks and
+                // on landing (54d0b); the visibility pass turns the flag into
+                // the packets and resets the baseline.
+                item.ticks_since_update = item.ticks_since_update.saturating_add(1);
+                let landed = stepped.on_ground && !was_on_ground;
+                if item.ticks_since_update >= ITEM_UPDATE_INTERVAL || landed {
+                    item.ticks_since_update = 0;
+                    item.update_due = true;
+                }
             }
         }
     }
@@ -709,6 +724,7 @@ fn merge_entity_events(
                     if let Some(item) = item.take() {
                         event.item_spawn = item.item_spawn;
                         event.item_remove = item.item_remove;
+                        event.item_moves = item.item_moves;
                     }
                     merged.push(event);
                 }

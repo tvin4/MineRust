@@ -39,6 +39,14 @@ pub struct ItemEntity {
     /// Whether the item rested on a block at the end of the last physics tick
     /// (Шаг 54). A grounded item sleeps between its phase ticks.
     pub on_ground: bool,
+    /// Ticks since the last motion update was sent to the viewers (Шаг 54d).
+    /// Vanilla sends the pair once per 20 ticks (54d0b) and on landing.
+    pub ticks_since_update: u32,
+    /// Position the last motion update was measured from (Шаг 54d).
+    pub last_update_pos: [f64; 3],
+    /// Set by the physics pass when a motion update is due this tick; the
+    /// visibility pass turns it into the packets and clears it.
+    pub update_due: bool,
 }
 
 impl ItemEntity {
@@ -75,6 +83,9 @@ mod tests {
             age: 0,
             pickup_delay: 10,
             on_ground: false,
+            ticks_since_update: 0,
+            last_update_pos: [0.0, 0.0, 0.0],
+            update_due: false,
         };
         assert_eq!(item.metadata(), vec![0x08, 0x07, 0x01, 0x01, 0x00, 0x00]);
         // Full set_entity_data payload: id, metadata, 0xFF.
@@ -104,6 +115,9 @@ mod tests {
             age: 0,
             pickup_delay: 10,
             on_ground: false,
+            ticks_since_update: 0,
+            last_update_pos: [0.0, 0.0, 0.0],
+            update_due: false,
         };
         let packet = protocol::SetEntityData {
             entity_id: item.id,

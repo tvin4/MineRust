@@ -53,6 +53,7 @@ fn swings_reach_the_observer_through_the_scheduler() {
             swings: event.swings.clone(),
             item_spawn: event.item_spawn.clone(),
             item_remove: event.item_remove.clone(),
+            item_moves: event.item_moves.clone(),
         };
         scheduler.deliver(event.player, message);
     }

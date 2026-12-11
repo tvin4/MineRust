@@ -21,7 +21,9 @@ use tokio::io::AsyncWrite;
 use crate::entity_packets::push_entity_stream;
 use crate::error::ConnectionError;
 use crate::frame::write_tracked;
-use crate::game::{EntityMove, EntityRemove, EntitySpawn, EntityStateUpdate, ItemSpawn, PlayerId};
+use crate::game::{
+    EntityMove, EntityRemove, EntitySpawn, EntityStateUpdate, ItemMove, ItemSpawn, PlayerId,
+};
 
 /// Writes every packet of one entity-stream event, in send order.
 #[allow(clippy::too_many_arguments)]
@@ -35,6 +37,7 @@ pub(super) async fn write_entity_stream<W>(
     moves: &[EntityMove],
     item_spawn: &[ItemSpawn],
     item_remove: &[i32],
+    item_moves: &[ItemMove],
 ) -> Result<(), ConnectionError>
 where
     W: AsyncWrite + Unpin,
@@ -50,6 +53,7 @@ where
         moves,
         item_spawn,
         item_remove,
+        item_moves,
         &mut packets,
     )?;
     for (key, payload) in packets {

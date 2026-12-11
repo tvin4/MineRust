@@ -72,7 +72,7 @@ pub use clock::WorldClock;
 pub use entities::{
     byte_angle, is_swimming, pitch_byte, pose_and_flags, pose_of, relative_delta, state_flags,
     view_radius, EntityMotion, EntityMove, EntityRemove, EntitySpawn, EntityStateUpdate, Forced,
-    ItemSpawn, StreamEntities, BLOCKS_PER_CHUNK, CRAWLING_HEIGHT, CROUCHING_HEIGHT,
+    ItemMove, ItemSpawn, StreamEntities, BLOCKS_PER_CHUNK, CRAWLING_HEIGHT, CROUCHING_HEIGHT,
     PLAYER_ENTITY_TYPE, STANDING_HEIGHT,
 };
 pub use entity_ids::EntityIdAllocator;
@@ -1250,6 +1250,7 @@ fn deliver_entities(scheduler: &mut Scheduler, events: &[StreamEntities]) {
             swings: event.swings.clone(),
             item_spawn: event.item_spawn.clone(),
             item_remove: event.item_remove.clone(),
+            item_moves: event.item_moves.clone(),
         };
         if let Some(kick) = scheduler.deliver(event.player, message) {
             warn!(

@@ -212,6 +212,26 @@ pub struct ItemSpawn {
     pub velocity: [f64; 3],
 }
 
+/// A movement update for one dropped item, as one viewer must receive it
+/// (Шаг 54d): `set_entity_motion` with the new velocity and a `move_entity_pos`
+/// with the relative delta when it fits `i16` (±8 blocks per axis).
+///
+/// Vanilla sends this pair once per 20 ticks (1 s, 54d0b) and on landing; the
+/// item's velocity lets the client extrapolate between updates. When the delta
+/// overflows `i16` vanilla uses `entity_position_sync`, whose item layout is not
+/// decoded yet (54d0b), so `position` is `None` there and only the velocity
+/// goes out (documented gap).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ItemMove {
+    /// Item network id.
+    pub id: i32,
+    /// The item's velocity after this tick.
+    pub velocity: [f64; 3],
+    /// Relative delta since the last sent position, in 1/4096 blocks, or `None`
+    /// when it does not fit `i16`.
+    pub position: Option<[i16; 3]>,
+}
+
 /// Everything one viewer must be told about other players this tick.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StreamEntities {
@@ -240,6 +260,8 @@ pub struct StreamEntities {
     /// Dropped item ids the viewer stops seeing this tick, in ascending id
     /// (Шаг 53a).
     pub item_remove: Vec<i32>,
+    /// Dropped-item movement updates, in ascending id (Шаг 54d).
+    pub item_moves: Vec<ItemMove>,
 }
 
 /// Entity metadata flags of the confirmed sneak/sprint/swim state.
@@ -416,6 +438,7 @@ impl StreamEntities {
             && self.swings.is_empty()
             && self.item_spawn.is_empty()
             && self.item_remove.is_empty()
+            && self.item_moves.is_empty()
     }
 }
 
@@ -739,6 +762,7 @@ pub(crate) fn visibility_pass(regions: &mut [Region]) -> Vec<StreamEntities> {
             swings: swings_now,
             item_spawn: Vec::new(),
             item_remove: Vec::new(),
+            item_moves: Vec::new(),
         });
     }
 
@@ -792,20 +816,57 @@ pub(crate) fn visibility_pass(regions: &mut [Region]) -> Vec<StreamEntities> {
 /// this one is deliberately simple (no pairwise matrix): a handful of items per
 /// area does not need the O(P²) machinery.
 pub(crate) fn item_visibility_pass(regions: &mut [Region]) -> Vec<StreamEntities> {
-    // Snapshot every item, in (region, id) order, then by id.
-    let mut items: Vec<ItemSpawn> = Vec::new();
+    // Snapshot every item, in (region, id) order, then by id. Besides the spawn
+    // record each entry carries what a movement update needs (Шаг 54d).
+    struct Snap {
+        spawn: ItemSpawn,
+        last: [f64; 3],
+        due: bool,
+    }
+    let mut items: Vec<Snap> = Vec::new();
     for region in regions.iter() {
         for item in region.items() {
-            items.push(ItemSpawn {
-                id: item.id,
-                uuid: item.uuid,
-                stack: item.stack.clone(),
-                pos: item.pos,
-                velocity: item.velocity,
+            items.push(Snap {
+                spawn: ItemSpawn {
+                    id: item.id,
+                    uuid: item.uuid,
+                    stack: item.stack.clone(),
+                    pos: item.pos,
+                    velocity: item.velocity,
+                },
+                last: item.last_update_pos,
+                due: item.update_due,
             });
         }
     }
-    items.sort_by_key(|item| item.id);
+    items.sort_by_key(|snap| snap.spawn.id);
+
+    // The movement updates due this tick, one per item, shared by all viewers.
+    // A delta that fits `i16` (±8 blocks per axis) becomes `move_entity_pos`;
+    // otherwise only the velocity goes out (the item `entity_position_sync`
+    // layout is not decoded yet, 54d0b).
+    let due: Vec<(i32, ItemMove)> = items
+        .iter()
+        .filter(|snap| snap.due)
+        .map(|snap| {
+            let quantize = |delta: f64| (delta * 4096.0).round();
+            let dx = quantize(snap.spawn.pos[0] - snap.last[0]);
+            let dy = quantize(snap.spawn.pos[1] - snap.last[1]);
+            let dz = quantize(snap.spawn.pos[2] - snap.last[2]);
+            let fits = [dx, dy, dz]
+                .iter()
+                .all(|value| *value >= -32768.0 && *value <= 32767.0);
+            let position = fits.then_some([dx as i16, dy as i16, dz as i16]);
+            (
+                snap.spawn.id,
+                ItemMove {
+                    id: snap.spawn.id,
+                    velocity: snap.spawn.velocity,
+                    position,
+                },
+            )
+        })
+        .collect();
 
     // Snapshot every viewer with its radius, position and remembered set.
     let mut viewer_id: Vec<PlayerId> = Vec::new();
@@ -837,14 +898,21 @@ pub(crate) fn item_visibility_pass(regions: &mut [Region]) -> Vec<StreamEntities
         let radius_sq = radius * radius;
         let mut now = BTreeSet::new();
         let mut spawn = Vec::new();
-        for item in &items {
-            let dx = item.pos[0] - pose.x;
-            let dy = item.pos[1] - pose.y;
-            let dz = item.pos[2] - pose.z;
+        let mut moves = Vec::new();
+        for snap in &items {
+            let item = &snap.spawn;
+            let (dx, dy, dz) = (
+                item.pos[0] - pose.x,
+                item.pos[1] - pose.y,
+                item.pos[2] - pose.z,
+            );
             if dx * dx + dy * dy + dz * dz <= radius_sq {
                 now.insert(item.id);
                 if !before[i].contains(&item.id) {
                     spawn.push(item.clone());
+                }
+                if let Some((_, moved)) = due.iter().find(|(id, _)| *id == item.id) {
+                    moves.push(*moved);
                 }
             }
         }
@@ -853,7 +921,7 @@ pub(crate) fn item_visibility_pass(regions: &mut [Region]) -> Vec<StreamEntities
             .copied()
             .filter(|id| !now.contains(id))
             .collect();
-        if !spawn.is_empty() || !remove.is_empty() {
+        if !spawn.is_empty() || !remove.is_empty() || !moves.is_empty() {
             events.push(StreamEntities {
                 region: viewer_region[i],
                 player: viewer_id[i],
@@ -865,6 +933,7 @@ pub(crate) fn item_visibility_pass(regions: &mut [Region]) -> Vec<StreamEntities
                 swings: Vec::new(),
                 item_spawn: spawn,
                 item_remove: remove,
+                item_moves: moves,
             });
         }
         now_sets.push(now);
@@ -881,6 +950,17 @@ pub(crate) fn item_visibility_pass(regions: &mut [Region]) -> Vec<StreamEntities
             let now = std::mem::take(&mut now_sets[viewer_index]);
             *player.visible_items_mut() = now;
             viewer_index += 1;
+        }
+        // The due updates were carried above: reset the baseline and the flag.
+        let item_ids: Vec<i32> = region.items().map(|item| item.id).collect();
+        for id in item_ids {
+            let Some(item) = region.item_mut(id) else {
+                continue;
+            };
+            if item.update_due {
+                item.update_due = false;
+                item.last_update_pos = item.pos;
+            }
         }
     }
     events

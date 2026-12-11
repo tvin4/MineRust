@@ -18,13 +18,13 @@
 use protocol::{
     AddEntity, AttributeEntry, AttributeModifier, CodecError, EntityPositionSync, MoveEntityPos,
     MoveEntityPosRot, MoveEntityRot, MoveHeader, PacketKey, PacketWriter, PlayerInfoEntry,
-    PlayerInfoRemove, PlayerInfoUpdate, RemoveEntities, RotateHead, SetEntityData, SwingAnimation,
-    UpdateAttributes,
+    PlayerInfoRemove, PlayerInfoUpdate, RemoveEntities, RotateHead, SetEntityData, SetEntityMotion,
+    SwingAnimation, UpdateAttributes,
 };
 
 use crate::game::{
     byte_angle, pitch_byte, pose_and_flags, EntityMotion, EntityMove, EntityRemove, EntitySpawn,
-    EntityStateUpdate, Forced, ItemSpawn, PlayerId, PLAYER_ENTITY_TYPE,
+    EntityStateUpdate, Forced, ItemMove, ItemSpawn, PlayerId, PLAYER_ENTITY_TYPE,
 };
 
 /// First metadata snapshot of a spawned player (`set_entity_data`, len 11).
@@ -494,6 +494,38 @@ pub fn push_swings(
     Ok(())
 }
 
+/// Pushes one dropped-item movement update (Шаг 54d): `set_entity_motion` with
+/// the new velocity, then `move_entity_pos` with the relative delta when it fits
+/// `i16`. When the delta overflows, only the velocity goes out — the item
+/// `entity_position_sync` layout is not decoded yet (54d0b).
+///
+/// SOURCE: 54d0b (`s54tick`): every 20 ticks vanilla sends this pair, relative
+/// while the delta is within ±8 blocks per axis.
+pub fn push_item_motion(
+    moved: &ItemMove,
+    out: &mut Vec<(PacketKey, Vec<u8>)>,
+) -> Result<(), CodecError> {
+    let motion = SetEntityMotion {
+        entity_id: moved.id,
+        velocity: moved.velocity,
+    };
+    out.push((SetEntityMotion::KEY, motion.encode_payload()?));
+    if let Some([dx, dy, dz]) = moved.position {
+        let pos = MoveEntityPos {
+            entity_id: moved.id,
+            header: MoveHeader {
+                flags: 0x00,
+                kind: None,
+            },
+            dx,
+            dy,
+            dz,
+        };
+        out.push((MoveEntityPos::KEY, pos.encode_payload()?));
+    }
+    Ok(())
+}
+
 /// Pushes every packet of one entity-stream event, in send order.
 #[allow(clippy::too_many_arguments)]
 pub fn push_entity_stream(
@@ -504,6 +536,7 @@ pub fn push_entity_stream(
     moves: &[EntityMove],
     item_spawn: &[ItemSpawn],
     item_remove: &[i32],
+    item_moves: &[ItemMove],
     out: &mut Vec<(PacketKey, Vec<u8>)>,
 ) -> Result<(), CodecError> {
     push_swings(swings, out)?;
@@ -540,6 +573,11 @@ pub fn push_entity_stream(
             entity_ids: item_remove.to_vec(),
         };
         out.push((RemoveEntities::KEY, packet.encode_payload()?));
+    }
+    // Item movement updates of the same event (Шаг 54d): `set_entity_motion`
+    // then, when the delta fits, `move_entity_pos`, per update in ascending id.
+    for moved in item_moves {
+        push_item_motion(moved, out)?;
     }
     Ok(())
 }
@@ -1242,6 +1280,7 @@ mod tests {
             &[],
             std::slice::from_ref(&item),
             &[],
+            &[],
             &mut out,
         )
         .expect("encodable");
@@ -1249,11 +1288,41 @@ mod tests {
         assert_eq!(keys, vec![AddEntity::KEY, SetEntityData::KEY]);
 
         let mut out = Vec::new();
-        push_entity_stream(&[], &[], &[], &[], &[], &[], &[9001], &mut out).expect("encodable");
+        push_entity_stream(&[], &[], &[], &[], &[], &[], &[9001], &[], &mut out)
+            .expect("encodable");
         let keys: Vec<PacketKey> = out.iter().map(|(key, _)| *key).collect();
         assert_eq!(keys, vec![RemoveEntities::KEY]);
         let mut reader = PacketReader::new(&out[0].1);
         let decoded = RemoveEntities::decode_payload(&mut reader).expect("decodable");
         assert_eq!(decoded.entity_ids, vec![9001]);
+    }
+
+    /// One item movement update is `set_entity_motion` then `move_entity_pos`;
+    /// when the delta overflows `i16` only the velocity goes out (Шаг 54d).
+    #[test]
+    fn an_item_move_is_set_entity_motion_then_move_entity_pos() {
+        let moved = ItemMove {
+            id: 9001,
+            velocity: [0.1, 0.2, -0.05],
+            position: Some([409, -819, 0]),
+        };
+        let mut out = Vec::new();
+        push_item_motion(&moved, &mut out).expect("encodable");
+        let keys: Vec<PacketKey> = out.iter().map(|(key, _)| *key).collect();
+        assert_eq!(keys, vec![SetEntityMotion::KEY, MoveEntityPos::KEY]);
+        let mut reader = PacketReader::new(&out[1].1);
+        let decoded = MoveEntityPos::decode_payload(&mut reader).expect("decodable");
+        assert_eq!(decoded.entity_id, 9001);
+        assert_eq!((decoded.dx, decoded.dy, decoded.dz), (409, -819, 0));
+
+        let far = ItemMove {
+            id: 9001,
+            velocity: [2.0, 0.0, 0.0],
+            position: None,
+        };
+        let mut out = Vec::new();
+        push_item_motion(&far, &mut out).expect("encodable");
+        assert_eq!(out.len(), 1, "no position packet when the delta overflows");
+        assert_eq!(out[0].0, SetEntityMotion::KEY);
     }
 }

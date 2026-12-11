@@ -776,6 +776,9 @@ fn dropped_item(id: i32, x: f64, y: f64, z: f64) -> ItemEntity {
         age: 0,
         pickup_delay: 10,
         on_ground: false,
+        ticks_since_update: 0,
+        last_update_pos: [0.0, 0.0, 0.0],
+        update_due: false,
     }
 }
 
@@ -886,4 +889,41 @@ fn two_viewers_see_the_item_until_one_leaves_the_zone() {
         .expect("B")
         .visible_items()
         .contains(&5));
+}
+
+/// A due item movement update becomes one `ItemMove` with the velocity and the
+/// relative delta, then clears (Шаг 54d).
+#[test]
+fn a_due_item_move_carries_velocity_and_delta() {
+    let mut scheduler = Scheduler::new(vec![region_with(&[(1, (0, 64, 0))])]);
+    let mut item = dropped_item(5, 0.5, 64.0, 0.5);
+    item.last_update_pos = [0.3, 64.0, 0.5];
+    item.update_due = true;
+    scheduler.insert_item(item);
+
+    let events = scheduler.refresh_entities();
+    let event = event_of(&events, 1).expect("the viewer hears the move");
+    assert_eq!(event.item_moves.len(), 1);
+    let moved = event.item_moves[0];
+    assert_eq!(moved.id, 5);
+    assert_eq!(moved.velocity, [0.0, 0.2, 0.0]);
+    // (0.5 - 0.3) * 4096 = 819.2 -> 819.
+    assert_eq!(moved.position, Some([819, 0, 0]));
+
+    let item = scheduler
+        .region(SINGLE_REGION)
+        .expect("the region")
+        .item(5)
+        .expect("the item");
+    assert!(!item.update_due, "the flag is cleared after the pass");
+    assert_eq!(
+        item.last_update_pos,
+        [0.5, 64.0, 0.5],
+        "the baseline advanced"
+    );
+
+    assert!(
+        scheduler.refresh_entities().is_empty(),
+        "nothing new to send"
+    );
 }
