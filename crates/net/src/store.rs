@@ -683,6 +683,14 @@ impl ChunkStore {
             .is_some_and(|state| self.is_water(state))
     }
 
+    /// Whether the block at `(x, y, z)` is lava (Шаг 57a): an item in lava is
+    /// destroyed after two ticks (49c).
+    pub fn is_lava_at(&self, x: i32, y: i32, z: i32) -> bool {
+        self.block(x, y, z)
+            .and_then(|state| self.blocks().block_name(state))
+            .is_some_and(|name| name == "minecraft:lava")
+    }
+
     /// Height of the water surface above the block base at `(x, y, z)`, or
     /// `None` when the cell holds no water (or the chunk is not loaded).
     pub fn water_surface_at(&self, x: i32, y: i32, z: i32) -> Option<f32> {

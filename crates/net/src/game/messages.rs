@@ -287,6 +287,9 @@ pub enum ServerMessage {
         /// Raw metadata bytes (the `0xFF` terminator included).
         metadata: Vec<u8>,
     },
+    /// One positional sound (Шаг 57a: an item dying in lava plays the traced
+    /// sound after its removal).
+    Sound(protocol::Sound),
     /// One block changed this tick (Шаг 13b): the connection writes
     /// `block_update` (id resolved at runtime from `BlockUpdate::KEY`). Sent
     /// to every observer, the digger included.

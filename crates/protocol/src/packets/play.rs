@@ -1234,6 +1234,77 @@ impl LevelEvent {
     }
 }
 
+/// Clientbound `sound`: a positional sound effect (play id 119).
+///
+/// SOURCE: the `s49fluid` trace (Шаг 49c/57a): a dropped item that dies in lava
+/// ends with `remove_entities` and then this packet at the item's position,
+/// `sound_id` 700, `source` 8, volume `0.4`. The position is the fixed-point
+/// `i32 = round(coord * 8)` the trace shows (`804/8 = 100.5`). The pitch and the
+/// seed are random per play; the traced pitch was `2.2602763` (one sample,
+/// `unverified`). The project's own `registries.json` does not list the
+/// synchronized `sound_event` registry, so the id is taken from the trace.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sound {
+    /// `sound_event` registry id (700 for the item-death sound in the trace).
+    pub sound_id: i32,
+    /// Sound source/category (`8` in the trace).
+    pub source: i32,
+    /// World X of the effect.
+    pub x: f64,
+    /// World Y of the effect.
+    pub y: f64,
+    /// World Z of the effect.
+    pub z: f64,
+    /// Volume (`0.4` in the trace).
+    pub volume: f32,
+    /// Pitch (random per play).
+    pub pitch: f32,
+    /// Random seed.
+    pub seed: i64,
+}
+
+impl Sound {
+    /// Packet id of `sound` (play state, clientbound).
+    pub const ID: u32 = 0x77;
+
+    /// Key that resolves the sound id at runtime.
+    pub const KEY: PacketKey =
+        PacketKey::clientbound(ProtocolState::Play, "minecraft:sound", Self::ID);
+
+    /// The fixed-point position a coordinate is written at (`coord * 8`).
+    pub fn fixed(value: f64) -> i32 {
+        (value * 8.0).round() as i32
+    }
+
+    /// Encodes the payload (packet id excluded).
+    pub fn encode_payload(&self) -> Result<Vec<u8>, CodecError> {
+        let mut writer = PacketWriter::new();
+        writer.write_varint(self.sound_id);
+        writer.write_varint(self.source);
+        writer.write_i32(Self::fixed(self.x));
+        writer.write_i32(Self::fixed(self.y));
+        writer.write_i32(Self::fixed(self.z));
+        writer.write_f32(self.volume);
+        writer.write_f32(self.pitch);
+        writer.write_i64(self.seed);
+        Ok(writer.into_bytes())
+    }
+
+    /// Decodes the payload; the packet id must already be consumed.
+    pub fn decode_payload(reader: &mut PacketReader<'_>) -> Result<Self, CodecError> {
+        Ok(Self {
+            sound_id: reader.read_varint()?,
+            source: reader.read_varint()?,
+            x: f64::from(reader.read_i32()?) / 8.0,
+            y: f64::from(reader.read_i32()?) / 8.0,
+            z: f64::from(reader.read_i32()?) / 8.0,
+            volume: reader.read_f32()?,
+            pitch: reader.read_f32()?,
+            seed: reader.read_i64()?,
+        })
+    }
+}
+
 /// Serverbound Player Action: the client's block-breaking signal (play id
 /// 0x29).
 ///
@@ -3658,5 +3729,40 @@ mod chat_tests {
             }
         );
         assert_eq!(packet.encode_payload(), day);
+    }
+
+    /// The `sound` payload prefix matches the `s49fluid` trace (Шаг 57a): id 700,
+    /// source 8, position (`i32 = coord * 8`), volume 0.4, traced pitch; the
+    /// seed is random and round-trips.
+    #[test]
+    fn the_item_death_sound_prefix_matches_the_trace() {
+        let packet = Sound {
+            sound_id: 700,
+            source: 8,
+            x: 100.5,
+            y: 200.5,
+            z: -51.5,
+            volume: 0.4,
+            pitch: 2.2602763,
+            seed: 0,
+        };
+        let encoded = packet.encode_payload().expect("encodable");
+        assert_eq!(
+            &encoded[..23],
+            &[
+                0xbc, 0x05, 0x08, 0x00, 0x00, 0x03, 0x24, 0x00, 0x00, 0x06, 0x44, 0xff, 0xff, 0xfe,
+                0x64, 0x3e, 0xcc, 0xcc, 0xcd, 0x40, 0x10, 0xa8, 0x5e,
+            ],
+            "the traced prefix (id, source, position, volume, pitch)"
+        );
+        let mut reader = PacketReader::new(&encoded);
+        let decoded = Sound::decode_payload(&mut reader).expect("decodable");
+        assert_eq!(decoded.sound_id, 700);
+        assert_eq!(decoded.source, 8);
+        assert_eq!(decoded.x, 100.5);
+        assert_eq!(decoded.y, 200.5);
+        assert_eq!(decoded.z, -51.5);
+        assert!((decoded.volume - 0.4).abs() < 1e-6);
+        assert_eq!(decoded.seed, 0);
     }
 }

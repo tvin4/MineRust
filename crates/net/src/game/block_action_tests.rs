@@ -39,7 +39,8 @@ fn test_blocks() -> Arc<BlockStates> {
         {"id": 5, "properties": {"half": "lower"}, "default": true},
         {"id": 6, "properties": {"half": "upper"}}]},
       "minecraft:kelp_plant": {"states": [{"id": 7, "default": true}]},
-      "minecraft:kelp": {"states": [{"id": 8, "properties": {"age": "0"}, "default": true}]}
+      "minecraft:kelp": {"states": [{"id": 8, "properties": {"age": "0"}, "default": true}]},
+      "minecraft:lava": {"states": [{"id": 9, "default": true}]}
     }"#;
     Arc::new(BlockStates::parse(text, "test".to_owned()).expect("a valid report"))
 }
@@ -1552,6 +1553,7 @@ fn a_nearby_player_picks_up_the_item() {
         update_due: false,
         merge_ticks: 0,
         merge_due: false,
+        lava_ticks: 0,
     };
     item.pickup_delay = 0;
     scheduler.insert_item(item);
@@ -1621,6 +1623,7 @@ fn the_pickup_delay_blocks_the_early_pickup() {
         update_due: false,
         merge_ticks: 0,
         merge_due: false,
+        lava_ticks: 0,
     };
     scheduler.insert_item(item);
 
@@ -1658,6 +1661,7 @@ fn an_item_beyond_the_pickup_radius_stays() {
         update_due: false,
         merge_ticks: 0,
         merge_due: false,
+        lava_ticks: 0,
     };
     scheduler.insert_item(item);
     scheduler.tick(1, Instant::now());
@@ -1692,6 +1696,7 @@ fn a_spectator_does_not_pick_up_the_item() {
         update_due: false,
         merge_ticks: 0,
         merge_due: false,
+        lava_ticks: 0,
     };
     scheduler.insert_item(item);
     scheduler.tick(1, Instant::now());
@@ -1726,6 +1731,7 @@ fn a_creative_player_picks_up_the_item() {
         update_due: false,
         merge_ticks: 0,
         merge_due: false,
+        lava_ticks: 0,
     };
     scheduler.insert_item(item);
     scheduler.tick(1, Instant::now());
@@ -1757,6 +1763,7 @@ fn far_item(
         update_due: false,
         merge_ticks: 0,
         merge_due: true,
+        lava_ticks: 0,
     }
 }
 
@@ -1853,4 +1860,66 @@ fn an_aged_item_despawns() {
         matches!(receiver_a.try_recv(), Ok(ServerMessage::RemoveEntities { ids }) if ids == vec![10]),
         "the aged item is removed"
     );
+}
+
+/// An item standing in lava dies on the second tick: one `remove_entities` and
+/// the death `sound` (Шаг 57a, 49c).
+#[test]
+fn an_item_in_lava_dies_on_the_second_tick() {
+    let store = store_with_traced_chunk();
+    store.set_block(93, 123, -22, 9).expect("the lava write");
+    let (mut scheduler, mut receiver_a, _receiver_b) = two_players();
+    scheduler.set_store(Some(store));
+    let item = super::item_entity::ItemEntity {
+        id: 20,
+        uuid: [0x77; 16],
+        stack: ItemStack::new(1, 1),
+        pos: [93.5, 123.0, -21.5],
+        velocity: [0.0, 0.0, 0.0],
+        age: 0,
+        pickup_delay: 32767,
+        on_ground: true,
+        ticks_since_update: 0,
+        last_update_pos: [93.5, 123.0, -21.5],
+        update_due: false,
+        merge_ticks: 0,
+        merge_due: false,
+        lava_ticks: 0,
+    };
+    scheduler.insert_item(item);
+
+    scheduler.tick(1, Instant::now());
+    assert_eq!(
+        scheduler
+            .region(SINGLE_REGION)
+            .expect("the region")
+            .item_count(),
+        1,
+        "alive on the first lava tick"
+    );
+    scheduler.tick(2, Instant::now());
+    assert_eq!(
+        scheduler
+            .region(SINGLE_REGION)
+            .expect("the region")
+            .item_count(),
+        0,
+        "gone on the second lava tick"
+    );
+
+    let (mut saw_remove, mut saw_sound) = (false, false);
+    while let Ok(message) = receiver_a.try_recv() {
+        match message {
+            ServerMessage::RemoveEntities { ids } if ids == vec![20] => saw_remove = true,
+            ServerMessage::Sound(packet) => {
+                assert_eq!(packet.sound_id, 700);
+                assert_eq!(packet.source, 8);
+                assert!((packet.volume - 0.4).abs() < 1e-6);
+                saw_sound = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_remove, "the item is removed");
+    assert!(saw_sound, "the death sound follows the removal");
 }

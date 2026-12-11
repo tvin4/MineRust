@@ -59,7 +59,7 @@ pub use play::{
     LevelEvent, LoginPlay, PickItemFromBlock, PlayerAbilities, PlayerAction, PlayerChat,
     PlayerCommand, PlayerInfoEntry, PlayerInfoGameMode, PlayerInfoUpdate, PlayerInput, Punch,
     SetCarriedItem, SetCenterChunk, SetCreativeModeSlot, SetDefaultSpawnPosition, SetHealth,
-    SetHeldSlot, SetTime, SynchronizePlayerPosition, SystemChat, UseItemOn, COMMANDS_TREE,
+    SetHeldSlot, SetTime, Sound, SynchronizePlayerPosition, SystemChat, UseItemOn, COMMANDS_TREE,
     MOVE_PLAYER_POS, MOVE_PLAYER_POS_ROT, MOVE_PLAYER_ROT, MOVE_PLAYER_STATUS_ONLY,
     PLAY_PLUGIN_MESSAGE,
 };
@@ -125,6 +125,7 @@ pub fn used_packet_keys() -> &'static [PacketKey] {
         BlockChangedAck::KEY,
         BlockDestruction::KEY,
         LevelEvent::KEY,
+        Sound::KEY,
         SetHealth::KEY,
         // play, clientbound inventory (Шаг 24a)
         ContainerSetContent::KEY,

@@ -813,3 +813,17 @@ Motion [0.5,0,0]), `air` (y=203, Motion [0.5,0.2,0]), `burst` (40 тиков б�
 `rotation` игро-варианта нет. Проверено по 1700+ записям предметов в
 `step54d0-*`/`step54d0b-tick` (yaw совпадает с поворотом дропа). Абсолют шлётся
 при |дельта| > 8 блоков на ось. Наш encoder воспроизводит байты (юнит-тест).
+
+**57a — предмет в лаве по проводу (уточнение 49c, `s49fluid`).** Переснят
+провод (`%MINERUST_DATA%\step57-s49fluid`). Предмет в лаве **не** получает
+`set_entity_data` с `Health`/`Fire`: на проводе у него только стартовая метадата
+стека (`08 07 …`), затем `remove_entities` и `sound`. NBT `/data get`: tick0
+Health 5 Fire 0; tick1 Health 1 Fire 300; tick2 удалён. Значит Health/Fire —
+серверные, клиенту не синхронизируются; смерть = `remove_entities` + `sound`.
+
+`sound` (id 119 = `minecraft:sound`), payload из записи:
+`sound_event` 700, source 8, position `i32 = round(coord*8)` = (804,1604,−412) →
+(100.5,200.5,−51.5), volume `0.4`, pitch f32 `2.2602763`, seed i64 (random).
+Питч — один образец (`unverified`); seed случаен, побайтно не совпадает.
+`sound_event` — синхронизируемый реестр, в `registries.json` его нет, id 700
+взят из записи.

@@ -53,6 +53,8 @@ pub struct ItemEntity {
     pub merge_ticks: u32,
     /// Set by the physics pass when the merge check is due (Шаг 56a).
     pub merge_due: bool,
+    /// Consecutive ticks the item has stood in lava (Шаг 57a); it dies at 2.
+    pub lava_ticks: u32,
 }
 
 impl ItemEntity {
@@ -102,6 +104,7 @@ mod tests {
             update_due: false,
             merge_ticks: 0,
             merge_due: false,
+            lava_ticks: 0,
         };
         assert_eq!(item.metadata(), vec![0x08, 0x07, 0x01, 0x01, 0x00, 0x00]);
         // Full set_entity_data payload: id, metadata, 0xFF.
@@ -136,6 +139,7 @@ mod tests {
             update_due: false,
             merge_ticks: 0,
             merge_due: false,
+            lava_ticks: 0,
         };
         let packet = protocol::SetEntityData {
             entity_id: item.id,

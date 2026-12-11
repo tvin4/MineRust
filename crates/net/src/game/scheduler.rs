@@ -58,6 +58,17 @@ pub const MERGE_INTERVAL_TICKS: u32 = 10;
 /// `Age` at which a dropped item despawns (Шаг 56b; 48c measured exactly 6000).
 pub const ITEM_LIFETIME_TICKS: i32 = 6000;
 
+/// Ticks in lava before a dropped item dies (Шаг 57a; 49c: the first lava tick
+/// sets Health 1, the second removes it).
+pub const LAVA_DEATH_TICKS: u32 = 2;
+
+/// Sound played where an item dies in lava (49c `s49fluid`): `sound_id` 700,
+/// source 8, volume 0.4. The pitch is one traced sample (`unverified`).
+pub const LAVA_DEATH_SOUND_ID: i32 = 700;
+pub const LAVA_DEATH_SOUND_SOURCE: i32 = 8;
+pub const LAVA_DEATH_SOUND_VOLUME: f32 = 0.4;
+pub const LAVA_DEATH_SOUND_PITCH: f32 = 2.2602763;
+
 /// Ticks every region once per tick, inline or through the region pool, then
 /// applies the transfers.
 #[derive(Debug, Default)]
@@ -412,6 +423,7 @@ impl Scheduler {
         // replay journal.
         self.update_swimming();
         self.step_items();
+        self.damage_items();
         self.maintain_items();
         self.pickup_items();
         outcome.entities = self.refresh_entities();
@@ -538,6 +550,71 @@ impl Scheduler {
     /// (Шаг 55a); without it every item is treated as a 64-stack.
     pub(crate) fn set_items(&mut self, items: Option<std::sync::Arc<data::ItemInfo>>) {
         self.items = items;
+    }
+
+    /// Destroys dropped items that stand in lava (Шаг 57a).
+    ///
+    /// SOURCE: the 49c `s49fluid` trace: the item's NBT goes `Health 5` → `1`
+    /// with `Fire 300` on the first lava tick and it is gone on the second. The
+    /// wire carries **no** Health/Fire metadata for the item (the trace only has
+    /// the item-stack `set_entity_data` the spawn sends); the death is one
+    /// `remove_entities` for the item followed by the `sound` packet at its
+    /// position (id 700, source 8, volume 0.4, pitch from the one traced sample).
+    fn damage_items(&mut self) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let mut deaths: Vec<(RegionId, i32, [f64; 3])> = Vec::new();
+        for region in &mut self.regions {
+            let region_id = region.id();
+            let ids: Vec<i32> = region.items().map(|item| item.id).collect();
+            for id in ids {
+                let Some(pos) = region.item(id).map(|item| item.pos) else {
+                    continue;
+                };
+                let in_lava = store.is_lava_at(
+                    pos[0].floor() as i32,
+                    pos[1].floor() as i32,
+                    pos[2].floor() as i32,
+                );
+                let Some(item) = region.item_mut(id) else {
+                    continue;
+                };
+                if in_lava {
+                    item.lava_ticks = item.lava_ticks.saturating_add(1);
+                    if item.lava_ticks >= LAVA_DEATH_TICKS {
+                        deaths.push((region_id, id, item.pos));
+                    }
+                } else {
+                    item.lava_ticks = 0;
+                }
+            }
+        }
+
+        for (region, id, pos) in deaths {
+            if let Some(region) = self.region_mut(region) {
+                region.remove_item(id);
+            }
+            self.forget_item(region, id);
+            let viewers: Vec<PlayerId> = self.players().map(|player| player.id()).collect();
+            for viewer in &viewers {
+                self.deliver(*viewer, ServerMessage::RemoveEntities { ids: vec![id] });
+            }
+            let seed = self.drop_rng.next_u64() as i64;
+            let sound = protocol::Sound {
+                sound_id: LAVA_DEATH_SOUND_ID,
+                source: LAVA_DEATH_SOUND_SOURCE,
+                x: pos[0],
+                y: pos[1],
+                z: pos[2],
+                volume: LAVA_DEATH_SOUND_VOLUME,
+                pitch: LAVA_DEATH_SOUND_PITCH,
+                seed,
+            };
+            for viewer in viewers {
+                self.deliver(viewer, ServerMessage::Sound(sound));
+            }
+        }
     }
 
     /// Merges compatible items and despawns the aged ones (Шаг 56a/56b).

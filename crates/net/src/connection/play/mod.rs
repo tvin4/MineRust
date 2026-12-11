@@ -23,7 +23,7 @@ use protocol::{
     DisconnectPlay, GameEvent, KeepAlive, LevelEvent, PacketReader, PickItemFromBlock,
     PlayerAbilities, PlayerAction, PlayerChat, PlayerCommand, PlayerInfoGameMode, PlayerInput,
     Position, ProtocolState, Punch, RemoveEntities, SetCarriedItem, SetCreativeModeSlot,
-    SetEntityData, SetHeldSlot, SetTime, StatusInfo, SynchronizePlayerPosition, SystemChat,
+    SetEntityData, SetHeldSlot, SetTime, Sound, StatusInfo, SynchronizePlayerPosition, SystemChat,
     TakeItemEntity, UseItemOn, MAX_STRING_CHARS, MOVE_PLAYER_POS, MOVE_PLAYER_POS_ROT,
     MOVE_PLAYER_ROT, MOVE_PLAYER_STATUS_ONLY, PLAY_PLUGIN_MESSAGE,
 };
@@ -539,6 +539,16 @@ where
                             &mut writer,
                             ProtocolState::Play,
                             ids.id(SetEntityData::KEY),
+                            &packet.encode_payload()?,
+                        )
+                        .await?;
+                    }
+                    // A positional sound (Шаг 57a item lava death).
+                    Some(ServerMessage::Sound(packet)) => {
+                        write_tracked(
+                            &mut writer,
+                            ProtocolState::Play,
+                            ids.id(Sound::KEY),
                             &packet.encode_payload()?,
                         )
                         .await?;
