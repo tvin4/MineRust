@@ -689,7 +689,7 @@ fn read_leb128(bytes: &[u8]) -> Option<(i32, usize)> {
 ///   `01 00 03 01 39`, damage 300 -> `01 00 03 02 ac 02`);
 /// * the vanilla server's clientbound stack (s32 `/give` trace): `01 00 03
 ///   <LEB128 value>`, without the length (damage 57 -> `01 00 03 39`).
-fn damage_value(components: &[u8]) -> Option<(i32, usize)> {
+pub(crate) fn damage_value(components: &[u8]) -> Option<(i32, usize)> {
     if components.len() < 4 || components[0] != 1 || components[1] != 0 || components[2] != 3 {
         return None;
     }
@@ -735,7 +735,7 @@ fn component_facts(components: &[u8]) -> (Option<i32>, Option<String>) {
 /// in the vanilla server's form: `01 00 03 <LEB128 N>` (one added component,
 /// nothing removed, e.g. damage 57 -> `01 00 03 39`). The s32 trace carries
 /// this form; the client decodes it and shows the durability.
-fn damage_components(damage: i32) -> Vec<u8> {
+pub(crate) fn damage_components(damage: i32) -> Vec<u8> {
     let mut bytes = vec![1, 0, 3];
     let mut value = damage;
     loop {
@@ -750,6 +750,18 @@ fn damage_components(damage: i32) -> Vec<u8> {
         }
     }
     bytes
+}
+
+/// The `minecraft:damage` of a stack, if it carries one (Шаг 58b).
+pub(crate) fn stack_damage(stack: &ItemStack) -> Option<i32> {
+    damage_value(&stack.components).map(|(damage, _)| damage)
+}
+
+/// A copy of `stack` whose `minecraft:damage` is `damage` (Шаг 58b tool wear).
+pub(crate) fn stack_with_damage(stack: &ItemStack, damage: i32) -> ItemStack {
+    let mut out = stack.clone();
+    out.components = damage_components(damage);
+    out
 }
 
 fn encode_hex(bytes: &[u8]) -> String {
@@ -888,6 +900,22 @@ impl Inventory {
             *remote = stack;
         }
         true
+    }
+
+    /// Writes one slot and advances the window state id (Шаг 58b tool wear).
+    ///
+    /// Returns the new state id, or `None` for a slot outside `0..=45`.
+    pub fn set_slot_state(&mut self, slot: i16, stack: ItemStack) -> Option<i32> {
+        if !(0..SLOT_COUNT as i16).contains(&slot) {
+            return None;
+        }
+        let index = usize::from(slot as u16);
+        self.slots[index] = stack.clone();
+        if let Some(remote) = self.remote.get_mut(index) {
+            *remote = stack;
+        }
+        self.state_id = self.state_id.wrapping_add(1);
+        Some(self.state_id)
     }
 
     /// The creative pick of one item (S17): select a hotbar slot that already

@@ -1923,3 +1923,63 @@ fn an_item_in_lava_dies_on_the_second_tick() {
     assert!(saw_remove, "the item is removed");
     assert!(saw_sound, "the death sound follows the removal");
 }
+
+/// One break wears the held tool by one `minecraft:damage`; reaching the
+/// max breaks it (an empty slot) (Шаг 58b, s32).
+#[test]
+fn breaking_wears_the_held_tool_and_breaks_it_at_max() {
+    let (mut scheduler, _receiver_a, _receiver_b) = two_players();
+    let registries = std::sync::Arc::new(
+            data::registries_from_json(
+                r#"{"minecraft:item": {"entries": {"minecraft:wooden_pickaxe": {"protocol_id": 1027}}}}"#,
+            )
+            .expect("valid registries"),
+        );
+    let items = std::sync::Arc::new(
+            data::ItemInfo::parse(
+                r#"{"entries": {"minecraft:wooden_pickaxe": {"id": 1027, "max_stack": 1, "max_damage": 59}}}"#,
+                "test".to_owned(),
+            )
+            .expect("valid items"),
+        );
+    scheduler.set_registries(Some(registries));
+    scheduler.set_items(Some(items));
+    let pickaxe = ItemStack::new(1027, 1);
+    scheduler
+        .region_mut(SINGLE_REGION)
+        .expect("the region")
+        .get_mut(1)
+        .expect("the digger")
+        .inventory_mut()
+        .set_creative(36, pickaxe);
+
+    // Two breaks: damage 1, then 2.
+    for expected in 1..=2 {
+        let message = scheduler.wear_held_tool(1).expect("the tool wears");
+        match message {
+            ServerMessage::ContainerSetSlot { slot, item, .. } => {
+                assert_eq!(slot, 36);
+                assert_eq!(item.item, 1027);
+                assert_eq!(super::inventory::stack_damage(&item), Some(expected));
+            }
+            other => panic!("expected container_set_slot, got {other:?}"),
+        }
+    }
+
+    // A pickaxe already at max - 1 breaks: the slot is emptied.
+    let almost = super::inventory::stack_with_damage(&ItemStack::new(1027, 1), 58);
+    scheduler
+        .region_mut(SINGLE_REGION)
+        .expect("the region")
+        .get_mut(1)
+        .expect("the digger")
+        .inventory_mut()
+        .set_creative(36, almost);
+    match scheduler.wear_held_tool(1).expect("the tool wears") {
+        ServerMessage::ContainerSetSlot { slot, item, .. } => {
+            assert_eq!(slot, 36);
+            assert!(item.is_empty(), "the broken tool leaves an empty slot");
+        }
+        other => panic!("expected container_set_slot, got {other:?}"),
+    }
+}

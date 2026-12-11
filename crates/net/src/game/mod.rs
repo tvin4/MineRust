@@ -34,6 +34,7 @@ mod region;
 mod replay;
 mod rng;
 mod scheduler;
+pub(crate) mod tools;
 mod worldsave;
 
 #[cfg(test)]
@@ -542,6 +543,7 @@ fn game_loop(
     );
     scheduler.set_store(config.store.clone());
     scheduler.set_items(config.items.clone());
+    scheduler.set_registries(config.registries.clone());
     scheduler.set_clock(Arc::clone(&config.clock));
     let mut recorder = Recorder::new(config.period);
     let mut replay = Replay::new(open_replay());

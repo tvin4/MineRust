@@ -174,10 +174,15 @@ fn start(
         // announces it, with no timer and no crack stages.
         stop_dig(scheduler, id, None);
         break_block::break_blocks(scheduler, store, id, position, state, drops);
+        wear(scheduler, id);
         ack(scheduler, id, sequence);
         return;
     }
-    let Some(step) = step_per_tick(store, rules, position) else {
+    let speed = store
+        .blocks()
+        .block_name(state)
+        .map_or(1.0, |name| scheduler.held_tool_speed(id, name));
+    let Some(step) = step_per_tick(store, rules, position, speed) else {
         stop_dig(scheduler, id, None);
         ack(scheduler, id, sequence);
         return;
@@ -211,7 +216,12 @@ fn is_instant(rules: DigRules<'_>, state: i32) -> bool {
 /// Progress one tick of a bare-handed dig adds, or `None` when the block
 /// cannot be timed (air, unloaded, missing from the report, instant or
 /// unbreakable).
-fn step_per_tick(store: &Arc<ChunkStore>, rules: DigRules<'_>, position: Position) -> Option<f32> {
+fn step_per_tick(
+    store: &Arc<ChunkStore>,
+    rules: DigRules<'_>,
+    position: Position,
+    speed: f64,
+) -> Option<f32> {
     let state = store.block(position.x, position.y, position.z)?;
     if store.is_air(state) {
         return None;
@@ -224,9 +234,10 @@ fn step_per_tick(store: &Arc<ChunkStore>, rules: DigRules<'_>, position: Positio
         // is rejected by the finiteness check below.
         return None;
     }
-    let speed = report.hand_speed(state).unwrap_or(1.0);
     // A bare hand is never the right tool: vanilla divides the progress by
-    // 100 for a state that requires one instead of by 30 (Шаг 17a).
+    // 100 for a state that requires one instead of by 30 (Шаг 17a). The held
+    // tool's speed replaces the empty-hand speed when it is the right kind
+    // (Шаг 58b).
     let divisor = if report.requires_tool(state) {
         TOOL_REQUIRED_DIVISOR
     } else {
@@ -234,6 +245,15 @@ fn step_per_tick(store: &Arc<ChunkStore>, rules: DigRules<'_>, position: Positio
     };
     let step = speed as f32 / hardness as f32 / divisor;
     (step.is_finite() && step > 0.0).then_some(step)
+}
+
+/// Wears the digger's held tool after a successful break and sends the
+/// `container_set_slot` (Шаг 58b); a tool that reaches its max breaks (an empty
+/// slot).
+fn wear(scheduler: &mut Scheduler, id: PlayerId) {
+    if let Some(message) = scheduler.wear_held_tool(id) {
+        deliver(scheduler, id, message);
+    }
 }
 
 /// A finish: removes the block and its cascade if the timer allows it, then
@@ -331,6 +351,7 @@ fn finish(
         }
     }
     break_block::break_blocks(scheduler, store, id, position, state, drops);
+    wear(scheduler, id);
     ack(scheduler, id, sequence);
 }
 

@@ -120,6 +120,9 @@ pub struct Scheduler {
     /// Item stack sizes for pickup (Шаг 55a), from the items report; 64 for an
     /// unknown item.
     items: Option<std::sync::Arc<data::ItemInfo>>,
+    /// Static registries (Шаг 58): item id → name, so a held tool can be
+    /// classified. Set from `GameConfig` after construction.
+    registries: Option<std::sync::Arc<data::RegistryIds>>,
 }
 
 impl Scheduler {
@@ -176,6 +179,7 @@ impl Scheduler {
             entity_ids: super::entity_ids::EntityIdAllocator::new(ITEM_IDS_START),
             drop_rng: super::rng::DropRng::new(DROP_RNG_SEED),
             items: None,
+            registries: None,
         }
     }
 
@@ -550,6 +554,61 @@ impl Scheduler {
     /// (Шаг 55a); without it every item is treated as a 64-stack.
     pub(crate) fn set_items(&mut self, items: Option<std::sync::Arc<data::ItemInfo>>) {
         self.items = items;
+    }
+
+    /// Attaches the static registries so a held item id can be named (Шаг 58).
+    pub(crate) fn set_registries(&mut self, registries: Option<std::sync::Arc<data::RegistryIds>>) {
+        self.registries = registries;
+    }
+
+    /// The identifier of the item a player holds (`minecraft:diamond_pickaxe`).
+    fn held_item_name(&self, player: PlayerId) -> Option<String> {
+        let registries = self.registries.as_deref()?;
+        let held = self.player(player)?.inventory().held();
+        if held.is_empty() {
+            return None;
+        }
+        registries
+            .entry_name("minecraft:item", held.item)
+            .map(str::to_owned)
+    }
+
+    /// The mining speed the player's held item gives on `block_name` (Шаг 58b).
+    pub(crate) fn held_tool_speed(&self, player: PlayerId, block_name: &str) -> f64 {
+        super::tools::mining_speed(self.held_item_name(player).as_deref(), block_name)
+    }
+
+    /// Wears the held tool by one use and returns the `container_set_slot` the
+    /// digger must receive (Шаг 58b), or `None` for a non-damageable/empty
+    /// hand. A tool whose damage reaches its max breaks: the slot is emptied.
+    ///
+    /// SOURCE: the s32 trace (step 40b): each break raises `minecraft:damage` by
+    /// one (`57 → 58`) and a break that reaches the max leaves the slot empty.
+    pub(crate) fn wear_held_tool(&mut self, player: PlayerId) -> Option<ServerMessage> {
+        let items = self.items.clone()?;
+        let held = self.player(player)?.inventory().held().clone();
+        if held.is_empty() {
+            return None;
+        }
+        let max = items.max_damage(held.item);
+        let current = super::inventory::stack_damage(&held).unwrap_or(0);
+        let (damage, breaks) = super::tools::wear(current, max)?;
+        let slot =
+            super::inventory::HOTBAR_START + self.player(player)?.inventory().selected() as i16;
+        let new_stack = if breaks {
+            protocol::ItemStack::empty()
+        } else {
+            super::inventory::stack_with_damage(&held, damage)
+        };
+        let state_id = self
+            .player_mut(player)?
+            .inventory_mut()
+            .set_slot_state(slot, new_stack.clone())?;
+        Some(ServerMessage::ContainerSetSlot {
+            state_id,
+            slot,
+            item: new_stack,
+        })
     }
 
     /// Destroys dropped items that stand in lava (Шаг 57a).
