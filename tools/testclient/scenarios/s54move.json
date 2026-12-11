@@ -1,0 +1,10 @@
+{
+  "tags": ["item"],
+  "id": "s54move",
+  "title": "vanilla wire packets of one moving/falling item, one tick at a time (54d0)",
+  "playerA": "Move54A",
+  "controlPortA": 25571,
+  "settleMs": 900,
+  "ticks": 20,
+  "notes": "Vanilla-only data collection (step 54d0). A stone floor at y=199 with an air pocket; /tick freeze, then one item is summoned and /tick step 1 is called one tick at a time while the connected client records the clientbound packets (mcproxy trace) and the artifact records /data get per tick. Two cases: 'ground' (item at y=200.0 with Motion [0.5,0,0], sliding on friction) and 'air' (item at y=203 with Motion [0.5,0.2,0], falling). PickupDelay 32767 stops pickup. The per-tick packet sequence (set_entity_motion / move_entity_* / entity_position_sync) is read from the proxy trace and correlated to the /data get rows by order."
+}

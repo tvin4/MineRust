@@ -9476,6 +9476,85 @@ function Invoke-S51drop {
 	} finally { Close-StandRcon }
 }
 
+# S54move (step 54d0): the clientbound packets of one moving/falling item, one
+# tick at a time. Vanilla-only: a floor, /tick freeze and repeated /tick step 1;
+# the proxy records the wire and the artifact records /data get per tick. The
+# packet sequence is parsed from the proxy trace afterwards.
+function Invoke-S54move {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Info $Result 'S54move: vanilla-only data collection' 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$ticks = [int]$Cfg.ticks
+	$null = Start-Client $nickA $portA (Get-Date)
+	Start-Sleep -Milliseconds $settle
+	function Rc([string]$c) { Send-StandRcon $c }
+	Connect-StandRcon
+	try {
+		Rc 'gamerule spawn_mobs false' | Out-Null
+		Rc 'gamerule random_tick_speed 0' | Out-Null
+		Rc 'difficulty peaceful' | Out-Null
+		Rc ("gamemode creative " + $nickA) | Out-Null
+		Rc 'forceload add 80 -60 130 -10' | Out-Null
+		Start-Sleep -Milliseconds 1000
+		Rc 'kill @e[type=!player]' | Out-Null
+		Rc 'fill 88 198 -62 112 198 -38 minecraft:bedrock' | Out-Null
+		Rc 'fill 88 199 -62 112 199 -38 minecraft:stone' | Out-Null
+		Rc 'fill 88 200 -62 112 205 -38 minecraft:air' | Out-Null
+		Rc ([string]::Format([Globalization.CultureInfo]::InvariantCulture, "tp {0} 100.5 201.0 -45.5 0 0", $nickA)) | Out-Null
+		Start-Sleep -Milliseconds 800
+		$inv = [Globalization.CultureInfo]::InvariantCulture
+		$rows = New-Object System.Collections.ArrayList
+		foreach ($case in @(@('ground', '200.0', '[0.5,0.0,0.0]'), @('air', '203.0', '[0.5,0.2,0.0]'), @('burst', '203.0', '[0.5,0.0,0.0]'))) {
+			Rc 'kill @e[type=item,tag=s48]' | Out-Null
+			Rc 'tick freeze' | Out-Null
+			Start-Sleep -Milliseconds 120
+			$summon = 'summon minecraft:item 100.5 ' + $case[1] + ' -49.5 ' +
+				'{Tags:["s48"],Item:{id:"minecraft:stone",count:1},Motion:' + $case[2] + ',PickupDelay:32767}'
+			Rc $summon | Out-Null
+			if ($case[0] -eq 'burst') {
+				# No /data get between the steps: 40 clean ticks so the wire
+				# packet count per tick is exact.
+				for ($t = 0; $t -lt 40; $t++) { Step-StandTick }
+				$e = @(ConvertFrom-EntityDump (Rc 'execute as @e[type=item,tag=s48] run data get entity @s'))
+				$one = if ($e.Count) { $e[0] } else { $null }
+				$rows.Add([PSCustomObject]@{ case = 'burst'; tick = 40; x = if ($one) { $one.pos[0] } else { 0 }; y = if ($one) { $one.pos[1] } else { 0 }; z = if ($one) { $one.pos[2] } else { 0 }; mx = if ($one) { $one.motion[0] } else { 0 }; my = if ($one) { $one.motion[1] } else { 0 }; mz = if ($one) { $one.motion[2] } else { 0 }; age = if ($one) { $one.age } else { -1 }; onGround = if ($one) { [int]$one.onGround } else { -1 } }) | Out-Null
+				Rc 'tick unfreeze' | Out-Null
+				Start-Sleep -Milliseconds 150
+				continue
+			}
+			for ($t = 0; $t -le $ticks; $t++) {
+				Step-StandTick
+				$e = @(ConvertFrom-EntityDump (Rc 'execute as @e[type=item,tag=s48] run data get entity @s'))
+				$one = if ($e.Count) { $e[0] } else { $null }
+				$rows.Add([PSCustomObject]@{
+						case = $case[0]; tick = $t
+						x = if ($one) { $one.pos[0] } else { 0 }; y = if ($one) { $one.pos[1] } else { 0 }; z = if ($one) { $one.pos[2] } else { 0 }
+						mx = if ($one) { $one.motion[0] } else { 0 }; my = if ($one) { $one.motion[1] } else { 0 }; mz = if ($one) { $one.motion[2] } else { 0 }
+						age = if ($one) { $one.age } else { -1 }
+						onGround = if ($one) { [int]$one.onGround } else { -1 }
+					}) | Out-Null
+			}
+			Rc 'tick unfreeze' | Out-Null
+			Start-Sleep -Milliseconds 150
+		}
+		$document = [PSCustomObject]@{
+			generated = (Get-Date).ToString('o')
+			scenario  = 's54move'
+			rows      = $rows
+		}
+		$null = Write-S40Artifact 's54move' $document
+		Add-Info $Result 'S54move artifact' (Join-Path $traceDir 's54move-samples.json')
+		$null = Invoke-TestCmd $portA (New-SessionCmd 's54move-off' 'disconnect')
+		Start-Sleep -Seconds 2
+	} finally { Close-StandRcon }
+}
+
+
 # S50 (step 53c): A breaks a stone block in survival and A and B both see the
 # dropped item. Ours-only (no RCON): the fixture comes from -OursDevGeometry,
 # the dig timer from -HardnessReport and the drop from -LootReport. The check is
@@ -10441,6 +10520,7 @@ try {
 			's50vec' { Invoke-S50vec $cfg $result }
 			's51drop' { Invoke-S51drop $cfg $result }
 			's50' { Invoke-S50 $cfg $result }
+			's54move' { Invoke-S54move $cfg $result }
 
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}
