@@ -1664,3 +1664,63 @@ fn an_item_beyond_the_pickup_radius_stays() {
         1
     );
 }
+
+/// A spectator never picks an item up (Шаг 55d).
+#[test]
+fn a_spectator_does_not_pick_up_the_item() {
+    let mut scheduler = Scheduler::new(vec![Region::new(SINGLE_REGION)]);
+    let (join, _slot, mut receiver) = join_at_mode(1, (0, 64, 0), 3);
+    scheduler.insert_player(join);
+    set_digger_pose(&mut scheduler, 0.5, 64.0, 0.5, MoveUpdate::ON_GROUND);
+    let item = super::item_entity::ItemEntity {
+        id: 8,
+        uuid: [0x44; 16],
+        stack: ItemStack::new(1, 1),
+        pos: [0.5, 64.0, 0.5],
+        velocity: [0.0, 0.0, 0.0],
+        age: 0,
+        pickup_delay: 0,
+        on_ground: true,
+        ticks_since_update: 0,
+        last_update_pos: [0.5, 64.0, 0.5],
+        update_due: false,
+    };
+    scheduler.insert_item(item);
+    scheduler.tick(1, Instant::now());
+    assert!(receiver.try_recv().is_err(), "no pickup for a spectator");
+    assert_eq!(
+        scheduler
+            .region(SINGLE_REGION)
+            .expect("the region")
+            .item_count(),
+        1
+    );
+}
+
+/// A creative player picks the item up like a survival one (Шаг 55d, 7.8).
+#[test]
+fn a_creative_player_picks_up_the_item() {
+    let mut scheduler = Scheduler::new(vec![Region::new(SINGLE_REGION)]);
+    let (join, _slot, mut receiver) = join_at_mode(1, (0, 64, 0), 1);
+    scheduler.insert_player(join);
+    set_digger_pose(&mut scheduler, 0.5, 64.0, 0.5, MoveUpdate::ON_GROUND);
+    let item = super::item_entity::ItemEntity {
+        id: 9,
+        uuid: [0x55; 16],
+        stack: ItemStack::new(1, 1),
+        pos: [0.5, 64.0, 0.5],
+        velocity: [0.0, 0.0, 0.0],
+        age: 0,
+        pickup_delay: 0,
+        on_ground: true,
+        ticks_since_update: 0,
+        last_update_pos: [0.5, 64.0, 0.5],
+        update_due: false,
+    };
+    scheduler.insert_item(item);
+    scheduler.tick(1, Instant::now());
+    assert!(
+        matches!(receiver.try_recv(), Ok(ServerMessage::TakeItem { .. })),
+        "a creative player picks up"
+    );
+}
