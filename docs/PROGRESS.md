@@ -762,3 +762,34 @@ block_update → ack. In-process тесты: сломал → предмет; id
 
 **Gate 52:** fmt 0, clippy `-D warnings` 0, `cargo test --workspace` 0,
 тайминг-набор 0. `repo 4 241 МБ, data 18 076 МБ, free 159.5 ГБ`.
+
+## Шаг 53: видимость предметов и сценарий s50 (11.12.2026)
+
+**53.0 — регрессия (сделано).** Первый `run-all -Standard` на дереве 52: 20
+PASS, 1 FAIL — `repo hygiene` ругался на `docs/reports/step-50..52.md` из-за
+регулярки запрещённых каталогов `(^|/)(reports|...)`. Это баг инструмента:
+`docs/reports/` — место отчётов по WORKFLOW. Регулярка привязана к корню
+(`^(reports|...)(/|$)`) + кейс теста; `4693bd0`. Итог финального
+`run-all -Standard`: **PASS=22, FAIL=0** (включая s50).
+
+**53a — видимость предметов (сделано, `7a91b37`).** `item_visibility_pass`:
+отдельный проход; вход — `add_entity` (тип 72) + `set_entity_data`, выход — один
+`remove_entities`; ни tab/`player_info`/`update_attributes`. `StreamEntities`
+получил `item_spawn`/`item_remove`; `refresh_entities` сливает проходы игроков и
+предметов (`merge_entity_events`). Прямая рассылка `SpawnItem` из 52c убрана.
+
+**53b — A/B (сделано, `7a91b37`).** In-process: два зрителя видят предмет, уход
+B из зоны → `item_remove` только B; состав пакетов — на уровне кодека.
+
+**53c — сценарий s50 (сделано, `8cf8381`).** Оurs-only survival: A ломает
+камень, A и B видят предмет. Harness: `-LootReport` в run-scenario, s50 в
+`run-all -Standard`. Standalone — 5/5 PASS; обе трассы `items=1 okPairs=1`;
+`set_entity_data` `c0 84 3d 08 07 01 3e 00 00 ff` (форма как S3).
+
+**Хвосты 53:** точный ванильный радиус трекинга предметов (гипотеза — view
+distance); живое удаление при выходе из зоны (покрыто in-process); межпакетный
+порядок предметов/игроков — выбор.
+
+**Gate 53:** fmt 0, clippy `-D warnings` 0, `cargo test --workspace` 0,
+тайминг-набор 0, `run-all -Standard` PASS=22 FAIL=0.
+`repo 4 316 МБ, data 18 193 МБ, free 159.3 ГБ`.
