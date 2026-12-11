@@ -1,0 +1,21 @@
+{
+  "tags": ["item"],
+  "id": "s55",
+  "title": "our server: tool wear (+1 damage) and breakage (58d)",
+  "playerA": "ToolA",
+  "controlPortA": 25571,
+  "settleMs": 700,
+  "holdMs": 3000,
+  "targets": [[100, 201, -50], [101, 201, -50]],
+  "standY": 200.0,
+  "standZ": -47.5,
+  "yaw": 180,
+  "pitch": 0,
+  "geometry": [
+    "fill 98 199 -52 104 199 -48 minecraft:stone",
+    "fill 98 200 -52 104 203 -48 minecraft:air",
+    "setblock 100 201 -50 minecraft:glass",
+    "setblock 101 201 -50 minecraft:stone"
+  ],
+  "notes": "Ours-only (step 58d). A is op; the runner passes -OursOps ToolA, -HardnessReport, -LootReport, -ItemsReport and -OursDevGeometry. A gets a wooden pickaxe with /give [minecraft:damage=58] into the selected slot 36 and breaks the glass block: 58 + 1 = 59 = max, so the tool breaks and the slot-36 container_set_slot is empty (glass drops nothing, so nothing is picked up). The next /give (a fresh diamond pickaxe) lands in the still-selected empty slot 36; breaking the stone wears it by one, so a slot-36 container_set_slot carries minecraft:damage 1. Checks read A's trace. SOURCE: the s32 trace (step 40b)."
+}

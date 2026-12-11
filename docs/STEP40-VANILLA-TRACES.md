@@ -828,11 +828,15 @@ Health 5 Fire 0; tick1 Health 1 Fire 300; tick2 удалён. Значит Healt
 `sound_event` — синхронизируемый реестр, в `registries.json` его нет, id 700
 взят из записи.
 
-**58a — инструменты: время, износ, поломка (по `s32`, шаг 40b).** Время копания
-камня (hardness 1.5): рука 7465 мс, дерево 1098, камень 548, железо 344, алмаз
-252 — формула `hardness*1.5/speed` (рука `hardness*5`), speed тира
-2/4/6/8 (дерево/камень/железо/алмаз). Износ: после одного ломания
-`minecraft:damage` +1 (`container_set_slot` `…01 00 03 <varint>`; 57 → 58).
-Поломка: деревянная кирка damage 58 + 1 = 59 = max → слот пуст
-(`container_set_slot` `… 00`). `/give minecraft:wooden_pickaxe[minecraft:damage=N]`
-работает (форма компонента). Источник — `s32-samples.json` (`tools/testclient`).
+### 7.15 Инструменты: время, износ, поломка (58a, `s32`)
+
+По `s32-samples.json` (шаг 40b), камень (hardness 1.5, `toolRequired`): рука
+7465 мс, дерево 1098, камень 548, железо 344, алмаз 252. Формула —
+`T = 30·hardness/speed` при верном инструменте (speed тира: дерево 2, камень 4,
+железо 6, алмаз 8), пустая рука остаётся `T = 100·hardness` (151 тик). То есть
+делитель 100 снимается **наличием правильного инструмента**, а не отсутствием
+флага `toolRequired`. **Износ:** одно ломание = `minecraft:damage` +1
+(`container_set_slot …01 00 03 <varint>`; 57 → 58). **Поломка:** деревянная кирка
+damage 58 + 1 = 59 = max → слот пуст (`container_set_slot`, count 0).
+**`/give minecraft:wooden_pickaxe[minecraft:damage=N]`** работает (форма
+компонента). Источник — `s32-samples.json` (`tools/testclient`).

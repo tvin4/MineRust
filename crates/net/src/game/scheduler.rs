@@ -583,9 +583,10 @@ impl Scheduler {
             .map(str::to_owned)
     }
 
-    /// The mining speed the player's held item gives on `block_name` (Шаг 58b).
-    pub(crate) fn held_tool_speed(&self, player: PlayerId, block_name: &str) -> f64 {
-        super::tools::mining_speed(self.held_item_name(player).as_deref(), block_name)
+    /// The mining contribution of the player's held item on `block_name`: the
+    /// tier speed and whether the item is the kind the block wants (Шаг 58b).
+    pub(crate) fn held_mining(&self, player: PlayerId, block_name: &str) -> super::tools::Mining {
+        super::tools::mining(self.held_item_name(player).as_deref(), block_name)
     }
 
     /// Wears the held tool by one use and returns the `container_set_slot` the

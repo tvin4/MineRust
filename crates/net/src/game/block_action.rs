@@ -178,11 +178,14 @@ fn start(
         ack(scheduler, id, sequence);
         return;
     }
-    let speed = store
-        .blocks()
-        .block_name(state)
-        .map_or(1.0, |name| scheduler.held_tool_speed(id, name));
-    let Some(step) = step_per_tick(store, rules, position, speed) else {
+    let mining = store.blocks().block_name(state).map_or(
+        super::tools::Mining {
+            speed: 1.0,
+            correct: false,
+        },
+        |name| scheduler.held_mining(id, name),
+    );
+    let Some(step) = step_per_tick(store, rules, position, mining) else {
         stop_dig(scheduler, id, None);
         ack(scheduler, id, sequence);
         return;
@@ -220,7 +223,7 @@ fn step_per_tick(
     store: &Arc<ChunkStore>,
     rules: DigRules<'_>,
     position: Position,
-    speed: f64,
+    mining: super::tools::Mining,
 ) -> Option<f32> {
     let state = store.block(position.x, position.y, position.z)?;
     if store.is_air(state) {
@@ -234,23 +237,32 @@ fn step_per_tick(
         // is rejected by the finiteness check below.
         return None;
     }
-    // A bare hand is never the right tool: vanilla divides the progress by
-    // 100 for a state that requires one instead of by 30 (Шаг 17a). The held
-    // tool's speed replaces the empty-hand speed when it is the right kind
-    // (Шаг 58b).
-    let divisor = if report.requires_tool(state) {
-        TOOL_REQUIRED_DIVISOR
-    } else {
+    // Vanilla divides the progress by 30 when the item can harvest the block
+    // and by 100 when it cannot (Шаг 17a). A block that requires no tool is
+    // always harvestable; one that does needs the right tool kind (Шаг 58b).
+    let can_harvest = !report.requires_tool(state) || mining.correct;
+    let divisor = if can_harvest {
         PROGRESS_DIVISOR
+    } else {
+        TOOL_REQUIRED_DIVISOR
     };
-    let step = speed as f32 / hardness as f32 / divisor;
+    let step = mining.speed as f32 / hardness as f32 / divisor;
     (step.is_finite() && step > 0.0).then_some(step)
 }
 
 /// Wears the digger's held tool after a successful break and sends the
 /// `container_set_slot` (Шаг 58b); a tool that reaches its max breaks (an empty
 /// slot).
+///
+/// Creative breaks never wear the tool (vanilla's `instabuild` guard), and the
+/// instant (`hardness = 0`) break of Шаг 18 does not either: vanilla only calls
+/// `mineBlock` when the block's destroy speed is non-zero. Neither rule is in a
+/// captured trace yet (`unverified`); the s32 trace only covers a survival break
+/// of stone (hardness > 0).
 fn wear(scheduler: &mut Scheduler, id: PlayerId) {
+    if game_mode(scheduler, id) == Some(CREATIVE) {
+        return;
+    }
     if let Some(message) = scheduler.wear_held_tool(id) {
         deliver(scheduler, id, message);
     }

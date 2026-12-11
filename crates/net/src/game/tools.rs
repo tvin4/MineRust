@@ -1,12 +1,13 @@
 //! Tool kinds, mining speeds and wear (Шаг 58).
 //!
 //! The mining-time formula is confirmed by the s32 trace (step 40b): on stone
-//! (hardness 1.5, requires a tool) the six cases are hand 7.5 s, wooden 1.125,
-//! stone 0.5625, iron 0.375, diamond 0.28125. That is
-//! `time = hardness * 1.5 / speed` for the correct tool and `hardness * 5` for a
-//! wrong one, i.e. progress per tick `speed / hardness / 30` (correct) or
-//! `1 / hardness / 100` (wrong), the model [`super::dig`] already uses with the
-//! empty-hand speed.
+//! (hardness 1.5, requires a tool) the six cases are hand 7465 ms, wooden 1098,
+//! stone 548, iron 344, diamond 252. That is `time = hardness * 30 / speed` when
+//! the item can harvest the block and `hardness * 100 / speed` when it cannot,
+//! i.e. progress per tick `speed / hardness / 30` (can harvest) or
+//! `speed / hardness / 100` (cannot), with the empty hand's speed of 1. `can
+//! harvest` is true when the block does not require a tool **or** the held tool
+//! is the kind the block wants.
 //!
 //! The tool **kind** and tier come from the item identifier (`diamond_pickaxe`
 //! → pickaxe, speed 8). Which tool a block wants is a **heuristic** over the
@@ -16,8 +17,6 @@
 //!
 //! SOURCE: s32 tool-time cases (step 40b), the 58a wear rows (`damage +1` per
 //! break; the tool breaks when the new damage reaches the item's max).
-
-use data::ItemInfo;
 
 /// What kind of tool an item is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,16 +137,30 @@ pub fn block_tool(block_name: &str) -> ToolKind {
     }
 }
 
-/// The mining speed a held item gives on `block_name`: the tool's tier speed
-/// when its kind matches the block's wanted tool, otherwise `1.0` (the wrong
-/// tool behaves like an empty hand).
-pub fn mining_speed(held_name: Option<&str>, block_name: &str) -> f64 {
-    let Some(held) = held_name else {
-        return 1.0;
-    };
-    match tool_of(held) {
-        Some((kind, speed)) if kind == block_tool(block_name) => speed,
-        _ => 1.0,
+/// The mining contribution of a held item on a block: the tier speed and
+/// whether the item is the kind the block wants (`correct`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mining {
+    /// Progress-per-tick numerator (the tier speed, `1.0` for anything else).
+    pub speed: f64,
+    /// Whether the held item is the tool kind the block wants.
+    pub correct: bool,
+}
+
+/// The mining speed and harvest flag a held item gives on `block_name`: the
+/// tool's tier speed when its kind matches the block's wanted tool, otherwise
+/// `1.0` (a wrong tool behaves like an empty hand).
+pub fn mining(held_name: Option<&str>, block_name: &str) -> Mining {
+    let wanted = block_tool(block_name);
+    match held_name.and_then(tool_of) {
+        Some((kind, speed)) if kind == wanted => Mining {
+            speed,
+            correct: true,
+        },
+        _ => Mining {
+            speed: 1.0,
+            correct: false,
+        },
     }
 }
 
@@ -160,9 +173,6 @@ pub fn wear(damage: i32, max: i32) -> Option<(i32, bool)> {
     let next = damage.saturating_add(1);
     Some((next, next >= max))
 }
-
-/// The item id of a non-damageable or normal item; used by the tests.
-pub fn _unused(_: &ItemInfo) {}
 
 #[cfg(test)]
 mod tests {
@@ -186,23 +196,39 @@ mod tests {
     }
 
     #[test]
-    fn mining_speed_uses_the_tool_only_when_it_matches_the_block() {
-        // Stone wants a pickaxe: the diamond pickaxe gives 8, a shovel 1.
+    fn mining_uses_the_tool_only_when_it_matches_the_block() {
+        // Stone wants a pickaxe: the diamond pickaxe gives 8 (and harvests), a
+        // shovel gives 1 (and does not).
         assert_eq!(
-            mining_speed(Some("minecraft:diamond_pickaxe"), "minecraft:stone"),
-            8.0
+            mining(Some("minecraft:diamond_pickaxe"), "minecraft:stone"),
+            Mining {
+                speed: 8.0,
+                correct: true
+            }
         );
         assert_eq!(
-            mining_speed(Some("minecraft:diamond_shovel"), "minecraft:stone"),
-            1.0
+            mining(Some("minecraft:diamond_shovel"), "minecraft:stone"),
+            Mining {
+                speed: 1.0,
+                correct: false
+            }
         );
         // Dirt wants a shovel.
         assert_eq!(
-            mining_speed(Some("minecraft:iron_shovel"), "minecraft:dirt"),
-            6.0
+            mining(Some("minecraft:iron_shovel"), "minecraft:dirt"),
+            Mining {
+                speed: 6.0,
+                correct: true
+            }
         );
         // Nothing in hand.
-        assert_eq!(mining_speed(None, "minecraft:stone"), 1.0);
+        assert_eq!(
+            mining(None, "minecraft:stone"),
+            Mining {
+                speed: 1.0,
+                correct: false
+            }
+        );
     }
 
     #[test]

@@ -437,6 +437,17 @@ progress += getDestroySpeed(state) / hardness / делитель
 `a_tool_required_block_digs_at_the_hundred_divisor` и
 `a_stone_finish_at_the_thirty_divisor_time_is_refused`).
 
+**Дополнение 58b — правильный инструмент снимает `/100`.** Делитель 30
+включается не только у состояния без требования инструмента, но и тогда, когда
+в руке **тот** инструмент, который блок хочет, даже если блок помечен
+`toolRequired`. По s32 (шаг 40b) на камне (hardness 1.5, `toolRequired`): рука
+7465 мс, дерево 1098, камень 548, железо 344, алмаз 252 — это
+`T = 30·hardness/speed` при speed тира 2/4/6/8, а пустая рука остаётся
+`/100` (151 тик). Код (`block_action::step_per_tick`) считает
+`canHarvest = !toolRequired || правильный-инструмент` и берёт делитель 30 при
+`canHarvest`; тест `a_correct_tool_digs_at_the_thirty_divisor`. «Правильный
+инструмент» — пока эвристика по имени блока (`net::game::tools`, долг §58b).
+
 ### 1.11 Ванильный приём finish: проверка есть, но не доля прогресса (шаг 17b)
 
 Диагностическая команда `digpacket {k, start?}` тест-клиента (**только 17b,

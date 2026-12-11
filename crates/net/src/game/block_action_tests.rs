@@ -861,6 +861,79 @@ fn a_stone_finish_at_the_thirty_divisor_time_is_refused() {
     );
 }
 
+/// With the right tool the same 1.5-hardness stone digs at the `/30` divisor
+/// and the tier speed 8: `T = 30·hardness/speed ≈ 5.6` ticks (the s32 trace:
+/// 252 ms), not the 150 a bare hand needs. A finish at 6 ticks is accepted and
+/// the break wears the diamond pickaxe by one (Шаг 58b).
+#[test]
+fn a_correct_tool_digs_at_the_thirty_divisor() {
+    let store = store_with_traced_chunk();
+    let hardness = test_hardness_with_tool(1.5);
+    let (mut scheduler, mut receiver_a, mut receiver_b) = two_players();
+    let registries = Arc::new(
+        data::registries_from_json(
+            r#"{"minecraft:item": {"entries": {"minecraft:diamond_pickaxe": {"protocol_id": 1052}}}}"#,
+        )
+        .expect("valid registries"),
+    );
+    let items = Arc::new(
+        data::ItemInfo::parse(
+            r#"{"entries": {"minecraft:diamond_pickaxe": {"id": 1052, "max_stack": 1, "max_damage": 1561}}}"#,
+            "test".to_owned(),
+        )
+        .expect("valid items"),
+    );
+    scheduler.set_registries(Some(registries));
+    scheduler.set_items(Some(items));
+    scheduler
+        .region_mut(SINGLE_REGION)
+        .expect("the region")
+        .get_mut(1)
+        .expect("the digger")
+        .inventory_mut()
+        .set_creative(36, ItemStack::new(1052, 1));
+
+    act_with(
+        &mut scheduler,
+        &store,
+        Some(&hardness),
+        Some(3),
+        PlayerAction::ACTION_START,
+        1,
+    );
+    expect_ack(&mut receiver_a, 1);
+    for _ in 0..6 {
+        let _ = dig_tick(&mut scheduler, &mut receiver_b);
+    }
+
+    act_with(
+        &mut scheduler,
+        &store,
+        Some(&hardness),
+        Some(3),
+        PlayerAction::ACTION_FINISH,
+        2,
+    );
+    expect_block_update(&mut receiver_a, traced_position());
+    match receiver_a.try_recv().expect("the tool wear packet") {
+        ServerMessage::ContainerSetSlot { slot, item, .. } => {
+            assert_eq!(slot, 36, "the selected hotbar slot");
+            assert_eq!(
+                super::inventory::stack_damage(&item),
+                Some(1),
+                "one break wears the pickaxe by one"
+            );
+        }
+        other => panic!("expected container_set_slot, got {other:?}"),
+    }
+    expect_ack(&mut receiver_a, 2);
+    assert_eq!(
+        store.block(93, 123, -22),
+        Some(0),
+        "the diamond pickaxe breaks stone in ~6 ticks"
+    );
+}
+
 /// An abort stops the timer and clears the cracks with `0xFF`; the block stays
 /// and no break packet goes out. [traced reset on an interrupted dig]
 #[test]

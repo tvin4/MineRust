@@ -2855,6 +2855,13 @@ function Write-DevGeometryFile {
 		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
 		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
+	if ($Scenarios -contains 's55') {
+		# Шаг 58d: the glass + stone targets; the tools come from /give.
+		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's55-*.json' | Select-Object -First 1
+		if (-not $scenarioFile) { throw 'no s55 scenario file to build the geometry from' }
+		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
+		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
+	}
 	if ($lines.Count -eq 0) { throw 'no dev geometry for the selected scenarios' }
 	$lines | Set-Content -LiteralPath $Path -Encoding utf8
 	Write-Host ("  [info] dev geometry: {0} commands written to {1}" -f $lines.Count, $Path)
@@ -9506,6 +9513,111 @@ function Invoke-S51drop {
 	} finally { Close-StandRcon }
 }
 
+# S55 (step 58d): a diamond pickaxe wears by one damage per break and a wooden
+# pickaxe at damage 58 breaks. Ours-only. A is op (/give).
+function Invoke-S55 {
+	param($Cfg, $Result)
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$holdMs = [int]$Cfg.holdMs
+	$targets = @($Cfg.targets)
+	$standZ = [double]$Cfg.standZ
+	$standY = [double]$Cfg.standY
+	$yaw = if ($null -ne $Cfg.yaw) { [int]$Cfg.yaw } else { 180 }
+	$pitch = if ($null -ne $Cfg.pitch) { [int]$Cfg.pitch } else { 0 }
+
+	if ($isVanilla) {
+		Add-Info $Result 'S55: ours-only' 'run with -Target ours (tools are our mechanic)'
+		return
+	}
+	if (-not $OursDevGeometry -or -not $HardnessReport -or -not $LootReport) {
+		Add-Check $Result 'S55 needs the geometry, hardness and loot reports' $false `
+			'pass -OursDevGeometry, -HardnessReport and -LootReport'
+		return
+	}
+
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+
+	function Aim-And-Break {
+		param([int]$Tx, [int]$Ty, [int]$Tz)
+		$null = Invoke-TestCmd $portA (New-TpCmd ("s55-tp-{0}-{1}" -f $Tx, $Tz) ($Tx + 0.5) $standY $standZ $yaw $pitch)
+		Start-Sleep -Milliseconds $settle
+		$aimed = $false
+		$deadline = (Get-Date).AddSeconds(8)
+		while ((Get-Date) -lt $deadline) {
+			Start-Sleep -Milliseconds 250
+			$aim = (Invoke-TestCmd $portA (New-ObserveCmd ("s55-aim-{0}-{1}" -f $Tx, $Tz))).result
+			if ($null -eq $aim -or $null -eq $aim.hitBlock) { continue }
+			if ($aim.hitType -eq 'BLOCK' -and [int]$aim.hitBlock.x -eq $Tx -and `
+					[int]$aim.hitBlock.y -eq $Ty -and [int]$aim.hitBlock.z -eq $Tz) {
+				$aimed = $true
+				break
+			}
+		}
+		Add-Check $Result ("A aims at ({0},{1},{2})" -f $Tx, $Ty, $Tz) $aimed 'see s50 for the fixture'
+		$null = Invoke-TestCmd $portA (New-KeyCmd ("s55-atk-on-{0}-{1}" -f $Tx, $Tz) 'attack' 'down')
+		Start-Sleep -Milliseconds $holdMs
+		$null = Invoke-TestCmd $portA (New-KeyCmd ("s55-atk-up-{0}-{1}" -f $Tx, $Tz) 'attack' 'up')
+		Start-Sleep -Milliseconds 500
+	}
+
+	# Target 1 is glass: hardness 0.3, no tool required and no drop without silk
+	# touch, so a break there leaves slot 36 empty and nothing to pick up. The
+	# wooden pickaxe one short of its max (58 + 1 = 59) breaks on that break.
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's55-give-wood' 'give @s minecraft:wooden_pickaxe[minecraft:damage=58]')
+	Start-Sleep -Milliseconds 500
+	$held = (Invoke-TestCmd $portA (New-ObserveCmd 's55-held-wood')).result
+	Add-Info $Result 'S55 the wooden pickaxe is in the selected slot before the break' `
+		("slot={0} held={1}" -f $held.selectedSlot, $held.heldItem)
+	Aim-And-Break $targets[0][0] $targets[0][1] $targets[0][2]
+
+	# The empty slot 36 is still selected, so the diamond pickaxe given next
+	# lands there with no hotbar switch; it wears by one on the stone break.
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's55-give-diamond' 'give @s minecraft:diamond_pickaxe')
+	Start-Sleep -Milliseconds 500
+	$held = (Invoke-TestCmd $portA (New-ObserveCmd 's55-held-diamond')).result
+	Add-Info $Result 'S55 the diamond pickaxe is in the selected slot before the break' `
+		("slot={0} held={1}" -f $held.selectedSlot, $held.heldItem)
+	Aim-And-Break $targets[1][0] $targets[1][1] $targets[1][2]
+
+	$files = @(Get-NewTraceFiles $traceDir $watermark)
+	$aTrace = Select-TraceByPattern $files 'minecraft:container_set_slot'
+	$worn = $false
+	$broke = $false
+	if ($null -ne $aTrace) {
+		$rows = @(Select-String -LiteralPath $aTrace.FullName -Pattern 'minecraft:container_set_slot' |
+				ForEach-Object { $_.Line | ConvertFrom-Json } |
+				Where-Object { $_.dir -eq 'clientbound' -and $_.state -eq 'play' })
+		foreach ($row in $rows) {
+			$p = ConvertFrom-TraceB64 $row.b64
+			$state = ConvertFrom-TraceVarInt $p 1
+			$slotOff = $state.next
+			$slot = [int][int16](($p[$slotOff] -shl 8) -bor $p[$slotOff + 1])
+			$countv = ConvertFrom-TraceVarInt $p ($slotOff + 2)
+			if ($slot -ne 36) { continue }
+			if ($countv.value -eq 0) {
+				# A break empties the selected slot.
+				$broke = $true
+				continue
+			}
+			# A damage component (`01 00 03 <varint>` after the item varint)
+			# whose value is 1 is the diamond pickaxe's first wear.
+			$itemv = ConvertFrom-TraceVarInt $p $countv.next
+			if ($itemv.next + 3 -lt $p.Length -and $p[$itemv.next] -eq 0x01 -and `
+					$p[$itemv.next + 1] -eq 0x00 -and $p[$itemv.next + 2] -eq 0x03) {
+				$dmgv = ConvertFrom-TraceVarInt $p ($itemv.next + 3)
+				if ($dmgv.value -eq 1) { $worn = $true }
+			}
+		}
+	}
+	Add-Check $Result 'the wooden pickaxe broke (slot 36 is empty)' $broke '58 + 1 = 59 = max'
+	Add-Check $Result 'the diamond pickaxe wore by one (slot 36 carries damage 1)' $worn 'the break sends the damaged tool'
+
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's55-off' 'disconnect')
+	Start-Sleep -Seconds 2
+}
 # S54 (step 57c): an item dropped into lava dies on the second tick with the
 # death sound. Ours-only.
 function Invoke-S54 {
@@ -10781,10 +10893,10 @@ try {
 	# Step 30a: S17 needs its setblock/fill fixture too; without it our run
 	# stops at the "fixture blocks reached our store" check and reports a
 	# harness error instead of a placement result (seen in step30-live-r2).
-	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53') -or ($Scenarios -contains 's54'))) {
+	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53') -or ($Scenarios -contains 's54') -or ($Scenarios -contains 's55'))) {
 		$OursDevGeometry = Join-Path $RunDir ("{0}-dev-geometry.txt" -f ($Scenarios -join '-'))
 	}
-	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53') -or ($Scenarios -contains 's54'))) {
+	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53') -or ($Scenarios -contains 's54') -or ($Scenarios -contains 's55'))) {
 		Write-DevGeometryFile $OursDevGeometry
 	}
 	# Step 27b: fail fast on stale binaries, then fill a missing golden baseline
@@ -11026,6 +11138,7 @@ try {
 			's52' { Invoke-S52 $cfg $result }
 			's53' { Invoke-S53 $cfg $result }
 			's54' { Invoke-S54 $cfg $result }
+			's55' { Invoke-S55 $cfg $result }
 
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}
