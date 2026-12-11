@@ -7,12 +7,14 @@
   "settleMs": 700,
   "holdMs": 14000,
   "afterMs": 4000,
-  "target": [100, 200, -50],
-  "standA": [100.5, 201.0, -49.5],
+  "target": [100, 201, -50],
+  "standA": [100.5, 200.0, -47.5],
+  "yaw": 180,
+  "pitch": 0,
   "geometry": [
     "fill 98 199 -52 104 199 -48 minecraft:stone",
-    "fill 98 200 -52 104 202 -48 minecraft:air",
-    "setblock 100 200 -50 minecraft:stone"
+    "fill 98 200 -52 104 203 -48 minecraft:air",
+    "setblock 100 201 -50 minecraft:stone"
   ],
-  "notes": "Ours-only (step 54f). Survival; the runner passes -HardnessReport and -LootReport; the geometry is written to -OursDevGeometry. A breaks the target stone; the drop falls, slides and rests. The checks read A's trace: the item got a motion update (set_entity_motion, Шаг 54d) and the last velocity is ~0 (rest). Water/collisions are covered by the item_physics unit tests against the 48a series; a controlled long fall needs /summon, which our server has no command for (golden diff explained)."
+  "notes": "Ours-only (step 54f). The target stone sits at head height two blocks in front of A (A at 100.5,200,-47.5 looking -z), so the drop (spawned at ~100.5,201.4,-49.5) lands ~2 blocks away - beyond the 1.4 pickup radius - and A can observe its fall/slide/rest. Survival; -HardnessReport, -LootReport, -OursDevGeometry. Checks on A's trace: the item exists, got at least one set_entity_motion, and the last velocity is small (the resting sleep-cycle my). Water/collisions are covered by the item_physics unit tests against the 48a series; a controlled long fall needs /summon, which our server has no command for (golden diff explained)."
 }

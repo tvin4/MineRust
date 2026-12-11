@@ -648,6 +648,17 @@ impl Scheduler {
                     if let Some(region) = self.region_mut(region) {
                         region.remove_item(item);
                     }
+                    // The pickup sends the removal itself: drop the id from the
+                    // viewers' remembered sets so the visibility pass of this
+                    // tick does not send a second `remove_entities`.
+                    for region in &mut self.regions {
+                        let ids: Vec<PlayerId> = region.player_ids().collect();
+                        for pid in ids {
+                            if let Some(player) = region.get_mut(pid) {
+                                player.visible_items_mut().remove(&item);
+                            }
+                        }
+                    }
                     let viewers: Vec<PlayerId> = self.players().map(|player| player.id()).collect();
                     for viewer in &viewers {
                         self.deliver(

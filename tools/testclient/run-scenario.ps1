@@ -9619,7 +9619,9 @@ function Invoke-S51 {
 
 	$watermark = Get-Date
 	$null = Start-Client $nickA $portA $watermark
-	$null = Invoke-TestCmd $portA (New-TpCmd 's51-tp' $standA[0] $standA[1] $standA[2] 0 90)
+	$yaw = if ($null -ne $Cfg.yaw) { [int]$Cfg.yaw } else { 0 }
+	$pitch = if ($null -ne $Cfg.pitch) { [int]$Cfg.pitch } else { 90 }
+	$null = Invoke-TestCmd $portA (New-TpCmd 's51-tp' $standA[0] $standA[1] $standA[2] $yaw $pitch)
 	Start-Sleep -Milliseconds $settle
 
 	$aimed = $false
