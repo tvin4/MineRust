@@ -26,7 +26,7 @@ param(
 # Step 42e levels: -Quick (no GUI), -Standard (fast live subset, ~25 min) and
 # -Full (every scenario). Standard reuses the live path with a fixed scenario
 # list, so L0/build/golden/replay still run.
-$standardIds = @('s1', 's12', 's17', 's21-time', 's27a', 's29', 's36', 's37')
+$standardIds = @('s1', 's12', 's17', 's21-time', 's27a', 's29', 's36', 's37', 's50')
 if ($Standard) {
 	$Full = $true
 	if ($Scenarios.Count -eq 0) { $Scenarios = $standardIds }
@@ -425,6 +425,11 @@ try {
 				's7' { $gameMode = 0; @() }
 				's12' { $gameMode = 0; @('-HardnessReport', "$env:MINERUST_DATA\reports\hardness.json") }
 				's14' { $gameMode = 0; @('-HardnessReport', "$env:MINERUST_DATA\reports\hardness.json") }
+				's50' {
+					$gameMode = 0
+					@('-HardnessReport', "$env:MINERUST_DATA\reports\hardness.json",
+						'-LootReport', "$env:MINERUST_DATA\reports\loot_tables.json")
+				}
 				default { @() }
 			}
 			$base = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner,

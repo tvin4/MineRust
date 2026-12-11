@@ -52,6 +52,12 @@ param(
 	# empty (recipes).
 	[string]$ItemsReport = '',
 	[string]$RecipesReport = '',
+	# Шаг 52a/53: block -> primary drop item (reports/loot_tables.json). Written
+	# into the generated config as loot_report; the break then spawns the block's
+	# drop (Шаг 52c), which the item visibility streams (Шаг 53a). The item id is
+	# resolved through registries_report, which the server.toml template already
+	# carries; without this report a broken block leaves no item.
+	[string]$LootReport = '',
 	# Шаг 32c: stage-1 block light. The report path is written into the
 	# generated config as light_report; the switch turns light_recalc on (our
 	# server recomputes the chunk-light arrays). Both stay optional.
@@ -656,6 +662,15 @@ function Start-Stand {
 				$config = $config -replace '(?m)^recipes_report\s*=.*$', "recipes_report = `"$recipesPath`""
 			} else {
 				$config = $config.TrimEnd() + "`r`nrecipes_report = `"$recipesPath`"`r`n"
+			}
+		}
+		if ($LootReport) {
+			# Шаг 52a/53: block -> drop item, so a survival break spawns one.
+			$lootPath = $LootReport -replace '\\', '/'
+			if ($config -match '(?m)^loot_report\s*=') {
+				$config = $config -replace '(?m)^loot_report\s*=.*$', "loot_report = `"$lootPath`""
+			} else {
+				$config = $config.TrimEnd() + "`r`nloot_report = `"$lootPath`"`r`n"
 			}
 		}
 		if ($OursLightReport) {
@@ -2799,6 +2814,14 @@ function Write-DevGeometryFile {
 		# the edits use, so re-applying it after a restart cannot erase them.
 		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's27b-*.json' | Select-Object -First 1
 		if (-not $scenarioFile) { throw 'no s27b scenario file to build the geometry from' }
+		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
+		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
+	}
+	if ($Scenarios -contains 's50') {
+		# Шаг 53c: the stone floor, the cleared pocket and the single target
+		# stone A breaks; the drop is what both players must see.
+		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's50-*.json' | Select-Object -First 1
+		if (-not $scenarioFile) { throw 'no s50 scenario file to build the geometry from' }
 		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
 		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
@@ -9453,6 +9476,157 @@ function Invoke-S51drop {
 	} finally { Close-StandRcon }
 }
 
+# S50 (step 53c): A breaks a stone block in survival and A and B both see the
+# dropped item. Ours-only (no RCON): the fixture comes from -OursDevGeometry,
+# the dig timer from -HardnessReport and the drop from -LootReport. The check is
+# the wire shape on both traces. Removal when a viewer leaves the item zone is
+# covered in-process (53a/53b); the live removal needs movement (step 54).
+function Invoke-S50 {
+	param($Cfg, $Result)
+	$portA = [int]$Cfg.controlPortA
+	$portB = [int]$Cfg.controlPortB
+	$nickA = [string]$Cfg.playerA
+	$nickB = [string]$Cfg.playerB
+	$settle = [int]$Cfg.settleMs
+	$holdMs = [int]$Cfg.holdMs
+	$target = @($Cfg.target)
+	$standA = @($Cfg.standA)
+	$standB = @($Cfg.standB)
+
+	if ($isVanilla) {
+		Add-Info $Result 'S50: ours-only' 'run with -Target ours (the item spawn is our mechanic)'
+		return
+	}
+	if (-not $OursDevGeometry) {
+		Add-Check $Result 'S50 geometry is available on our server' $false `
+			'pass -OursDevGeometry <file>: the runner writes the s50 fixture there before start'
+		return
+	}
+	if (-not $HardnessReport) {
+		Add-Check $Result 'the survival dig timer is on' $false `
+			'pass -HardnessReport <hardness.json>: without it our server trusts every finish and times nothing'
+		return
+	}
+	if (-not $LootReport) {
+		Add-Check $Result 'the block drop table is loaded' $false `
+			'pass -LootReport <loot_tables.json>: without it a broken block leaves no item'
+		return
+	}
+	$script:s7Facts.Add("S50 dev geometry applied at startup: $OursDevGeometry")
+	$script:s7Facts.Add("S50 hardness report: $HardnessReport")
+	$script:s7Facts.Add("S50 loot report: $LootReport")
+
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	$null = Start-Client $nickB $portB (Get-Date)
+	$observer = Wait-ObserverChunksStable $portB 30
+	$script:s7Facts.Add(("S50 B chunk drain: settled={0} loadedChunks={1}" -f $observer.settled, $observer.loadedChunks))
+
+	# Both stand beside the target; only A looks straight down at it.
+	$null = Invoke-TestCmd $portA (New-TpCmd 's50-a-tp' $standA[0] $standA[1] $standA[2] 0 90)
+	$null = Invoke-TestCmd $portB (New-TpCmd 's50-b-tp' $standB[0] $standB[1] $standB[2] 0 0)
+	Start-Sleep -Milliseconds $settle
+
+	$aim = $null
+	$aimed = $false
+	$deadline = (Get-Date).AddSeconds(8)
+	while ((Get-Date) -lt $deadline) {
+		Start-Sleep -Milliseconds 250
+		$aim = (Invoke-TestCmd $portA (New-ObserveCmd 's50-a-aim')).result
+		if ($null -eq $aim -or $null -eq $aim.hitBlock) { continue }
+		if ($aim.hitType -eq 'BLOCK' -and [int]$aim.hitBlock.x -eq [int]$target[0] -and `
+				[int]$aim.hitBlock.y -eq [int]$target[1] -and [int]$aim.hitBlock.z -eq [int]$target[2]) {
+			$aimed = $true
+			break
+		}
+	}
+	$aimFact = if ($null -ne $aim -and $null -ne $aim.hitBlock) { ("hitType={0} block=({1},{2},{3})" -f $aim.hitType, $aim.hitBlock.x, $aim.hitBlock.y, $aim.hitBlock.z) } else { 'no observe result' }
+	Add-Check $Result 'A aims at the target block' $aimed $aimFact
+	if (-not $aimed) {
+		$null = Invoke-TestCmd $portA (New-SessionCmd 's50-off' 'disconnect')
+		$null = Invoke-TestCmd $portB (New-SessionCmd 's50-offb' 'disconnect')
+		Start-Sleep -Seconds 3
+		return
+	}
+
+	# A holds attack; the client digs and our server breaks the target.
+	$null = Invoke-TestCmd $portA (New-KeyCmd 's50-atk-on' 'attack' 'down')
+	Start-Sleep -Milliseconds $holdMs
+	$null = Invoke-TestCmd $portA (New-KeyCmd 's50-atk-up' 'attack' 'up')
+	Start-Sleep -Milliseconds $settle
+
+	$after = (Invoke-TestCmd $portA (New-ObserveCmd 's50-a-after')).result
+	$gone = $true
+	if ($null -ne $after -and $null -ne $after.hitBlock) {
+		$gone = -not ([int]$after.hitBlock.x -eq [int]$target[0] -and `
+				[int]$after.hitBlock.y -eq [int]$target[1] -and [int]$after.hitBlock.z -eq [int]$target[2])
+	}
+	$afterFact = if ($null -ne $after) { ("hitType={0}" -f $after.hitType) } else { 'no observe result' }
+	Add-Check $Result 'the target block is gone' $gone $afterFact
+
+	# The wire facts: an item add_entity (type 72) followed immediately by its
+	# set_entity_data (metadata index 8, type 7) on A's and on B's trace.
+	Start-Sleep -Seconds 1
+	$files = @(Get-NewTraceFiles $traceDir $watermark)
+	$aTrace = Select-TraceByPattern $files 'minecraft:player_action'
+	$bTrace = $null
+	if ($null -ne $aTrace) {
+		$bTrace = Select-TraceByPattern $files 'minecraft:add_entity' @($aTrace.FullName)
+	}
+	$aShape = Get-S50ItemShape $aTrace
+	$bShape = Get-S50ItemShape $bTrace
+	$script:s7Facts.Add("S50 A item shape: $($aShape.fact)")
+	$script:s7Facts.Add("S50 B item shape: $($bShape.fact)")
+	Add-Check $Result 'A receives the item add_entity + set_entity_data' ($aShape.items -ge 1 -and $aShape.ok -ge 1) $aShape.fact
+	Add-Check $Result 'B receives the item add_entity + set_entity_data' ($bShape.items -ge 1 -and $bShape.ok -ge 1) $bShape.fact
+	Add-Check $Result 'the item spawn carries no player packets' ($aShape.items -eq $aShape.ok -and $bShape.items -eq $bShape.ok) ("A: {0}; B: {1}" -f $aShape.fact, $bShape.fact)
+
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's50-off' 'disconnect')
+	$null = Invoke-TestCmd $portB (New-SessionCmd 's50-offb' 'disconnect')
+	Start-Sleep -Seconds 2
+}
+
+# Counts the item add_entity (type 72) packets of one trace and how many are
+# followed immediately (consecutive seq) by their set_entity_data with the item
+# metadata. Returns items, ok and a fact string (S50).
+function Get-S50ItemShape {
+	param($Trace)
+	if ($null -eq $Trace) { return [PSCustomObject]@{ items = 0; ok = 0; fact = 'no trace' } }
+	$rows = @(Select-String -LiteralPath $Trace.FullName -Pattern 'minecraft:(add_entity|set_entity_data)' |
+			ForEach-Object { $_.Line | ConvertFrom-Json } |
+			Where-Object { $_.dir -eq 'clientbound' -and $_.state -eq 'play' } |
+			Sort-Object { [int]$_.seq })
+	$items = 0
+	$ok = 0
+	$bad = ''
+	for ($i = 0; $i -lt $rows.Count; $i++) {
+		$row = $rows[$i]
+		if ($row.name -ne 'minecraft:add_entity') { continue }
+		$p = ConvertFrom-TraceB64 $row.b64
+		$idv = ConvertFrom-TraceVarInt $p 0
+		$typev = ConvertFrom-TraceVarInt $p ($idv.next + 16)
+		if ($typev.value -ne 72) { continue }
+		$items++
+		if ($i + 1 -ge $rows.Count) { $bad = "item $($idv.value): no set_entity_data"; continue }
+		$next = $rows[$i + 1]
+		if ($next.name -ne 'minecraft:set_entity_data' -or [int]$next.seq -ne ([int]$row.seq + 1)) {
+			$bad = "item $($idv.value): next $($next.name) seq $($next.seq) after $($row.seq)"
+			continue
+		}
+		$sp = ConvertFrom-TraceB64 $next.b64
+		$sidv = ConvertFrom-TraceVarInt $sp 0
+		if ($sidv.value -eq $idv.value -and ($sidv.next + 1) -lt $sp.Length -and $sp[$sidv.next] -eq 0x08 -and $sp[$sidv.next + 1] -eq 0x07) {
+			$ok++
+		} else {
+			$bad = "item $($idv.value): bad metadata"
+		}
+	}
+	$fact = "items=$items okPairs=$ok"
+	if ($bad) { $fact += " ($bad)" }
+	return [PSCustomObject]@{ items = $items; ok = $ok; fact = $fact }
+}
+
+
 # S47b (step 47b-д): CLONE and QUICK_CRAFT with the client state id read first.
 function Invoke-S47b {
 	param($Cfg, $Result)
@@ -10028,10 +10202,10 @@ try {
 	# Step 30a: S17 needs its setblock/fill fixture too; without it our run
 	# stops at the "fixture blocks reached our store" check and reports a
 	# harness error instead of a placement result (seen in step30-live-r2).
-	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b'))) {
+	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50'))) {
 		$OursDevGeometry = Join-Path $RunDir ("{0}-dev-geometry.txt" -f ($Scenarios -join '-'))
 	}
-	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b'))) {
+	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50'))) {
 		Write-DevGeometryFile $OursDevGeometry
 	}
 	# Step 27b: fail fast on stale binaries, then fill a missing golden baseline
@@ -10266,6 +10440,7 @@ try {
 			's49window' { Invoke-S49window $cfg $result }
 			's50vec' { Invoke-S50vec $cfg $result }
 			's51drop' { Invoke-S51drop $cfg $result }
+			's50' { Invoke-S50 $cfg $result }
 
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}

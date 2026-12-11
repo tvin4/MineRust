@@ -1,0 +1,20 @@
+{
+  "tags": ["item"],
+  "id": "s50",
+  "title": "our server: A breaks a block, A and B see the dropped item (53c)",
+  "playerA": "ItemA",
+  "playerB": "ItemB",
+  "controlPortA": 25571,
+  "controlPortB": 25572,
+  "settleMs": 700,
+  "holdMs": 14000,
+  "target": [100, 200, -50],
+  "standA": [100.5, 201.0, -49.5],
+  "standB": [103.5, 201.0, -49.5],
+  "geometry": [
+    "fill 98 199 -52 104 199 -48 minecraft:stone",
+    "fill 98 200 -52 104 202 -48 minecraft:air",
+    "setblock 100 200 -50 minecraft:stone"
+  ],
+  "notes": "Ours-only (step 53c). Survival (game mode 0) so the break leaves a drop; the runner passes -HardnessReport (the dig timer) and -LootReport (block -> drop item). The geometry is written to -OursDevGeometry at startup: a stone floor at y=199, an air pocket above and the single target stone at (100,200,-50). A is teleported to (100.5,201,-49.5) looking straight down (pitch 90) and holds attack for 14 s (bare-hand stone is ~7.5 s); the client digs, our server breaks the block and spawns cobblestone. B sits 3 blocks away at (103.5,201,-49.5). The checks are the wire shape on BOTH traces: an add_entity of type 72 followed immediately (consecutive seq) by its set_entity_data with the item metadata (index 8, type 7) - no tab, player_info or update_attributes in between. Removal when a viewer leaves the item zone is covered in-process (53a/53b); the live removal needs movement and is deferred to the physics step."
+}
