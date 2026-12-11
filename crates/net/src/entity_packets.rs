@@ -24,7 +24,7 @@ use protocol::{
 
 use crate::game::{
     byte_angle, pitch_byte, pose_and_flags, EntityMotion, EntityMove, EntityRemove, EntitySpawn,
-    EntityStateUpdate, Forced, PlayerId, PLAYER_ENTITY_TYPE,
+    EntityStateUpdate, Forced, ItemSpawn, PlayerId, PLAYER_ENTITY_TYPE,
 };
 
 /// First metadata snapshot of a spawned player (`set_entity_data`, len 11).
@@ -275,6 +275,22 @@ pub fn push_item_spawn(
     Ok(())
 }
 
+/// Pushes the two packets of one [`ItemSpawn`] record (Шаг 53a), built through
+/// the same [`crate::game::spawn_item`] the break path uses.
+pub fn push_item_spawn_record(
+    item: &ItemSpawn,
+    out: &mut Vec<(PacketKey, Vec<u8>)>,
+) -> Result<(), CodecError> {
+    let (add, data) = crate::game::spawn_item(
+        item.id,
+        item.uuid,
+        item.stack.clone(),
+        item.pos,
+        item.velocity,
+    );
+    push_item_spawn(&add, &data, out)
+}
+
 /// Pushes one movement update: relative position (optionally with rotation),
 /// a rotation-only pair, or an absolute sync for a jump too large to encode.
 pub fn push_motion(
@@ -479,12 +495,15 @@ pub fn push_swings(
 }
 
 /// Pushes every packet of one entity-stream event, in send order.
+#[allow(clippy::too_many_arguments)]
 pub fn push_entity_stream(
     swings: &[PlayerId],
     spawn: &[EntitySpawn],
     states: &[EntityStateUpdate],
     remove: &[EntityRemove],
     moves: &[EntityMove],
+    item_spawn: &[ItemSpawn],
+    item_remove: &[i32],
     out: &mut Vec<(PacketKey, Vec<u8>)>,
 ) -> Result<(), CodecError> {
     push_swings(swings, out)?;
@@ -507,6 +526,20 @@ pub fn push_entity_stream(
     }
     for entity in remove {
         push_remove(entity, out)?;
+    }
+    // Dropped items of the same event (Шаг 53a): the newly visible ones after
+    // the player packets, then one `remove_entities` for the batch of gone
+    // ids. Vanilla interleaves its entity updates in processing order, which
+    // the two-bot traces do not pin for items; this order is a documented
+    // choice, checked as composition (not interleaving) by the s50 scenario.
+    for item in item_spawn {
+        push_item_spawn_record(item, out)?;
+    }
+    if !item_remove.is_empty() {
+        let packet = RemoveEntities {
+            entity_ids: item_remove.to_vec(),
+        };
+        out.push((RemoveEntities::KEY, packet.encode_payload()?));
     }
     Ok(())
 }
@@ -1186,5 +1219,41 @@ mod tests {
         // and the 0xFF terminator.
         let hex: Vec<String> = out[1].1.iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(hex.join(" "), "c6 0a 08 07 01 37 00 00 ff");
+    }
+
+    /// An item stream event is exactly `add_entity` + `set_entity_data` when
+    /// the item enters and one `remove_entities` when it leaves; no tab,
+    /// `player_info` or `update_attributes` ever appears (Шаг 53a).
+    #[test]
+    fn item_stream_is_only_add_entity_set_entity_data_and_remove_entities() {
+        let item = ItemSpawn {
+            id: 9001,
+            uuid: [0x55; 16],
+            stack: protocol::ItemStack::new(48, 1),
+            pos: [1.5, 64.4, 2.5],
+            velocity: [0.05, 0.2, -0.03],
+        };
+        let mut out = Vec::new();
+        push_entity_stream(
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            std::slice::from_ref(&item),
+            &[],
+            &mut out,
+        )
+        .expect("encodable");
+        let keys: Vec<PacketKey> = out.iter().map(|(key, _)| *key).collect();
+        assert_eq!(keys, vec![AddEntity::KEY, SetEntityData::KEY]);
+
+        let mut out = Vec::new();
+        push_entity_stream(&[], &[], &[], &[], &[], &[], &[9001], &mut out).expect("encodable");
+        let keys: Vec<PacketKey> = out.iter().map(|(key, _)| *key).collect();
+        assert_eq!(keys, vec![RemoveEntities::KEY]);
+        let mut reader = PacketReader::new(&out[0].1);
+        let decoded = RemoveEntities::decode_payload(&mut reader).expect("decodable");
+        assert_eq!(decoded.entity_ids, vec![9001]);
     }
 }

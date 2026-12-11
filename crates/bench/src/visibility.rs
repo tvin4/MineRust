@@ -234,6 +234,8 @@ pub fn measure_phases(
                 &event.states,
                 &event.remove,
                 &event.moves,
+                &event.item_spawn,
+                &event.item_remove,
                 &mut packets,
             )?;
         }
@@ -247,6 +249,8 @@ pub fn measure_phases(
                 remove: event.remove,
                 moves: event.moves,
                 swings: event.swings,
+                item_spawn: event.item_spawn,
+                item_remove: event.item_remove,
             };
             scheduler.deliver(event.player, message);
         }

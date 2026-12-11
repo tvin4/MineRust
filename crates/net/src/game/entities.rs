@@ -18,7 +18,7 @@
 //!
 //! SOURCE: two-bot vanilla trace of 26.3 (byte layout observed), not wiki.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use protocol::{offline_uuid, Uuid};
 
@@ -193,6 +193,25 @@ pub struct EntityMove {
     pub game_mode: i32,
 }
 
+/// A dropped item a viewer starts seeing this tick (Шаг 53a).
+///
+/// Items are entities too, but they are not players: the connection builds
+/// `add_entity` (type 72) and `set_entity_data` from this record and never a
+/// tab-list entry, `player_info` or `update_attributes`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemSpawn {
+    /// Network entity id (from [`super::EntityIdAllocator`]).
+    pub id: i32,
+    /// The item's uuid (random per item, Шаг 51a2).
+    pub uuid: Uuid,
+    /// The dropped stack.
+    pub stack: protocol::ItemStack,
+    /// Spawn position.
+    pub pos: [f64; 3],
+    /// Spawn velocity.
+    pub velocity: [f64; 3],
+}
+
 /// Everything one viewer must be told about other players this tick.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StreamEntities {
@@ -215,6 +234,12 @@ pub struct StreamEntities {
     /// ascending subject id — a subject with three accepted swings appears
     /// three times. Every current viewer of the subject receives each entry.
     pub swings: Vec<PlayerId>,
+    /// Dropped items the viewer starts seeing this tick, in ascending id
+    /// (Шаг 53a).
+    pub item_spawn: Vec<ItemSpawn>,
+    /// Dropped item ids the viewer stops seeing this tick, in ascending id
+    /// (Шаг 53a).
+    pub item_remove: Vec<i32>,
 }
 
 /// Entity metadata flags of the confirmed sneak/sprint/swim state.
@@ -389,6 +414,8 @@ impl StreamEntities {
             && self.remove.is_empty()
             && self.moves.is_empty()
             && self.swings.is_empty()
+            && self.item_spawn.is_empty()
+            && self.item_remove.is_empty()
     }
 }
 
@@ -710,6 +737,8 @@ pub(crate) fn visibility_pass(regions: &mut [Region]) -> Vec<StreamEntities> {
             remove,
             moves,
             swings: swings_now,
+            item_spawn: Vec::new(),
+            item_remove: Vec::new(),
         });
     }
 
@@ -742,6 +771,116 @@ pub(crate) fn visibility_pass(regions: &mut [Region]) -> Vec<StreamEntities> {
             // viewer heard them — a swing without observers is simply not
             // broadcast (M4.5 Шаг 11).
             player.set_pending_swings(0);
+        }
+    }
+    events
+}
+
+/// Computes this tick's item-visibility difference for every player and
+/// updates each player's remembered visible-item set (Шаг 53a).
+///
+/// Items are seated in the region that owns their chunk, so they are snapshotted
+/// in `(region, id)` order and sorted by id: the output order is deterministic.
+/// An item is visible to a player while it is within that player's own view
+/// radius — the same distance the chunk window uses. The exact vanilla item
+/// tracking range is not traced, so this is a **[hypothesis]** recorded as debt;
+/// the s50 scenario checks the composition and order of the packets, not the
+/// range.
+///
+/// The returned events carry only the `item_spawn`/`item_remove` fields; the
+/// caller merges them with the player pass by viewer. Unlike the player pass
+/// this one is deliberately simple (no pairwise matrix): a handful of items per
+/// area does not need the O(P²) machinery.
+pub(crate) fn item_visibility_pass(regions: &mut [Region]) -> Vec<StreamEntities> {
+    // Snapshot every item, in (region, id) order, then by id.
+    let mut items: Vec<ItemSpawn> = Vec::new();
+    for region in regions.iter() {
+        for item in region.items() {
+            items.push(ItemSpawn {
+                id: item.id,
+                uuid: item.uuid,
+                stack: item.stack.clone(),
+                pos: item.pos,
+                velocity: item.velocity,
+            });
+        }
+    }
+    items.sort_by_key(|item| item.id);
+
+    // Snapshot every viewer with its radius, position and remembered set.
+    let mut viewer_id: Vec<PlayerId> = Vec::new();
+    let mut viewer_region: Vec<RegionId> = Vec::new();
+    let mut viewer_radius: Vec<f64> = Vec::new();
+    let mut viewer_pos: Vec<PlayerPos> = Vec::new();
+    let mut before: Vec<BTreeSet<i32>> = Vec::new();
+    for region in regions.iter() {
+        for id in region.player_ids() {
+            let Some(player) = region.get(id) else {
+                continue;
+            };
+            viewer_id.push(id);
+            viewer_region.push(region.id());
+            viewer_radius.push(view_radius(player.view_distance()));
+            viewer_pos.push(player.position());
+            before.push(player.visible_items().clone());
+        }
+    }
+    if viewer_id.is_empty() {
+        return Vec::new();
+    }
+
+    let mut events = Vec::new();
+    let mut now_sets: Vec<BTreeSet<i32>> = Vec::with_capacity(viewer_id.len());
+    for i in 0..viewer_id.len() {
+        let pose = viewer_pos[i];
+        let radius = viewer_radius[i];
+        let radius_sq = radius * radius;
+        let mut now = BTreeSet::new();
+        let mut spawn = Vec::new();
+        for item in &items {
+            let dx = item.pos[0] - pose.x;
+            let dy = item.pos[1] - pose.y;
+            let dz = item.pos[2] - pose.z;
+            if dx * dx + dy * dy + dz * dz <= radius_sq {
+                now.insert(item.id);
+                if !before[i].contains(&item.id) {
+                    spawn.push(item.clone());
+                }
+            }
+        }
+        let remove: Vec<i32> = before[i]
+            .iter()
+            .copied()
+            .filter(|id| !now.contains(id))
+            .collect();
+        if !spawn.is_empty() || !remove.is_empty() {
+            events.push(StreamEntities {
+                region: viewer_region[i],
+                player: viewer_id[i],
+                seq: u32::MAX,
+                spawn: Vec::new(),
+                states: Vec::new(),
+                remove: Vec::new(),
+                moves: Vec::new(),
+                swings: Vec::new(),
+                item_spawn: spawn,
+                item_remove: remove,
+            });
+        }
+        now_sets.push(now);
+    }
+
+    // Write the new sets back in place, in the same (region, id) order.
+    let mut viewer_index = 0usize;
+    for region in regions.iter_mut() {
+        let ids: Vec<PlayerId> = region.player_ids().collect();
+        for id in ids {
+            let Some(player) = region.get_mut(id) else {
+                continue;
+            };
+            let now = std::mem::take(&mut now_sets[viewer_index]);
+            *player.visible_items_mut() = now;
+            viewer_index += 1;
         }
     }
     events

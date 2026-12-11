@@ -14,9 +14,7 @@
 
 use protocol::{AddEntity, ItemStack, SetEntityData, Uuid};
 
-use super::block_action::deliver;
 use super::item_entity::ItemEntity;
-use super::messages::{PlayerId, ServerMessage};
 use super::scheduler::Scheduler;
 use crate::store::ChunkStore;
 
@@ -99,19 +97,16 @@ pub fn spawn_item(
     )
 }
 
-/// Spawns the item a broken block leaves and sends the two packets to every
-/// player of the scheduler, in trace order (`add_entity`, then
-/// `set_entity_data`).
+/// Spawns the item a broken block leaves.
 ///
 /// Returns the spawned item's network id, or `None` when nothing drops: no
 /// drop report, a block missing from the loot table, or a drop name the
 /// registries do not know. A missing report never invents an item.
 ///
-/// The audience is every online player — the same one `block_update` gets
-/// until proper item visibility arrives in Шаг 53; a client that cannot see
-/// the chunk simply ignores the ids. The item is inserted into the region that
-/// owns its chunk and its velocity/age stay server-side (the client only reads
-/// the spawn position until the physics of Шаг 54 moves it).
+/// The item is inserted into the region that owns its chunk; the visible
+/// players receive `add_entity` (type 72) + `set_entity_data` from the tick's
+/// item-visibility pass (Шаг 53a), so nothing is sent here. The velocity and
+/// age stay server-side until the physics of Шаг 54 moves the item.
 pub(super) fn spawn_block_drop(
     scheduler: &mut Scheduler,
     drops: DropRules<'_>,
@@ -150,30 +145,13 @@ pub(super) fn spawn_block_drop(
     let item = ItemEntity {
         id,
         uuid,
-        stack: stack.clone(),
+        stack,
         pos,
         velocity,
         age: 0,
         pickup_delay: 10,
     };
-    let (add, data) = spawn_item(id, uuid, stack, pos, velocity);
     scheduler.insert_item(item);
-
-    let recipients: Vec<PlayerId> = scheduler
-        .regions()
-        .iter()
-        .flat_map(|region| region.player_ids())
-        .collect();
-    for player in recipients {
-        deliver(
-            scheduler,
-            player,
-            ServerMessage::SpawnItem {
-                add,
-                data: data.clone(),
-            },
-        );
-    }
     Some(id)
 }
 

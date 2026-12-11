@@ -4,7 +4,7 @@
 //! `tick`) is what M4.3 turns into a pool of regions, so the scheduler
 //! never changes when a second region appears.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use protocol::Uuid;
@@ -199,6 +199,10 @@ pub struct Player {
     /// (M4.5 Шаг 3). Part of the player, so a transfer carries it; the tick's
     /// visibility pass keeps it in step with the world.
     visible: BTreeMap<PlayerId, Uuid>,
+    /// Dropped items this player currently sees, by network id (Шаг 53a).
+    /// Kept by the same visibility pass as [`Player::visible`]; the item's
+    /// packet bytes live in the region, so only the ids are remembered here.
+    visible_items: BTreeSet<i32>,
     /// The pose last broadcast to every current viewer of this player, or
     /// `None` before the first spawn. The next movement delta is measured
     /// from it.
@@ -285,6 +289,7 @@ impl Player {
             saturation: join.saturation,
             window_center,
             visible: BTreeMap::new(),
+            visible_items: BTreeSet::new(),
             last_broadcast: None,
             ticks_since_broadcast: 0,
             sneak: false,
@@ -494,6 +499,17 @@ impl Player {
     /// tick (M4.5 Шаг 3.5).
     pub(crate) fn visible_mut(&mut self) -> &mut BTreeMap<PlayerId, Uuid> {
         &mut self.visible
+    }
+
+    /// Dropped items this player currently sees, by network id (Шаг 53a).
+    pub fn visible_items(&self) -> &BTreeSet<i32> {
+        &self.visible_items
+    }
+
+    /// The visible-item set, mutably: the item visibility pass removes the gone
+    /// ids and inserts the newly visible ones in place (Шаг 53a).
+    pub(crate) fn visible_items_mut(&mut self) -> &mut BTreeSet<i32> {
+        &mut self.visible_items
     }
 
     /// The pose last broadcast to this player's viewers, or `None`.

@@ -9,8 +9,8 @@ use super::entities::{
     BROADCAST_PERIOD_TICKS,
 };
 use super::test_support::join_at;
-use super::{MoveUpdate, PlayerId, PlayerPos, Region, SINGLE_REGION};
-use protocol::PlayerInput;
+use super::{ItemEntity, MoveUpdate, PlayerId, PlayerPos, Region, Scheduler, SINGLE_REGION};
+use protocol::{ItemStack, PlayerInput};
 
 /// A player pose with the given horizontal position and rotation.
 fn pose(x: f64, z: f64, yaw: f32, pitch: f32) -> PlayerPos {
@@ -763,4 +763,126 @@ fn a_swing_without_observers_is_not_queued() {
         0,
         "consumed by the pass either way"
     );
+}
+
+/// A dropped item of one stone at `(x, y, z)` with network id `id`.
+fn dropped_item(id: i32, x: f64, y: f64, z: f64) -> ItemEntity {
+    ItemEntity {
+        id,
+        uuid: [id as u8; 16],
+        stack: ItemStack::new(1, 1),
+        pos: [x, y, z],
+        velocity: [0.0, 0.2, 0.0],
+        age: 0,
+        pickup_delay: 10,
+    }
+}
+
+/// An item entering a viewer's zone is one item spawn; while nothing changes
+/// the pass sends nothing; once the item is gone it is one removal (Шаг 53a).
+#[test]
+fn an_item_enters_and_leaves_a_viewers_zone() {
+    let mut scheduler = Scheduler::new(vec![region_with(&[(1, (0, 64, 0))])]);
+    scheduler.insert_item(dropped_item(5, 0.5, 64.0, 0.5));
+
+    let events = scheduler.refresh_entities();
+    let event = event_of(&events, 1).expect("the viewer hears about the item");
+    assert!(event.spawn.is_empty(), "the item is not a player");
+    let spawned_items: Vec<i32> = event.item_spawn.iter().map(|item| item.id).collect();
+    assert_eq!(spawned_items, vec![5]);
+    assert!(event.item_remove.is_empty());
+    assert!(scheduler
+        .region(SINGLE_REGION)
+        .expect("the region")
+        .get(1)
+        .expect("the viewer")
+        .visible_items()
+        .contains(&5));
+
+    // Nothing changed this tick: no event at all.
+    assert!(scheduler.refresh_entities().is_empty());
+
+    // The item is gone (picked up or despawned in a later step): one removal.
+    scheduler
+        .region_mut(SINGLE_REGION)
+        .expect("the region")
+        .remove_item(5);
+    let events = scheduler.refresh_entities();
+    let event = event_of(&events, 1).expect("the viewer hears about the removal");
+    assert!(event.item_spawn.is_empty());
+    assert_eq!(event.item_remove, vec![5]);
+    assert!(scheduler
+        .region(SINGLE_REGION)
+        .expect("the region")
+        .get(1)
+        .expect("the viewer")
+        .visible_items()
+        .is_empty());
+}
+
+/// An item outside the viewer's own view radius is not streamed (Шаг 53a; the
+/// exact vanilla item tracking range is untraced, see `item_visibility_pass`).
+#[test]
+fn an_item_outside_the_view_radius_is_not_streamed() {
+    let mut scheduler = Scheduler::new(vec![region_with(&[(1, (0, 64, 0))])]);
+    // Default test view distance is 10 chunks = 160 blocks.
+    scheduler.insert_item(dropped_item(5, 200.5, 64.0, 0.5));
+    assert!(scheduler.refresh_entities().is_empty());
+}
+
+/// Two viewers see the same item; when one leaves the zone it gets the
+/// removal and the other keeps seeing the item (Шаг 53b, in-process).
+#[test]
+fn two_viewers_see_the_item_until_one_leaves_the_zone() {
+    let mut scheduler = Scheduler::new(vec![region_with(&[(1, (0, 64, 0)), (2, (0, 64, 0))])]);
+    scheduler.insert_item(dropped_item(5, 0.5, 64.0, 0.5));
+
+    let events = scheduler.refresh_entities();
+    let mut viewers: Vec<PlayerId> = events
+        .iter()
+        .filter(|event| event.item_spawn.iter().any(|item| item.id == 5))
+        .map(|event| event.player)
+        .collect();
+    viewers.sort_unstable();
+    assert_eq!(viewers, vec![1, 2], "both viewers see the item");
+
+    // B walks 300 blocks away: the next pass removes the item from B only.
+    {
+        let b = scheduler
+            .region_mut(SINGLE_REGION)
+            .expect("the region")
+            .get_mut(2)
+            .expect("B");
+        b.apply_move(&MoveUpdate {
+            x: Some(300.0),
+            y: Some(64.0),
+            z: Some(0.5),
+            yaw: None,
+            pitch: None,
+            flags: 0,
+        });
+    }
+    let events = scheduler.refresh_entities();
+    let b_event = event_of(&events, 2).expect("B hears the removal");
+    assert_eq!(b_event.item_remove, vec![5]);
+    assert!(b_event.item_spawn.is_empty());
+    // A has no item change (it may still get a player event: it stops seeing B).
+    if let Some(a_event) = event_of(&events, 1) {
+        assert!(a_event.item_spawn.is_empty());
+        assert!(a_event.item_remove.is_empty());
+    }
+    assert!(scheduler
+        .region(SINGLE_REGION)
+        .expect("the region")
+        .get(1)
+        .expect("A")
+        .visible_items()
+        .contains(&5));
+    assert!(!scheduler
+        .region(SINGLE_REGION)
+        .expect("the region")
+        .get(2)
+        .expect("B")
+        .visible_items()
+        .contains(&5));
 }

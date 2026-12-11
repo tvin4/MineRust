@@ -1,4 +1,4 @@
-﻿//! Entity packets of the M4.5 visibility stream.
+//! Entity packets of the M4.5 visibility stream.
 //!
 //! One [`StreamEntities`](crate::game::StreamEntities) event is turned into
 //! the packets a viewer needs: the spawn sequence of a newly visible player,
@@ -21,9 +21,10 @@ use tokio::io::AsyncWrite;
 use crate::entity_packets::push_entity_stream;
 use crate::error::ConnectionError;
 use crate::frame::write_tracked;
-use crate::game::{EntityMove, EntityRemove, EntitySpawn, EntityStateUpdate, PlayerId};
+use crate::game::{EntityMove, EntityRemove, EntitySpawn, EntityStateUpdate, ItemSpawn, PlayerId};
 
 /// Writes every packet of one entity-stream event, in send order.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn write_entity_stream<W>(
     writer: &mut W,
     ids: &PacketIds,
@@ -32,6 +33,8 @@ pub(super) async fn write_entity_stream<W>(
     states: &[EntityStateUpdate],
     remove: &[EntityRemove],
     moves: &[EntityMove],
+    item_spawn: &[ItemSpawn],
+    item_remove: &[i32],
 ) -> Result<(), ConnectionError>
 where
     W: AsyncWrite + Unpin,
@@ -39,7 +42,16 @@ where
     // The builder pushes `(key, payload)` in send order; the ids are resolved
     // here because only the connection knows its `PacketIds`.
     let mut packets = Vec::new();
-    push_entity_stream(swings, spawn, states, remove, moves, &mut packets)?;
+    push_entity_stream(
+        swings,
+        spawn,
+        states,
+        remove,
+        moves,
+        item_spawn,
+        item_remove,
+        &mut packets,
+    )?;
     for (key, payload) in packets {
         write_tracked(writer, ProtocolState::Play, ids.id(key), &payload).await?;
     }

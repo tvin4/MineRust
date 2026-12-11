@@ -1389,30 +1389,11 @@ fn drop_loot() -> data::LootTables {
     .expect("valid loot")
 }
 
-/// Expects the one item-spawn message on the queue: `add_entity` (type 72, id
-/// `entity_id`) plus its `set_entity_data` (the one-item stack). The connection
-/// turns the single message into exactly those two packets.
-fn expect_spawn_item(receiver: &mut mpsc::Receiver<ServerMessage>, entity_id: i32, item: i32) {
-    match receiver.try_recv().expect("a spawn_item") {
-        ServerMessage::SpawnItem { add, data } => {
-            assert_eq!(add.entity_id, entity_id);
-            assert_eq!(add.entity_type, 72, "minecraft:item");
-            assert_eq!(data.entity_id, entity_id);
-            // The metadata is the stack: index 8, type 7, then the ItemStack.
-            let mut expected = vec![0x08u8, 0x07];
-            let mut writer = protocol::PacketWriter::new();
-            ItemStack::new(item, 1).encode(&mut writer);
-            expected.extend_from_slice(&writer.into_bytes());
-            assert_eq!(data.metadata, expected);
-        }
-        other => panic!("expected spawn_item, got {other:?}"),
-    }
-}
-
-/// A survival break leaves the block's drop in the world and sends the two
-/// item packets before the `block_update`, in the S3 order (Шаг 52c).
+/// A survival break leaves the block's drop in the world; the break itself
+/// sends only the block packets, and the tick's item-visibility pass streams
+/// the item to the players that see it (Шаг 52c + 53a).
 #[test]
-fn a_survival_break_spawns_the_drop_item_before_the_block_update() {
+fn a_survival_break_spawns_the_drop_item_and_the_pass_streams_it() {
     let store = store_with_traced_chunk();
     let (mut scheduler, mut receiver_a, mut receiver_b) = two_players();
     let registries = drop_registries();
@@ -1440,40 +1421,60 @@ fn a_survival_break_spawns_the_drop_item_before_the_block_update() {
 
     // The item is in the region with the expected stack and the first id.
     let expected_id = super::scheduler::ITEM_IDS_START;
-    let region = scheduler.region(SINGLE_REGION).expect("the region");
-    assert_eq!(region.item_count(), 1);
-    let item = region.items().next().expect("one item");
-    assert_eq!(item.id, expected_id);
-    assert_eq!(item.stack, ItemStack::new(48, 1));
-    assert_eq!(item.age, 0);
-    assert_eq!(item.pickup_delay, 10, "block drops start at 10");
+    let (item_uuid, item_pos, item_velocity) = {
+        let region = scheduler.region(SINGLE_REGION).expect("the region");
+        assert_eq!(region.item_count(), 1);
+        let item = region.items().next().expect("one item");
+        assert_eq!(item.id, expected_id);
+        assert_eq!(item.stack, ItemStack::new(48, 1));
+        assert_eq!(item.age, 0);
+        assert_eq!(item.pickup_delay, 10, "block drops start at 10");
+        (item.uuid, item.pos, item.velocity)
+    };
     // The scatter is bounded by the recorded ±0.25/±0.1 (Шаг 51d).
-    assert!((93.25..=93.75).contains(&item.pos[0]), "x {}", item.pos[0]);
+    assert!((93.25..=93.75).contains(&item_pos[0]), "x {}", item_pos[0]);
     assert!(
-        (123.15..=123.65).contains(&item.pos[1]),
+        (123.15..=123.65).contains(&item_pos[1]),
         "y {}",
-        item.pos[1]
+        item_pos[1]
     );
     assert!(
-        (-21.75..=-21.25).contains(&item.pos[2]),
+        (-21.75..=-21.25).contains(&item_pos[2]),
         "z {}",
-        item.pos[2]
+        item_pos[2]
     );
-    assert!((-0.1..=0.1).contains(&item.velocity[0]));
-    assert_eq!(item.velocity[1], 0.2);
-    assert!((-0.1..=0.1).contains(&item.velocity[2]));
+    assert!((-0.1..=0.1).contains(&item_velocity[0]));
+    assert_eq!(item_velocity[1], 0.2);
+    assert!((-0.1..=0.1).contains(&item_velocity[2]));
 
-    // The digger never gets the break effect (aimed); the item spawn precedes
-    // the block_update, which precedes the ack.
-    expect_spawn_item(&mut receiver_a, expected_id, 48);
+    // The break's own packets: the digger gets the block_update then the ack;
+    // the observer the break effect then the update. No item packet yet.
     expect_block_update(&mut receiver_a, traced_position());
     expect_ack(&mut receiver_a, 7);
     assert!(receiver_a.try_recv().is_err());
-    // The observer: the break effect first, then the item, then the update.
     expect_level_event(&mut receiver_b, traced_position(), 1);
-    expect_spawn_item(&mut receiver_b, expected_id, 48);
     expect_block_update(&mut receiver_b, traced_position());
     assert!(receiver_b.try_recv().is_err());
+
+    // The visibility pass streams the item to both players.
+    let events = scheduler.refresh_entities();
+    for event in &events {
+        if let Some(spawn) = event.item_spawn.first() {
+            assert_eq!(spawn.id, expected_id);
+            assert_eq!(spawn.stack, ItemStack::new(48, 1));
+            assert_eq!(spawn.uuid, item_uuid);
+        }
+    }
+    let mut viewers: Vec<PlayerId> = events
+        .iter()
+        .filter(|event| !event.item_spawn.is_empty())
+        .map(|event| event.player)
+        .collect();
+    viewers.sort_unstable();
+    assert_eq!(viewers, vec![1, 2], "both players see the dropped item");
+
+    // A second pass with no change sends nothing.
+    assert!(scheduler.refresh_entities().is_empty());
 }
 
 /// Two breaks get rising ids and different uuids, and the same seed replays

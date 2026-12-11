@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use protocol::{ItemStack, Position};
 use tokio::sync::mpsc;
 
-use super::entities::{EntityMove, EntityRemove, EntitySpawn, EntityStateUpdate};
+use super::entities::{EntityMove, EntityRemove, EntitySpawn, EntityStateUpdate, ItemSpawn};
 use super::region::PlayerPos;
 use playerdata::SavedItem;
 
@@ -233,10 +233,10 @@ pub enum ServerMessage {
         /// Chunks leaving the window, ascending `(x, z)` (the traced order).
         remove: Vec<(i32, i32)>,
     },
-    /// The players a viewer starts or stops seeing, plus their movement
-    /// (M4.5 Шаг 3). The connection turns each list into the entity packets
-    /// (spawn order per the trace); delivery uses the same `try_send` policy
-    /// as every other tick → connection message.
+    /// The entities a viewer starts or stops seeing, plus their movement
+    /// (M4.5 Шаг 3; items added in Шаг 53a). The connection turns each list
+    /// into the entity packets (spawn order per the trace); delivery uses the
+    /// same `try_send` policy as every other tick → connection message.
     StreamEntities {
         /// Entities to spawn, in ascending id.
         spawn: Vec<EntitySpawn>,
@@ -249,17 +249,13 @@ pub enum ServerMessage {
         /// This tick's swing broadcasts (M4.5 Шаг 11): one entry per packet,
         /// in ascending subject id.
         swings: Vec<PlayerId>,
-    },
-    /// A block break dropped an item (Шаг 52c): the connection writes
-    /// `add_entity` (type 72, LpVec3 velocity) and then `set_entity_data`
-    /// (the stack), in that order.
-    ///
-    /// SOURCE: s51drop/s47drop — exactly two packets, `add_entity` first.
-    SpawnItem {
-        /// The `add_entity` packet (id resolved at runtime).
-        add: protocol::AddEntity,
-        /// The `set_entity_data` packet (id resolved at runtime).
-        data: protocol::SetEntityData,
+        /// Dropped items to spawn, in ascending id (Шаг 53a). Each becomes
+        /// `add_entity` (type 72) + `set_entity_data` — never tab, `player_info`
+        /// or `update_attributes`.
+        item_spawn: Vec<ItemSpawn>,
+        /// Dropped item ids to remove, in ascending id (Шаг 53a); one
+        /// `remove_entities` for the batch.
+        item_remove: Vec<i32>,
     },
     /// One block changed this tick (Шаг 13b): the connection writes
     /// `block_update` (id resolved at runtime from `BlockUpdate::KEY`). Sent

@@ -485,7 +485,9 @@ impl Scheduler {
     /// Separated from [`Self::tick_core`] so the Шаг 3.5 benchmark times the
     /// pass alone; the live loop reaches it through [`Self::tick`].
     pub fn refresh_entities(&mut self) -> Vec<super::entities::StreamEntities> {
-        super::entities::visibility_pass(&mut self.regions)
+        let player_events = super::entities::visibility_pass(&mut self.regions);
+        let item_events = super::entities::item_visibility_pass(&mut self.regions);
+        merge_entity_events(player_events, item_events)
     }
 
     /// Whether this tick goes through the pool; one region stays inline.
@@ -629,4 +631,70 @@ impl Scheduler {
     pub(crate) fn force_dispatch(&mut self) {
         self.force_dispatch = true;
     }
+}
+
+/// Merges the player and item visibility events into one list per viewer, in
+/// `(region, player id)` order (Шаг 53a).
+///
+/// The player pass emits an event only for a viewer whose player set changed
+/// and the item pass only for a viewer whose item set changed, so a viewer may
+/// appear in one list, the other, or both. Both lists are already in
+/// `(region, player id)` order, so a merge by that key is enough; a viewer in
+/// both gets the item fields appended to its player event.
+fn merge_entity_events(
+    mut player_events: Vec<super::entities::StreamEntities>,
+    mut item_events: Vec<super::entities::StreamEntities>,
+) -> Vec<super::entities::StreamEntities> {
+    if item_events.is_empty() {
+        return player_events;
+    }
+    let key = |event: &super::entities::StreamEntities| (event.region, event.player);
+    player_events.sort_by_key(key);
+    item_events.sort_by_key(key);
+    let mut players = player_events.into_iter();
+    let mut items = item_events.into_iter();
+    let mut player = players.next();
+    let mut item = items.next();
+    let mut merged = Vec::new();
+    loop {
+        match (player.as_ref().map(key), item.as_ref().map(key)) {
+            (Some(pk), Some(ik)) if pk < ik => {
+                if let Some(event) = player.take() {
+                    merged.push(event);
+                }
+                player = players.next();
+            }
+            (Some(pk), Some(ik)) if pk > ik => {
+                if let Some(event) = item.take() {
+                    merged.push(event);
+                }
+                item = items.next();
+            }
+            (Some(_), Some(_)) => {
+                if let Some(mut event) = player.take() {
+                    if let Some(item) = item.take() {
+                        event.item_spawn = item.item_spawn;
+                        event.item_remove = item.item_remove;
+                    }
+                    merged.push(event);
+                }
+                player = players.next();
+                item = items.next();
+            }
+            (Some(_), None) => {
+                if let Some(event) = player.take() {
+                    merged.push(event);
+                }
+                player = players.next();
+            }
+            (None, Some(_)) => {
+                if let Some(event) = item.take() {
+                    merged.push(event);
+                }
+                item = items.next();
+            }
+            (None, None) => break,
+        }
+    }
+    merged
 }
