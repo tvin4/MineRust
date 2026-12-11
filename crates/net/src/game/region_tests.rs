@@ -493,6 +493,8 @@ fn items_are_owned_and_removed_by_their_region() {
         ticks_since_update: 0,
         last_update_pos: [0.0, 0.0, 0.0],
         update_due: false,
+        merge_ticks: 0,
+        merge_due: false,
     };
 
     let region = scheduler.insert_item(item.clone());

@@ -154,6 +154,8 @@ pub(super) fn spawn_block_drop(
         ticks_since_update: 0,
         last_update_pos: pos,
         update_due: false,
+        merge_ticks: 0,
+        merge_due: false,
     };
     scheduler.insert_item(item);
     Some(id)

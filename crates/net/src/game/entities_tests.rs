@@ -779,6 +779,8 @@ fn dropped_item(id: i32, x: f64, y: f64, z: f64) -> ItemEntity {
         ticks_since_update: 0,
         last_update_pos: [0.0, 0.0, 0.0],
         update_due: false,
+        merge_ticks: 0,
+        merge_due: false,
     }
 }
 

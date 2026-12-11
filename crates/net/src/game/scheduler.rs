@@ -51,6 +51,13 @@ pub const DROP_RNG_SEED: u64 = 0x4D69_6E65_5275_7374;
 /// (54d0b, proved by the `0.98²⁰` velocity ratio), plus one on landing.
 pub const ITEM_UPDATE_INTERVAL: u32 = 20;
 
+/// Full physics ticks between dropped-item merge checks (Шаг 56a): 10 physical
+/// ticks, i.e. 40 game ticks for a resting item and 10 for a falling one (48c).
+pub const MERGE_INTERVAL_TICKS: u32 = 10;
+
+/// `Age` at which a dropped item despawns (Шаг 56b; 48c measured exactly 6000).
+pub const ITEM_LIFETIME_TICKS: i32 = 6000;
+
 /// Ticks every region once per tick, inline or through the region pool, then
 /// applies the transfers.
 #[derive(Debug, Default)]
@@ -405,6 +412,7 @@ impl Scheduler {
         // replay journal.
         self.update_swimming();
         self.step_items();
+        self.maintain_items();
         self.pickup_items();
         outcome.entities = self.refresh_entities();
         self.current_tick = tick;
@@ -512,6 +520,16 @@ impl Scheduler {
                     item.ticks_since_update = 0;
                     item.update_due = true;
                 }
+                // The merge check counts only full physics ticks (Шаг 56a): a
+                // resting item reaches 10 after 40 game ticks, a falling one
+                // after 10.
+                if stepped.active {
+                    item.merge_ticks = item.merge_ticks.saturating_add(1);
+                    if item.merge_ticks >= MERGE_INTERVAL_TICKS {
+                        item.merge_ticks = 0;
+                        item.merge_due = true;
+                    }
+                }
             }
         }
     }
@@ -520,6 +538,155 @@ impl Scheduler {
     /// (Шаг 55a); without it every item is treated as a 64-stack.
     pub(crate) fn set_items(&mut self, items: Option<std::sync::Arc<data::ItemInfo>>) {
         self.items = items;
+    }
+
+    /// Merges compatible items and despawns the aged ones (Шаг 56a/56b).
+    ///
+    /// Runs after the physics. An item whose merge check is due (every 10
+    /// physical ticks) merges into the nearest compatible item within 1.0 block
+    /// (the traced threshold is in `(0.95, 1.0]`) when the summed stack fits the
+    /// item's max size (64/16/1) and neither has `PickupDelay = 32767`; the
+    /// absorbed item is removed and the survivor's `set_entity_data` carries the
+    /// new count. An item at `Age >= 6000` despawns. Both send one
+    /// `remove_entities` for the gone id.
+    fn maintain_items(&mut self) {
+        let items = self.items.clone();
+        struct Snap {
+            id: i32,
+            pos: [f64; 3],
+            count: i32,
+            item: i32,
+            components: Vec<u8>,
+            pd: i32,
+            due: bool,
+        }
+        // (region, survivor id, absorbed id, merged count, item id)
+        let mut merges: Vec<(RegionId, i32, i32, i32, i32)> = Vec::new();
+        let mut expired: Vec<(RegionId, i32)> = Vec::new();
+
+        for region in self.regions.iter_mut() {
+            let region_id = region.id();
+            let snap: Vec<Snap> = region
+                .items()
+                .map(|it| Snap {
+                    id: it.id,
+                    pos: it.pos,
+                    count: it.stack.count,
+                    item: it.stack.item,
+                    components: it.stack.components.clone(),
+                    pd: it.pickup_delay,
+                    due: it.merge_due,
+                })
+                .collect();
+            let mut removed: std::collections::BTreeSet<i32> = region
+                .items()
+                .filter(|it| it.age >= ITEM_LIFETIME_TICKS)
+                .map(|it| it.id)
+                .collect();
+            for id in &removed {
+                expired.push((region_id, *id));
+            }
+            for a in &snap {
+                if !a.due || removed.contains(&a.id) {
+                    continue;
+                }
+                let max = items.as_ref().map_or(64, |info| info.max_stack(a.item));
+                let mut best: Option<(i32, f64, i32)> = None;
+                for b in &snap {
+                    if b.id == a.id || removed.contains(&b.id) {
+                        continue;
+                    }
+                    if b.item != a.item || b.components != a.components {
+                        continue;
+                    }
+                    if a.pd == 32767 || b.pd == 32767 {
+                        continue;
+                    }
+                    let sum = a.count + b.count;
+                    if sum > max {
+                        continue;
+                    }
+                    let dx = a.pos[0] - b.pos[0];
+                    let dy = a.pos[1] - b.pos[1];
+                    let dz = a.pos[2] - b.pos[2];
+                    let dist_sq = dx * dx + dy * dy + dz * dz;
+                    if dist_sq >= 1.0 {
+                        continue;
+                    }
+                    if best.is_none_or(|(_, best_sq, _)| dist_sq < best_sq) {
+                        best = Some((b.id, dist_sq, sum));
+                    }
+                }
+                if let Some((absorbed, _, sum)) = best {
+                    removed.insert(absorbed);
+                    merges.push((region_id, a.id, absorbed, sum, a.item));
+                }
+            }
+            for id in &removed {
+                region.remove_item(*id);
+            }
+            for (_, survivor, _, sum, item) in merges.iter().filter(|(r, ..)| *r == region_id) {
+                if let Some(entity) = region.item_mut(*survivor) {
+                    entity.stack = protocol::ItemStack::new(*item, *sum);
+                    entity.merge_due = false;
+                }
+            }
+        }
+
+        let viewers: Vec<PlayerId> = self.players().map(|player| player.id()).collect();
+        for (region, survivor, absorbed, sum, item) in merges {
+            // Drop the absorbed id from the viewers' remembered sets so the
+            // visibility pass does not send a second remove_entities.
+            self.forget_item(region, absorbed);
+            let metadata = {
+                let mut writer = protocol::PacketWriter::new();
+                protocol::ItemStack::new(item, sum).encode(&mut writer);
+                let mut head = vec![
+                    super::item_entity::ITEM_STACK_METADATA_INDEX,
+                    super::item_entity::ITEM_STACK_METADATA_TYPE,
+                ];
+                head.extend_from_slice(&writer.into_bytes());
+                head.push(0xff);
+                head
+            };
+            for viewer in &viewers {
+                self.deliver(
+                    *viewer,
+                    ServerMessage::SetEntityData {
+                        entity_id: survivor,
+                        metadata: metadata.clone(),
+                    },
+                );
+            }
+            for viewer in &viewers {
+                self.deliver(
+                    *viewer,
+                    ServerMessage::RemoveEntities {
+                        ids: vec![absorbed],
+                    },
+                );
+            }
+        }
+        for (region, id) in expired {
+            self.forget_item(region, id);
+            for viewer in &viewers {
+                self.deliver(*viewer, ServerMessage::RemoveEntities { ids: vec![id] });
+            }
+        }
+    }
+
+    /// Removes an item id from every player's remembered visible set, so the
+    /// visibility pass does not send a second `remove_entities` for an id the
+    /// merge/despawn/pickup already removed.
+    fn forget_item(&mut self, _region: RegionId, id: i32) {
+        for region in &mut self.regions {
+            let ids: Vec<PlayerId> = region.player_ids().collect();
+            for pid in ids {
+                if let Some(player) = region.get_mut(pid) {
+                    player.visible_items_mut().remove(&id);
+                }
+            }
+        }
     }
 
     /// Picks up the items a nearby player can take (Шаг 55a/55b).

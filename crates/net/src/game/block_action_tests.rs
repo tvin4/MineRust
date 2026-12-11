@@ -1550,6 +1550,8 @@ fn a_nearby_player_picks_up_the_item() {
         ticks_since_update: 0,
         last_update_pos: [0.5, 64.0, 0.5],
         update_due: false,
+        merge_ticks: 0,
+        merge_due: false,
     };
     item.pickup_delay = 0;
     scheduler.insert_item(item);
@@ -1617,6 +1619,8 @@ fn the_pickup_delay_blocks_the_early_pickup() {
         ticks_since_update: 0,
         last_update_pos: [0.5, 64.0, 0.5],
         update_due: false,
+        merge_ticks: 0,
+        merge_due: false,
     };
     scheduler.insert_item(item);
 
@@ -1652,6 +1656,8 @@ fn an_item_beyond_the_pickup_radius_stays() {
         ticks_since_update: 0,
         last_update_pos: [2.5, 64.0, 0.5],
         update_due: false,
+        merge_ticks: 0,
+        merge_due: false,
     };
     scheduler.insert_item(item);
     scheduler.tick(1, Instant::now());
@@ -1684,6 +1690,8 @@ fn a_spectator_does_not_pick_up_the_item() {
         ticks_since_update: 0,
         last_update_pos: [0.5, 64.0, 0.5],
         update_due: false,
+        merge_ticks: 0,
+        merge_due: false,
     };
     scheduler.insert_item(item);
     scheduler.tick(1, Instant::now());
@@ -1716,11 +1724,133 @@ fn a_creative_player_picks_up_the_item() {
         ticks_since_update: 0,
         last_update_pos: [0.5, 64.0, 0.5],
         update_due: false,
+        merge_ticks: 0,
+        merge_due: false,
     };
     scheduler.insert_item(item);
     scheduler.tick(1, Instant::now());
     assert!(
         matches!(receiver.try_recv(), Ok(ServerMessage::TakeItem { .. })),
         "a creative player picks up"
+    );
+}
+
+/// A far-from-players item for the merge/despawn tests (no pickup).
+fn far_item(
+    id: i32,
+    x: f64,
+    count: i32,
+    pickup_delay: i32,
+    age: i32,
+) -> super::item_entity::ItemEntity {
+    super::item_entity::ItemEntity {
+        id,
+        uuid: [id as u8; 16],
+        stack: ItemStack::new(1, count),
+        pos: [x, 64.0, 0.5],
+        velocity: [0.0, 0.0, 0.0],
+        age,
+        pickup_delay,
+        on_ground: true,
+        ticks_since_update: 0,
+        last_update_pos: [x, 64.0, 0.5],
+        update_due: false,
+        merge_ticks: 0,
+        merge_due: true,
+    }
+}
+
+/// Two compatible items 0.8 apart merge into one double stack (Шаг 56a).
+#[test]
+fn two_compatible_items_merge() {
+    let (mut scheduler, mut receiver_a, _receiver_b) = two_players();
+    scheduler.insert_item(far_item(10, 100.5, 1, 0, 0));
+    scheduler.insert_item(far_item(11, 101.3, 1, 0, 0));
+
+    scheduler.tick(1, Instant::now());
+
+    let region = scheduler.region(SINGLE_REGION).expect("the region");
+    assert_eq!(region.item_count(), 1, "the two merged into one");
+    let survivor = region.item(10).expect("the lower id survives");
+    assert_eq!(survivor.stack.count, 2);
+    // The survivor's count goes out, then the absorbed id is removed.
+    assert!(
+        matches!(
+            receiver_a.try_recv(),
+            Ok(ServerMessage::SetEntityData { entity_id: 10, .. })
+        ),
+        "the survivor's new count is sent"
+    );
+    assert!(
+        matches!(receiver_a.try_recv(), Ok(ServerMessage::RemoveEntities { ids }) if ids == vec![11]),
+        "the absorbed id is removed"
+    );
+}
+
+/// A sum over the max stack (40 + 40 stone) does not merge (Шаг 56a).
+#[test]
+fn a_stack_over_the_max_does_not_merge() {
+    let (mut scheduler, mut receiver_a, _receiver_b) = two_players();
+    scheduler.insert_item(far_item(10, 100.5, 40, 0, 0));
+    scheduler.insert_item(far_item(11, 101.3, 40, 0, 0));
+
+    scheduler.tick(1, Instant::now());
+
+    assert_eq!(
+        scheduler
+            .region(SINGLE_REGION)
+            .expect("the region")
+            .item_count(),
+        2
+    );
+    assert!(receiver_a.try_recv().is_err(), "nothing merged");
+}
+
+/// `PickupDelay = 32767` is the no-merge sentinel (Шаг 56a).
+#[test]
+fn the_pickup_delay_sentinel_blocks_merging() {
+    let (mut scheduler, mut receiver_a, _receiver_b) = two_players();
+    scheduler.insert_item(far_item(10, 100.5, 1, 32767, 0));
+    scheduler.insert_item(far_item(11, 101.3, 1, 32767, 0));
+
+    scheduler.tick(1, Instant::now());
+
+    assert_eq!(
+        scheduler
+            .region(SINGLE_REGION)
+            .expect("the region")
+            .item_count(),
+        2
+    );
+    assert!(
+        receiver_a.try_recv().is_err(),
+        "the sentinel blocks merging"
+    );
+}
+
+/// An item at Age 6000 despawns (Шаг 56b).
+#[test]
+fn an_aged_item_despawns() {
+    let (mut scheduler, mut receiver_a, _receiver_b) = two_players();
+    scheduler.insert_item(far_item(
+        10,
+        100.5,
+        1,
+        0,
+        super::scheduler::ITEM_LIFETIME_TICKS,
+    ));
+
+    scheduler.tick(1, Instant::now());
+
+    assert_eq!(
+        scheduler
+            .region(SINGLE_REGION)
+            .expect("the region")
+            .item_count(),
+        0
+    );
+    assert!(
+        matches!(receiver_a.try_recv(), Ok(ServerMessage::RemoveEntities { ids }) if ids == vec![10]),
+        "the aged item is removed"
     );
 }

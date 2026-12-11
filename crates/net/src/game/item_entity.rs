@@ -47,6 +47,12 @@ pub struct ItemEntity {
     /// Set by the physics pass when a motion update is due this tick; the
     /// visibility pass turns it into the packets and clears it.
     pub update_due: bool,
+    /// Active physics ticks since the last merge check (Шаг 56a). A resting item
+    /// ticks physics every 4 game ticks, so this reaches 10 after 40 game ticks;
+    /// a falling item every game tick, so 10.
+    pub merge_ticks: u32,
+    /// Set by the physics pass when the merge check is due (Шаг 56a).
+    pub merge_due: bool,
 }
 
 impl ItemEntity {
@@ -94,6 +100,8 @@ mod tests {
             ticks_since_update: 0,
             last_update_pos: [0.0, 0.0, 0.0],
             update_due: false,
+            merge_ticks: 0,
+            merge_due: false,
         };
         assert_eq!(item.metadata(), vec![0x08, 0x07, 0x01, 0x01, 0x00, 0x00]);
         // Full set_entity_data payload: id, metadata, 0xFF.
@@ -126,6 +134,8 @@ mod tests {
             ticks_since_update: 0,
             last_update_pos: [0.0, 0.0, 0.0],
             update_due: false,
+            merge_ticks: 0,
+            merge_due: false,
         };
         let packet = protocol::SetEntityData {
             entity_id: item.id,

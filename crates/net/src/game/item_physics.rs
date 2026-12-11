@@ -96,6 +96,10 @@ pub struct Step {
     pub on_ground: bool,
     /// Whether the position changed this tick (the sleeping ticks do not move).
     pub moved: bool,
+    /// Whether this was a full physics tick (not a sleeping one). The merge
+    /// cadence (Шаг 56a) counts only active ticks: 10 of them are 40 game ticks
+    /// for a resting item and 10 for a falling one.
+    pub active: bool,
 }
 
 /// Runs one physics tick of `body` against `world`.
@@ -113,6 +117,7 @@ pub fn step<W: World>(world: &W, body: &Body) -> Step {
             motion,
             on_ground: true,
             moved: false,
+            active: false,
         };
     }
 
@@ -171,6 +176,7 @@ pub fn step<W: World>(world: &W, body: &Body) -> Step {
         motion,
         on_ground,
         moved: new_pos != pos,
+        active: true,
     }
 }
 
