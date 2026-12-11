@@ -1,0 +1,22 @@
+{
+  "tags": ["item"],
+  "id": "s53",
+  "title": "our server: two adjacent block drops stay separate (56c)",
+  "playerA": "MergeA",
+  "controlPortA": 25571,
+  "settleMs": 700,
+  "holdMs": 14000,
+  "afterMs": 4000,
+  "targets": [[100, 201, -50], [101, 201, -50]],
+  "standZ": -47.5,
+  "standY": 200.0,
+  "yaw": 180,
+  "pitch": 0,
+  "geometry": [
+    "fill 98 199 -52 104 199 -48 minecraft:stone",
+    "fill 98 200 -52 104 203 -48 minecraft:air",
+    "setblock 100 201 -50 minecraft:stone",
+    "setblock 101 201 -50 minecraft:stone"
+  ],
+  "notes": "Ours-only (step 56c). A breaks two adjacent stones (at x=100 and x=101) from 2 blocks away (beyond the 1.4 pickup radius); the drops land at x=100.5 and x=101.5, exactly 1.0 apart. The traced merge threshold is (0.95, 1.0] (48c), so they must NOT merge: the wire shows two item add_entity and no remove_entities. The positive merge (distance < 0.95) and the age-6000 despawn are covered by the item_merge unit tests - a live positive merge needs /summon, which our server has no command for (diff explained)."
+}

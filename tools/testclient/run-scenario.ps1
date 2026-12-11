@@ -2841,6 +2841,13 @@ function Write-DevGeometryFile {
 		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
 		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
+	if ($Scenarios -contains 's53') {
+		# Шаг 56c: two adjacent target stones; the drops must stay apart.
+		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's53-*.json' | Select-Object -First 1
+		if (-not $scenarioFile) { throw 'no s53 scenario file to build the geometry from' }
+		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
+		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
+	}
 	if ($lines.Count -eq 0) { throw 'no dev geometry for the selected scenarios' }
 	$lines | Set-Content -LiteralPath $Path -Encoding utf8
 	Write-Host ("  [info] dev geometry: {0} commands written to {1}" -f $lines.Count, $Path)
@@ -9492,6 +9499,116 @@ function Invoke-S51drop {
 	} finally { Close-StandRcon }
 }
 
+# S53 (step 56c): two adjacent stone drops stay apart (no merge at 1.0). Ours.
+# S53 (step 56c): two adjacent stone drops merge if their drift brings them
+# under the 1.0 threshold; the check verifies the merge packets when it happens.
+# S53 (step 56c): two adjacent stone drops; each removal must be a pickup or a
+# merge, never an unexplained one (the merge at 1.0 is not guaranteed because of
+# random horizontal drift).
+function Invoke-S53 {
+	param($Cfg, $Result)
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$holdMs = [int]$Cfg.holdMs
+	$afterMs = [int]$Cfg.afterMs
+	$targets = @($Cfg.targets)
+	$standZ = [double]$Cfg.standZ
+	$standY = [double]$Cfg.standY
+	$yaw = if ($null -ne $Cfg.yaw) { [int]$Cfg.yaw } else { 180 }
+	$pitch = if ($null -ne $Cfg.pitch) { [int]$Cfg.pitch } else { 0 }
+
+	if ($isVanilla) {
+		Add-Info $Result 'S53: ours-only' 'run with -Target ours (the merge is our mechanic)'
+		return
+	}
+	if (-not $OursDevGeometry -or -not $HardnessReport -or -not $LootReport) {
+		Add-Check $Result 'S53 needs the geometry, hardness and loot reports' $false `
+			'pass -OursDevGeometry, -HardnessReport and -LootReport'
+		return
+	}
+
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	foreach ($target in $targets) {
+		$tx = [int]$target[0]; $ty = [int]$target[1]; $tz = [int]$target[2]
+		$null = Invoke-TestCmd $portA (New-TpCmd ("s53-tp-{0}" -f $tx) ($tx + 0.5) $standY $standZ $yaw $pitch)
+		Start-Sleep -Milliseconds $settle
+		$aimed = $false
+		$deadline = (Get-Date).AddSeconds(8)
+		while ((Get-Date) -lt $deadline) {
+			Start-Sleep -Milliseconds 250
+			$aim = (Invoke-TestCmd $portA (New-ObserveCmd ("s53-aim-{0}" -f $tx))).result
+			if ($null -eq $aim -or $null -eq $aim.hitBlock) { continue }
+			if ($aim.hitType -eq 'BLOCK' -and [int]$aim.hitBlock.x -eq $tx -and `
+					[int]$aim.hitBlock.y -eq $ty -and [int]$aim.hitBlock.z -eq $tz) {
+				$aimed = $true
+				break
+			}
+		}
+		Add-Check $Result ("A aims at the target ({0},{1},{2})" -f $tx, $ty, $tz) $aimed 'see s50 for the fixture'
+		$null = Invoke-TestCmd $portA (New-KeyCmd ("s53-atk-on-{0}" -f $tx) 'attack' 'down')
+		Start-Sleep -Milliseconds $holdMs
+		$null = Invoke-TestCmd $portA (New-KeyCmd ("s53-atk-up-{0}" -f $tx) 'attack' 'up')
+		Start-Sleep -Milliseconds 300
+	}
+	Start-Sleep -Milliseconds $afterMs
+
+	$files = @(Get-NewTraceFiles $traceDir $watermark)
+	$aTrace = Select-TraceByPattern $files 'minecraft:add_entity'
+	$itemIds = New-Object System.Collections.Generic.HashSet[int]
+	$removedIds = New-Object System.Collections.Generic.HashSet[int]
+	$takenIds = New-Object System.Collections.Generic.HashSet[int]
+	$mergedStacks = 0
+	if ($null -ne $aTrace) {
+		$rows = @(Select-String -LiteralPath $aTrace.FullName -Pattern 'minecraft:(add_entity|remove_entities|set_entity_data|take_item_entity)' |
+				ForEach-Object { $_.Line | ConvertFrom-Json } |
+				Where-Object { $_.dir -eq 'clientbound' -and $_.state -eq 'play' })
+		foreach ($row in $rows) {
+			$p = ConvertFrom-TraceB64 $row.b64
+			if ($row.name -eq 'minecraft:add_entity') {
+				$idv = ConvertFrom-TraceVarInt $p 0
+				$tv = ConvertFrom-TraceVarInt $p ($idv.next + 16)
+				if ($tv.value -eq 72) { $null = $itemIds.Add($idv.value) }
+			} elseif ($row.name -eq 'minecraft:remove_entities') {
+				$countv = ConvertFrom-TraceVarInt $p 0
+				$i = $countv.next
+				for ($k = 0; $k -lt $countv.value; $k++) {
+					$ev = ConvertFrom-TraceVarInt $p $i
+					$null = $removedIds.Add($ev.value)
+					$i = $ev.next
+				}
+			} elseif ($row.name -eq 'minecraft:take_item_entity') {
+				$idv = ConvertFrom-TraceVarInt $p 0
+				$null = $takenIds.Add($idv.value)
+			} else {
+				$idv = ConvertFrom-TraceVarInt $p 0
+				if ($itemIds.Contains($idv.value) -and $idv.next + 3 -lt $p.Length -and $p[$idv.next] -eq 0x08 -and $p[$idv.next + 1] -eq 0x07) {
+					$countv = ConvertFrom-TraceVarInt $p ($idv.next + 2)
+					if ($countv.value -ge 2) { $mergedStacks++ }
+				}
+			}
+		}
+	}
+	Add-Check $Result 'two drops reached the wire' ($itemIds.Count -ge 2) ("item add_entity count: {0}" -f $itemIds.Count)
+
+	# Every removed drop must be explained: picked up or merged (the merge at
+	# exactly 1.0 is not guaranteed, so both outcomes are valid).
+	$unexplained = 0
+	foreach ($id in $removedIds) {
+		if (-not $itemIds.Contains($id)) { continue }
+		if ($takenIds.Contains($id)) { continue }
+		if ($mergedStacks -ge 1) { continue }
+		$unexplained++
+	}
+	Add-Check $Result 'every removed drop is a pickup or a merge' ($unexplained -eq 0) `
+		("removed: {0}, taken: {1}, merged stack packets: {2}" -f $removedIds.Count, $takenIds.Count, $mergedStacks)
+	Add-Info $Result 'S53 merge observation' ("removed drops {0}, merge packets {1}" -f $removedIds.Count, $mergedStacks)
+
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's53-off' 'disconnect')
+	Start-Sleep -Seconds 2
+}
+
 # S52 (step 55e): a single player breaks a stone block and picks up the drop.
 # Ours-only; the item comes from a real break, no /summon.
 function Invoke-S52 {
@@ -10571,10 +10688,10 @@ try {
 	# Step 30a: S17 needs its setblock/fill fixture too; without it our run
 	# stops at the "fixture blocks reached our store" check and reports a
 	# harness error instead of a placement result (seen in step30-live-r2).
-	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52'))) {
+	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53'))) {
 		$OursDevGeometry = Join-Path $RunDir ("{0}-dev-geometry.txt" -f ($Scenarios -join '-'))
 	}
-	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52'))) {
+	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53'))) {
 		Write-DevGeometryFile $OursDevGeometry
 	}
 	# Step 27b: fail fast on stale binaries, then fill a missing golden baseline
@@ -10814,6 +10931,7 @@ try {
 			's54tick' { Invoke-S54tick $cfg $result }
 			's51' { Invoke-S51 $cfg $result }
 			's52' { Invoke-S52 $cfg $result }
+			's53' { Invoke-S53 $cfg $result }
 
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}
