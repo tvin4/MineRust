@@ -1,0 +1,18 @@
+{
+  "tags": ["item"],
+  "id": "s52",
+  "title": "our server: a player picks up the block drop (55e)",
+  "playerA": "PickA",
+  "controlPortA": 25571,
+  "settleMs": 700,
+  "holdMs": 14000,
+  "afterMs": 2500,
+  "target": [100, 200, -50],
+  "standA": [100.5, 201.0, -49.5],
+  "geometry": [
+    "fill 98 199 -52 104 199 -48 minecraft:stone",
+    "fill 98 200 -52 104 202 -48 minecraft:air",
+    "setblock 100 200 -50 minecraft:stone"
+  ],
+  "notes": "Ours-only (step 55e). Survival; -HardnessReport, -LootReport and -OursDevGeometry. A breaks the target stone; the drop (PickupDelay 10) falls at A's feet and is picked up. Checks on A's trace: the item add_entity exists, a take_item_entity with that item id arrives, a container_set_slot follows, and the item is removed. Vanilla order (7.8): take -> container_set_slot -> remove_entities."
+}

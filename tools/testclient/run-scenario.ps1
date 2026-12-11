@@ -2833,6 +2833,14 @@ function Write-DevGeometryFile {
 		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
 		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
+	if ($Scenarios -contains 's52') {
+		# Шаг 55e: the same fixture as s50/s51; A breaks the target and picks the
+		# drop up.
+		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's52-*.json' | Select-Object -First 1
+		if (-not $scenarioFile) { throw 'no s52 scenario file to build the geometry from' }
+		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
+		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
+	}
 	if ($lines.Count -eq 0) { throw 'no dev geometry for the selected scenarios' }
 	$lines | Set-Content -LiteralPath $Path -Encoding utf8
 	Write-Host ("  [info] dev geometry: {0} commands written to {1}" -f $lines.Count, $Path)
@@ -9484,6 +9492,98 @@ function Invoke-S51drop {
 	} finally { Close-StandRcon }
 }
 
+# S52 (step 55e): a single player breaks a stone block and picks up the drop.
+# Ours-only; the item comes from a real break, no /summon.
+function Invoke-S52 {
+	param($Cfg, $Result)
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$holdMs = [int]$Cfg.holdMs
+	$afterMs = [int]$Cfg.afterMs
+	$target = @($Cfg.target)
+	$standA = @($Cfg.standA)
+
+	if ($isVanilla) {
+		Add-Info $Result 'S52: ours-only' 'run with -Target ours (the pickup is our mechanic)'
+		return
+	}
+	if (-not $OursDevGeometry -or -not $HardnessReport -or -not $LootReport) {
+		Add-Check $Result 'S52 needs the geometry, hardness and loot reports' $false `
+			'pass -OursDevGeometry, -HardnessReport and -LootReport'
+		return
+	}
+
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	$null = Invoke-TestCmd $portA (New-TpCmd 's52-tp' $standA[0] $standA[1] $standA[2] 0 90)
+	Start-Sleep -Milliseconds $settle
+
+	$aimed = $false
+	$deadline = (Get-Date).AddSeconds(8)
+	while ((Get-Date) -lt $deadline) {
+		Start-Sleep -Milliseconds 250
+		$aim = (Invoke-TestCmd $portA (New-ObserveCmd 's52-aim')).result
+		if ($null -eq $aim -or $null -eq $aim.hitBlock) { continue }
+		if ($aim.hitType -eq 'BLOCK' -and [int]$aim.hitBlock.x -eq [int]$target[0] -and `
+				[int]$aim.hitBlock.y -eq [int]$target[1] -and [int]$aim.hitBlock.z -eq [int]$target[2]) {
+			$aimed = $true
+			break
+		}
+	}
+	Add-Check $Result 'A aims at the target block' $aimed 'see s50 for the same fixture'
+
+	$null = Invoke-TestCmd $portA (New-KeyCmd 's52-atk-on' 'attack' 'down')
+	Start-Sleep -Milliseconds $holdMs
+	$null = Invoke-TestCmd $portA (New-KeyCmd 's52-atk-up' 'attack' 'up')
+	Start-Sleep -Milliseconds $afterMs
+
+	$files = @(Get-NewTraceFiles $traceDir $watermark)
+	$aTrace = Select-TraceByPattern $files 'minecraft:take_item_entity'
+	$itemId = -1
+	$takes = 0
+	$slots = 0
+	$removed = $false
+	if ($null -ne $aTrace) {
+		$rows = @(Select-String -LiteralPath $aTrace.FullName -Pattern 'minecraft:(add_entity|take_item_entity|container_set_slot|remove_entities)' |
+				ForEach-Object { $_.Line | ConvertFrom-Json } |
+				Where-Object { $_.dir -eq 'clientbound' -and $_.state -eq 'play' } |
+				Sort-Object { [int]$_.seq })
+		foreach ($row in $rows) {
+			$p = ConvertFrom-TraceB64 $row.b64
+			switch ($row.name) {
+				'minecraft:add_entity' {
+					$idv = ConvertFrom-TraceVarInt $p 0
+					$tv = ConvertFrom-TraceVarInt $p ($idv.next + 16)
+					if ($tv.value -eq 72) { $itemId = $idv.value }
+				}
+				'minecraft:take_item_entity' {
+					$idv = ConvertFrom-TraceVarInt $p 0
+					if ($itemId -lt 0 -or $idv.value -eq $itemId) { $takes++ }
+				}
+				'minecraft:container_set_slot' { $slots++ }
+				'minecraft:remove_entities' {
+					$countv = ConvertFrom-TraceVarInt $p 0
+					$i = $countv.next
+					for ($k = 0; $k -lt $countv.value; $k++) {
+						$ev = ConvertFrom-TraceVarInt $p $i
+						if ($ev.value -eq $itemId) { $removed = $true }
+						$i = $ev.next
+					}
+				}
+			}
+		}
+	}
+	Add-Check $Result 'the block drop reached the wire' ($itemId -ge 0) ("item id: {0}" -f $itemId)
+	Add-Check $Result 'A received take_item_entity' ($takes -ge 1) ("take_item_entity count: {0}" -f $takes)
+	Add-Check $Result 'A received container_set_slot' ($slots -ge 1) ("container_set_slot count: {0}" -f $slots)
+	Add-Check $Result 'the item was removed' $removed 'remove_entities carries the item id'
+
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's52-off' 'disconnect')
+	Start-Sleep -Seconds 2
+}
+
+
 # S51 (step 54f): a dropped item falls, slides and rests, and the viewers get
 # motion updates. Ours-only; the drop comes from a real break (no /summon).
 function Invoke-S51 {
@@ -10469,10 +10569,10 @@ try {
 	# Step 30a: S17 needs its setblock/fill fixture too; without it our run
 	# stops at the "fixture blocks reached our store" check and reports a
 	# harness error instead of a placement result (seen in step30-live-r2).
-	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51'))) {
+	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52'))) {
 		$OursDevGeometry = Join-Path $RunDir ("{0}-dev-geometry.txt" -f ($Scenarios -join '-'))
 	}
-	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51'))) {
+	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52'))) {
 		Write-DevGeometryFile $OursDevGeometry
 	}
 	# Step 27b: fail fast on stale binaries, then fill a missing golden baseline
@@ -10711,6 +10811,7 @@ try {
 			's54move' { Invoke-S54move $cfg $result }
 			's54tick' { Invoke-S54tick $cfg $result }
 			's51' { Invoke-S51 $cfg $result }
+			's52' { Invoke-S52 $cfg $result }
 
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}
