@@ -421,6 +421,7 @@ pub fn apply(scheduler: &mut Scheduler, tick: u64, id: PlayerId, text: &str) {
         }
         "time" if level >= OP_LEVEL => time(scheduler, id, text, &args, tick),
         "say" if level >= OP_LEVEL => say(scheduler, id, &args),
+        "give" if level >= OP_LEVEL => give(scheduler, id, &actor, &args),
         // Vanilla hides commands above the player's level from the tree and
         // answers them exactly like a misspelt command (S21 non-op, `/op` at
         // level 2).
@@ -821,6 +822,86 @@ fn say(scheduler: &mut Scheduler, id: PlayerId, args: &[&str]) {
     }
     let message = args.join(" ");
     super::chat::broadcast(scheduler, id, &message);
+}
+
+/// `/give <target> <item>[<components>]` (Шаг 58c).
+///
+/// Minimal form: one item (default namespace `minecraft:`) with an optional
+/// `minecraft:damage=N` (or `damage=N`) component. The stack goes into the
+/// target's inventory and the target receives `container_set_slot`. SOURCE: the
+/// s32 trace used vanilla `/give minecraft:wooden_pickaxe[minecraft:damage=57]`
+/// and the item then carried `01 00 03 <value>`.
+fn give(scheduler: &mut Scheduler, id: PlayerId, actor: &Actor, args: &[&str]) {
+    let (Some(target_name), Some(spec)) = (args.first(), args.get(1)) else {
+        return;
+    };
+    let target = if *target_name == "@s" || *target_name == actor.name {
+        id
+    } else {
+        let Some(player) = scheduler
+            .players()
+            .find(|player| player.name() == *target_name)
+        else {
+            return;
+        };
+        player.id()
+    };
+    let Some((name, damage)) = parse_give_spec(spec) else {
+        return;
+    };
+    let Some(item_id) = scheduler.item_id(&name) else {
+        return;
+    };
+    let mut stack = protocol::ItemStack::new(item_id, 1);
+    if let Some(damage) = damage {
+        stack.components = super::inventory::damage_components(damage);
+    }
+    let max = scheduler.item_max_stack(item_id);
+    let Some(player) = scheduler.player_mut(target) else {
+        return;
+    };
+    let Some((slot, state_id)) = player.inventory_mut().add_stack(&stack, max) else {
+        return;
+    };
+    let item = player.inventory().stack(slot).cloned().unwrap_or(stack);
+    let _ = scheduler.deliver(
+        target,
+        ServerMessage::ContainerSetSlot {
+            state_id,
+            slot,
+            item,
+        },
+    );
+}
+
+/// Parses `/give`'s item spec: the name (default namespace) and the optional
+/// `minecraft:damage=N` component.
+fn parse_give_spec(spec: &str) -> Option<(String, Option<i32>)> {
+    let (name, rest) = match spec.split_once('[') {
+        Some((name, rest)) => (name, Some(rest.trim_end_matches(']'))),
+        None => (spec, None),
+    };
+    if name.is_empty() {
+        return None;
+    }
+    let name = if name.contains(':') {
+        name.to_owned()
+    } else {
+        format!("minecraft:{name}")
+    };
+    let mut damage = None;
+    if let Some(rest) = rest {
+        for component in rest.split(',') {
+            let component = component.trim();
+            if let Some(value) = component
+                .strip_prefix("minecraft:damage=")
+                .or_else(|| component.strip_prefix("damage="))
+            {
+                damage = value.parse::<i32>().ok();
+            }
+        }
+    }
+    Some((name, damage))
 }
 
 /// Parses the four game-mode names.
@@ -1707,5 +1788,45 @@ mod tests {
         // SOURCE: 2026-12-01_s24-tab2-vanilla-step33-r2, `/tp TabB `.
         assert_eq!(answer.start, 0);
         assert_eq!(answer.length, 0);
+    }
+    /// `/give` writes the item (with the damage component) and sends the slot
+    /// (Шаг 58c).
+    #[test]
+    fn give_adds_an_item_with_a_damage_component() {
+        let (mut scheduler, mut receiver) = one_player("CmdA", 2);
+        let registries = std::sync::Arc::new(
+            data::registries_from_json(
+                r#"{"minecraft:item": {"entries": {"minecraft:wooden_pickaxe": {"protocol_id": 1027}}}}"#,
+            )
+            .expect("valid registries"),
+        );
+        let items = std::sync::Arc::new(
+            data::ItemInfo::parse(
+                r#"{"entries": {"minecraft:wooden_pickaxe": {"id": 1027, "max_stack": 1, "max_damage": 59}}}"#,
+                "test".to_owned(),
+            )
+            .expect("valid items"),
+        );
+        scheduler.set_registries(Some(registries));
+        scheduler.set_items(Some(items));
+
+        apply(
+            &mut scheduler,
+            1,
+            1,
+            "give @s minecraft:wooden_pickaxe[minecraft:damage=57]",
+        );
+
+        let mut saw = false;
+        for message in drain(&mut receiver) {
+            if let ServerMessage::ContainerSetSlot { slot, item, .. } = message {
+                if slot == 36 {
+                    assert_eq!(item.item, 1027);
+                    assert_eq!(super::super::inventory::stack_damage(&item), Some(57));
+                    saw = true;
+                }
+            }
+        }
+        assert!(saw, "the item slot is sent");
     }
 }

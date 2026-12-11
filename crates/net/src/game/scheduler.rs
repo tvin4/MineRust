@@ -561,6 +561,16 @@ impl Scheduler {
         self.registries = registries;
     }
 
+    /// The numeric item id of a namespaced item name (Шаг 58c `/give`).
+    pub(crate) fn item_id(&self, name: &str) -> Option<i32> {
+        self.registries.as_deref()?.entry_id("minecraft:item", name)
+    }
+
+    /// The max stack size of an item (Шаг 58c `/give`); 64 when unknown.
+    pub(crate) fn item_max_stack(&self, item: i32) -> i32 {
+        self.items.as_ref().map_or(64, |info| info.max_stack(item))
+    }
+
     /// The identifier of the item a player holds (`minecraft:diamond_pickaxe`).
     fn held_item_name(&self, player: PlayerId) -> Option<String> {
         let registries = self.registries.as_deref()?;
