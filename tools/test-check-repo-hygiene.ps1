@@ -88,6 +88,14 @@ try {
 	& git -C $d add -A
 	Assert-Case 'forbidden directory fails' (Invoke-Check $d) 1 'directory:'
 
+	# 5b. a nested `docs/reports/` is allowed (the step reports live there; the
+	# root-only match must not flag it).
+	$d = New-TestRepo 'docsreports'
+	New-Item -ItemType Directory -Path (Join-Path $d 'docs/reports') | Out-Null
+	Set-Content -LiteralPath (Join-Path $d 'docs/reports/step-99.md') -Value '# report'
+	& git -C $d add -A
+	Assert-Case 'nested docs/reports passes' (Invoke-Check $d) 0 'repo hygiene: OK'
+
 	# 6. local server config.
 	$d = New-TestRepo 'config'
 	Set-Content -LiteralPath (Join-Path $d 'server.toml') -Value 'listen = "0.0.0.0:25565"'

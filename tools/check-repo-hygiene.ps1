@@ -4,8 +4,10 @@
 # Checks (on the *index*, so it works before a commit):
 #   * a tracked file larger than -MaxBytes (default 1 MiB);
 #   * a forbidden binary/game/archive extension (see $script:ForbiddenExt);
-#   * a forbidden directory segment (reports/, autotests/, golden/, clients/,
-#     save_dir/, target/, node_modules/, graphify-out/, world-template/);
+#   * a forbidden directory segment at the repository root (reports/,
+#     autotests/, golden/, clients/, save_dir/, target/, node_modules/,
+#     graphify-out/, world-template/). The match is anchored at the root, so
+#     `docs/reports/` (the step reports) is allowed;
 #   * a root `server.toml` / `server-ops.toml`;
 #   * a line matching a secret pattern (GitHub/AWS/Slack/private key/OpenAI).
 #
@@ -64,7 +66,7 @@ $ForbiddenExt = @(
 	'woff', 'woff2'
 ) | Where-Object { $allowExt -notcontains $_ }
 
-$ForbiddenDirs = '(^|/)(reports|autotests|golden|clients|save_dir|target|node_modules|graphify-out|world-template)(/|$)'
+$ForbiddenDirs = '^(reports|autotests|golden|clients|save_dir|target|node_modules|graphify-out|world-template)(/|$)'
 $ForbiddenRootFiles = '(^|/)server(-ops)?\.toml$'
 
 $SecretPatterns = @(
