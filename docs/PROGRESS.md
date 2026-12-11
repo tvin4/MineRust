@@ -857,3 +857,29 @@ distance); живое удаление при выходе из зоны (пок
 
 **Gate 54 (продолжение):** fmt 0, clippy `-D warnings` 0, `cargo test --workspace`
 0, `run-all -Standard` PASS=23 FAIL=0.
+
+## Шаг 55: подбор предметов + долги 54 (11.12.2026)
+
+**55.0 — долги 54 (сделано, `2a73694`).** Item `entity_position_sync` разобран
+(`id, teleport VarInt, x/y/z f64, yaw f32, pitch f32, onGround`); абсолют шлётся
+при |дельта| > 8, байты совпадают с записью (тест). Радиус трекинга предметов —
+`unverified`. `s51` — сверка с 54d0b (golden нет, diff объяснён).
+
+**55a/55b/55c — подбор (сделано, `b26a278`).** Пакет `TakeItemEntity`;
+`Scheduler::pickup_items` (после физики): PD тикает, собиратель — ближайший
+не-spectator в 1.4; `add_stack`; порядок take → container_set_slot →
+remove_entities. Частичный подбор (`add_partial`): container_set_slot +
+set_entity_data уменьшенного стака, предмет с остатком. Тесты: подбор, PD40,
+радиус 1.4, частичный.
+
+**55d — окно/режимы (частично, `9df8b06`).** spectator не подбирает, creative
+подбирает, полный инвентарь — нет (тесты). Подбор после смерти — **долг** (наш
+сервер не моделирует смерть).
+
+**55e — сценарий `s52` (сделано, `9e84dac`).** Ours survival: A ломает камень,
+дроп PD10 падает у ног и подбирается; проверки — take_item_entity,
+container_set_slot, remove_entities. `s52` в `run-all -Standard`.
+
+**Gate 55:** fmt 0, clippy `-D warnings` 0, `cargo test --workspace` 0,
+`run-all -Standard` PASS=24 FAIL=0.
+`repo 4 344 МБ, data 18 634 МБ, free 158.8 ГБ`.
