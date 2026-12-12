@@ -53,4 +53,6 @@ survival камень → 5 → **6**; creative камень → 5 → **5**; su
 ## Коммиты
 
 - `38c7cfa` — backlog + prompts + CURATOR (первый коммит).
-- (итоговый) — 63.0/63a/63b/63c, отчёт.
+- `41efdf2` — 63.0/63a/63b/63c: `data::BlockTools` + генератор тегов, тип
+  инструмента из тегов, `hotbar2` в `s55`, `s63wear`, STEP40 7.17/7.18,
+  WORKFLOW/HANDOFF, PROGRESS/BACKLOG, отчёт.
