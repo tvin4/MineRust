@@ -1,0 +1,27 @@
+{
+  "id": "s63wear",
+  "title": "S63 wear: survival break vs creative and instant (hardness 0) breaks",
+  "playerA": "WearA",
+  "controlPortA": 25571,
+  "settleMs": 700,
+  "holdMs": 2500,
+  "baseY": 200,
+  "columnX": 100,
+  "columnZ": -50,
+  "forceload": [80, -50, 130, -10],
+  "platform": [
+    "fill 94 199 -56 110 199 -44 minecraft:bedrock",
+    "fill 94 200 -56 110 200 -44 minecraft:stone",
+    "fill 94 201 -56 110 204 -44 minecraft:air"
+  ],
+  "targets": {
+    "survival": [100, 202, -50],
+    "creative": [101, 202, -50],
+    "instant": [102, 202, -50]
+  },
+  "standY": 201.0,
+  "standZ": -47.5,
+  "yaw": 180,
+  "pitch": 0,
+  "notes": "Vanilla trace collection (step 63c). keep_inventory=true, spawn_mobs=false, random_tick_speed=0, difficulty normal. The target blocks sit at head height (y=202) in front of A (feet y=201, z=-47.5, yaw 180, pitch 0). A gets a wooden pickaxe with /give [minecraft:damage=5] each time; the client `inventory` reads the held tool's damage component. Case 1: survival break of stone (expect 5 -> 6). Case 2: creative break of stone (expect 5 -> 5, no wear). Case 3: survival break of an instant block (short_grass, hardness 0, on a dirt support) (expect 5 -> 5). s63wear-samples.json carries the before/after damage."
+}

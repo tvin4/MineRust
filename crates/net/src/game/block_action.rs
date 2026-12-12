@@ -254,11 +254,12 @@ fn step_per_tick(
 /// `container_set_slot` (Шаг 58b); a tool that reaches its max breaks (an empty
 /// slot).
 ///
-/// Creative breaks never wear the tool (vanilla's `instabuild` guard), and the
-/// instant (`hardness = 0`) break of Шаг 18 does not either: vanilla only calls
-/// `mineBlock` when the block's destroy speed is non-zero. Neither rule is in a
-/// captured trace yet (`unverified`); the s32 trace only covers a survival break
-/// of stone (hardness > 0).
+/// Creative breaks never wear the tool, and the instant (`hardness = 0`) break
+/// of Шаг 18 does not either.
+///
+/// SOURCE: the `s63wear` vanilla trace (Шаг 63c): a survival stone break wore a
+/// wooden pickaxe 5 → 6; a creative stone break left 5 → 5; a survival
+/// short_grass (hardness 0) break left 5 → 5.
 fn wear(scheduler: &mut Scheduler, id: PlayerId) {
     if game_mode(scheduler, id) == Some(CREATIVE) {
         return;

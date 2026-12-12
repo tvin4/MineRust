@@ -272,6 +272,20 @@ fn load_loot(
     Ok(Some(Arc::new(loot)))
 }
 
+/// Loads the block tags report (Шаг 63a): which tool a block wants.
+fn load_block_tools(config: &ServerConfig) -> Result<Option<Arc<data::BlockTools>>, RunError> {
+    let Some(path) = config.block_tags_report.as_deref() else {
+        tracing::warn!(
+            "no block_tags_report: mining speed cannot tell which tool a block wants; \
+             set block_tags_report=<path>, generate the file with tools/generate-block-tags.ps1"
+        );
+        return Ok(None);
+    };
+    let tools = data::BlockTools::load(path)?;
+    tracing::info!(path, blocks = tools.len(), "block tags report loaded");
+    Ok(Some(Arc::new(tools)))
+}
+
 /// Loads the 2×2 crafting recipes (Шаг 41).
 ///
 /// Optional: without it the crafting result slot stays empty and other clicks
@@ -702,6 +716,7 @@ pub async fn run(config: ServerConfig, game_data: Arc<GameData>) -> Result<(), R
         items: load_items(&config)?,
         recipes,
         loot,
+        block_tools: load_block_tools(&config)?,
         ops: load_ops(&config)?,
         hashed_seed: world.hashed_seed,
         clock: Arc::clone(&clock),
@@ -886,6 +901,7 @@ mod tests {
             items_report: None,
             recipes_report: None,
             loot_report: None,
+            block_tags_report: None,
             light_report: None,
             light_recalc: false,
             light_budget_cells: config::DEFAULT_LIGHT_BUDGET_CELLS,

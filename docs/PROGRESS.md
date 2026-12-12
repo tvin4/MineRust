@@ -3,7 +3,7 @@
 Полный план: `ARCHITECTURE.md` (раздел 8 — этапы M0–M10).
 Правила для агента: `AGENTS.md`.
 
-**Текущий этап: Шаг 62 (12.12.2026) — ускорение тестов, часть 2.**
+**Текущий этап: Шаг 63 (13.12.2026) — долги 58: теги инструментов, хотбар, креатив-неизнос.**
 
 ## Архив (шаги 1–36)
 
@@ -1095,3 +1095,28 @@ README; dry-run проверен.
 тайминг-набор 0; `run-all -Smoke` PASS=15 FAIL=0 (284.6 с);
 `run-all -Quick` PASS=12 FAIL=0 (77.4 с, gui-разметка).
 `repo 4 388 МБ, data 19 564 МБ, free 158.5 ГБ`.
+
+## Шаг 63: долги 58 (13.12.2026)
+
+**63.0 — правило прогонов (сделано).** `WORKFLOW.md` § «Порядок gate»: после
+шага — `run-all -Smoke`; `-Standard`/`-Tags` — при закрытии блока; ночной
+`-Full` — регрессия. `HANDOFF.md` обновлён.
+
+**63a — теги `mineable/*` (сделано).** `tools/generate-block-tags.ps1` →
+`reports/block_tags.json` (300 файлов). `data::BlockTools` раскрывает `#`-ссылки
+и даёт `блок → ToolTag` (pickaxe/axe/shovel/hoe); `net::game::tools::mining`
+берёт тип оттуда, эвристика имени удалена. Config `block_tags_report`,
+`GameConfig.block_tools`, `Scheduler::held_mining`. `s55` с тегами — PASS.
+Тесты: камень/брёвна/земля/стекло, ссылки. Долг: тир в тегах не задан.
+
+**63b — `set_carried_item` (сделано: причина — сценарий).** Ключ мода `hotbarN`
+**1-based** (`hotbar1` = первый слот); старый `s55` использовал `hotbar1` за
+второй слот. Исправлено на `hotbar2`; `s55` проверяет `selectedSlot == 1` и
+`set_carried_item` (count=1). Сервер/мод корректны.
+
+**63c — креатив/instant-неизнос (сделано).** `s63wear` (ваниль):
+survival камень 5→6, creative 5→5, instant (`short_grass`) 5→5. `unverified`
+снят, SOURCE `s63wear` в `block_action::wear`. STEP40 7.17.
+
+**Gate 63:** `-Smoke` (см. ниже); L0 зелёный; fmt/clippy/test/timing 0.
+`repo __REPO__ МБ, data __DATA__ МБ, free __FREE__ ГБ`.

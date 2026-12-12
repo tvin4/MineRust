@@ -132,6 +132,8 @@ pub struct Scheduler {
     frozen: bool,
     /// Ticks left to run while frozen (`/tick step N`).
     step_budget: u32,
+    /// Which tool a block wants (Шаг 63a), from the block tags report.
+    block_tools: Option<std::sync::Arc<data::BlockTools>>,
 }
 
 impl Scheduler {
@@ -193,6 +195,7 @@ impl Scheduler {
             hashed_seed: 0,
             frozen: false,
             step_budget: 0,
+            block_tools: None,
         }
     }
 
@@ -594,6 +597,14 @@ impl Scheduler {
         self.hashed_seed = hashed_seed;
     }
 
+    /// Attaches the block tags report (Шаг 63a): which tool a block wants.
+    pub(crate) fn set_block_tools(
+        &mut self,
+        block_tools: Option<std::sync::Arc<data::BlockTools>>,
+    ) {
+        self.block_tools = block_tools;
+    }
+
     /// Whether the world is frozen by `/tick freeze` (Шаг 61d).
     pub fn is_frozen(&self) -> bool {
         self.frozen
@@ -650,7 +661,11 @@ impl Scheduler {
     /// The mining contribution of the player's held item on `block_name`: the
     /// tier speed and whether the item is the kind the block wants (Шаг 58b).
     pub(crate) fn held_mining(&self, player: PlayerId, block_name: &str) -> super::tools::Mining {
-        super::tools::mining(self.held_item_name(player).as_deref(), block_name)
+        let required = self
+            .block_tools
+            .as_deref()
+            .and_then(|tools| tools.tool(block_name));
+        super::tools::mining(self.held_item_name(player).as_deref(), required)
     }
 
     /// Wears the held tool by one use and returns the `container_set_slot` the

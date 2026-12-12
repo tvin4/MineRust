@@ -1,4 +1,4 @@
-//! Tool kinds, mining speeds and wear (Шаг 58).
+//! Tool kinds, mining speeds and wear (Шаг 58; tag-based tool from Шаг 63a).
 //!
 //! The mining-time formula is confirmed by the s32 trace (step 40b): on stone
 //! (hardness 1.5, requires a tool) the six cases are hand 7465 ms, wooden 1098,
@@ -10,13 +10,16 @@
 //! is the kind the block wants.
 //!
 //! The tool **kind** and tier come from the item identifier (`diamond_pickaxe`
-//! → pickaxe, speed 8). Which tool a block wants is a **heuristic** over the
-//! block name here: the full `minecraft:mineable/<tool>` tags are not wired into
-//! the game yet, so only the common blocks are classified and the rest is
-//! treated as "any tool is wrong" (`unverified`, debt in `docs/PROGRESS.md`).
+//! → pickaxe, speed 8). Which tool a block wants comes from the
+//! `minecraft:mineable/<tool>` **block tags** (`data::BlockTools`, Шаг 63a) —
+//! previously a name heuristic. A block the tags do not name has no wanted tool
+//! (`required = None`), exactly like vanilla; `mining` then never counts the
+//! held item as the right one and the caller's `requires_tool` decides the
+//! divisor.
 //!
 //! SOURCE: s32 tool-time cases (step 40b), the 58a wear rows (`damage +1` per
-//! break; the tool breaks when the new damage reaches the item's max).
+//! break; the tool breaks when the new damage reaches the item's max), and the
+//! block tags of the owner's jar (63a).
 
 /// What kind of tool an item is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,10 +34,6 @@ pub enum ToolKind {
     Hoe,
     /// Sword.
     Sword,
-    /// Shears.
-    Shears,
-    /// Not a tool (or unknown).
-    Other,
 }
 
 /// The tier speed of a tool item, from its identifier (`diamond_pickaxe` →
@@ -63,77 +62,13 @@ pub fn tool_of(item_name: &str) -> Option<(ToolKind, f64)> {
     Some((kind, speed))
 }
 
-/// The tool a block wants, by a name heuristic (**unverified**, see the module
-/// docs). [`ToolKind::Other`] means "not classified": any tool is treated as the
-/// wrong one there.
-pub fn block_tool(block_name: &str) -> ToolKind {
-    let name = block_name.strip_prefix("minecraft:").unwrap_or(block_name);
-    let pickaxe = [
-        "ore",
-        "stone",
-        "deepslate",
-        "cobble",
-        "granite",
-        "diorite",
-        "andesite",
-        "obsidian",
-        "netherite",
-        "basalt",
-        "blackstone",
-        "terracotta",
-        "brick",
-        "concrete",
-        "quartz",
-        "amethyst",
-        "iron_block",
-        "gold_block",
-        "diamond_block",
-        "emerald_block",
-        "lapis_block",
-        "redstone_block",
-        "coal_block",
-        "copper_block",
-    ];
-    let shovel = [
-        "dirt",
-        "grass",
-        "sand",
-        "gravel",
-        "clay",
-        "snow",
-        "podzol",
-        "mycelium",
-        "path",
-        "farmland",
-        "mud",
-        "soul_soil",
-        "rooted_dirt",
-        "coarse_dirt",
-    ];
-    let axe = [
-        "log",
-        "wood",
-        "planks",
-        "fence",
-        "stem",
-        "hyphae",
-        "barrel",
-        "chest",
-        "crafting_table",
-        "bookshelf",
-        "ladder",
-        "bamboo",
-    ];
-    if pickaxe.iter().any(|needle| name.contains(needle)) {
-        ToolKind::Pickaxe
-    } else if shovel.iter().any(|needle| name.contains(needle)) {
-        ToolKind::Shovel
-    } else if axe.iter().any(|needle| name.contains(needle)) {
-        ToolKind::Axe
-    } else if name.contains("leaves") || name.contains("wool") {
-        ToolKind::Shears
-    } else {
-        ToolKind::Other
+/// The [`ToolKind`] a block tag names.
+fn kind_of(tag: data::ToolTag) -> ToolKind {
+    match tag {
+        data::ToolTag::Pickaxe => ToolKind::Pickaxe,
+        data::ToolTag::Axe => ToolKind::Axe,
+        data::ToolTag::Shovel => ToolKind::Shovel,
+        data::ToolTag::Hoe => ToolKind::Hoe,
     }
 }
 
@@ -147,13 +82,13 @@ pub struct Mining {
     pub correct: bool,
 }
 
-/// The mining speed and harvest flag a held item gives on `block_name`: the
-/// tool's tier speed when its kind matches the block's wanted tool, otherwise
-/// `1.0` (a wrong tool behaves like an empty hand).
-pub fn mining(held_name: Option<&str>, block_name: &str) -> Mining {
-    let wanted = block_tool(block_name);
+/// The mining speed and harvest flag a held item gives on a block whose wanted
+/// tool is `required` (from the block tags): the tool's tier speed when its
+/// kind matches, otherwise `1.0` (a wrong tool behaves like an empty hand).
+pub fn mining(held_name: Option<&str>, required: Option<data::ToolTag>) -> Mining {
+    let wanted = required.map(kind_of);
     match held_name.and_then(tool_of) {
-        Some((kind, speed)) if kind == wanted => Mining {
+        Some((kind, speed)) if Some(kind) == wanted => Mining {
             speed,
             correct: true,
         },
@@ -177,6 +112,7 @@ pub fn wear(damage: i32, max: i32) -> Option<(i32, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use data::ToolTag;
 
     #[test]
     fn tool_kind_and_tier_come_from_the_identifier() {
@@ -196,18 +132,18 @@ mod tests {
     }
 
     #[test]
-    fn mining_uses_the_tool_only_when_it_matches_the_block() {
-        // Stone wants a pickaxe: the diamond pickaxe gives 8 (and harvests), a
-        // shovel gives 1 (and does not).
+    fn mining_uses_the_tool_only_when_it_matches_the_required_tag() {
+        // Stone wants a pickaxe (block tag): the diamond pickaxe gives 8 and
+        // harvests, a shovel gives 1 and does not.
         assert_eq!(
-            mining(Some("minecraft:diamond_pickaxe"), "minecraft:stone"),
+            mining(Some("minecraft:diamond_pickaxe"), Some(ToolTag::Pickaxe)),
             Mining {
                 speed: 8.0,
                 correct: true
             }
         );
         assert_eq!(
-            mining(Some("minecraft:diamond_shovel"), "minecraft:stone"),
+            mining(Some("minecraft:diamond_shovel"), Some(ToolTag::Pickaxe)),
             Mining {
                 speed: 1.0,
                 correct: false
@@ -215,15 +151,23 @@ mod tests {
         );
         // Dirt wants a shovel.
         assert_eq!(
-            mining(Some("minecraft:iron_shovel"), "minecraft:dirt"),
+            mining(Some("minecraft:iron_shovel"), Some(ToolTag::Shovel)),
             Mining {
                 speed: 6.0,
                 correct: true
             }
         );
+        // A block with no mineable tag wants no tool.
+        assert_eq!(
+            mining(Some("minecraft:diamond_pickaxe"), None),
+            Mining {
+                speed: 1.0,
+                correct: false
+            }
+        );
         // Nothing in hand.
         assert_eq!(
-            mining(None, "minecraft:stone"),
+            mining(None, Some(ToolTag::Pickaxe)),
             Mining {
                 speed: 1.0,
                 correct: false

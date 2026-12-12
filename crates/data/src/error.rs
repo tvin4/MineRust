@@ -41,6 +41,16 @@ pub enum DataError {
         source: serde_json::Error,
     },
 
+    /// A report file parses as JSON but does not have the shape the loader
+    /// expects (Шаг 63a `block_tags.json`).
+    #[error("malformed {report} report: {reason}")]
+    Malformed {
+        /// Report name, e.g. `block_tags`.
+        report: String,
+        /// What is wrong with the shape.
+        reason: String,
+    },
+
     /// A registry entry JSON cannot be represented as NBT.
     #[error("cannot convert {path} to NBT: {source}")]
     Nbt {

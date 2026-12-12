@@ -883,3 +883,25 @@ VarInt, sea level VarInt (63), ещё один VarInt `00` (`data_to_keep` —
 урон (падения 4–20) **не** даёт игроку `entity_event` — только `set_health`
 (60d); клиент играет анимацию урона от падения здоровья; наблюдатели в записи
 отсутствуют.
+
+### 7.17 Износ инструмента: креатив и instant (63c, `s63wear`)
+
+`keep_inventory=true`, деревянная кирка `[minecraft:damage=5]`:
+
+- **survival**, ломание камня → damage **5 → 6** (+1);
+- **creative**, ломание камня → **5 → 5** (креатив не изнашивает);
+- **survival**, ломание instant-блока (`minecraft:short_grass`, hardness 0) →
+  **5 → 5** (instant не изнашивает).
+
+Значит `destroySpeed == 0` и креатив не трогают прочность; наше правило
+(креатив/instant не изнашивают) совпадает с записью. Источник —
+`s63wear-samples.json` (`E:\MineRust-data\step63-s63wear`).
+
+### 7.18 Теги блоков (63a, `block_tags.json`)
+
+`data/minecraft/tags/block/*.json` серверного jar (300 файлов) выгружены
+`tools/generate-block-tags.ps1` в `reports/block_tags.json` (в репозиторий не
+коммитится; политика — в комментарии скрипта). `minecraft:mineable/pickaxe|axe|
+shovel|hoe` дают «требуемый инструмент» блока (449/55/21/… блоков), `#`-ссылки
+раскрываются по имени (278 ссылок). `minecraft:glass` в тегах не значится —
+инструмент не требуется (делитель 30 по `toolRequired`, скорость 1).

@@ -266,6 +266,10 @@ pub struct GameConfig {
     /// `None` leaves a broken block without an item; with it the break spawns
     /// the block's drop (Шаг 52c).
     pub loot: Option<Arc<data::LootTables>>,
+    /// Which tool a block wants (Шаг 63a), from the `block_tags_report`
+    /// (`minecraft:mineable/*` block tags). `None` leaves every block without a
+    /// wanted tool, so a held tool never counts as the right one.
+    pub block_tools: Option<Arc<data::BlockTools>>,
     /// Operator UUIDs (Шаг 25b): every listed player joins with operator
     /// level [`OP_LEVEL`], the other connections with 0. The server resolves
     /// the configured names to offline UUIDs at startup; the level itself is
@@ -312,6 +316,7 @@ impl Default for GameConfig {
             items: None,
             recipes: None,
             loot: None,
+            block_tools: None,
             ops: Vec::new(),
             keep_inventory: false,
             hashed_seed: 0,
@@ -555,6 +560,7 @@ fn game_loop(
     scheduler.set_registries(config.registries.clone());
     scheduler.set_keep_inventory(config.keep_inventory);
     scheduler.set_hashed_seed(config.hashed_seed);
+    scheduler.set_block_tools(config.block_tools.clone());
     scheduler.set_clock(Arc::clone(&config.clock));
     let mut recorder = Recorder::new(config.period);
     let mut replay = Replay::new(open_replay());

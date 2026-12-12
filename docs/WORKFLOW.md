@@ -35,7 +35,11 @@
   `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test
   --workspace`, тайминг-набор (`--test-threads=1 --ignored the_first_flush
   the_thread_stops a_two_bot_smoke_paced a_final_flush_times_out`), затем
-  `run-all -Standard`; перед коммитом — зелёно.
+  `run-all -Smoke` (≤ 5 мин); перед коммитом — зелёно.
+- **Уровни прогона (решение владельца 12.12.2026):** после каждого шага —
+  `run-all -Smoke`; `-Standard`/`-Tags` — при **закрытии блока**; ночной
+  `run-all -Full` — регрессия. Требование «`-Standard` после каждого шага»
+  снято.
 - CI GitHub — страховка, не замена локальному gate.
 - `CARGO_BUILD_JOBS` = ядра минус 2 (`run-all` ставит сам), чтобы сборка не
   вытесняла живые клиенты и тайминг-тесты.

@@ -499,6 +499,7 @@ try {
 					@('-HardnessReport', "$env:MINERUST_DATA\reports\hardness.json",
 						'-LootReport', "$env:MINERUST_DATA\reports\loot_tables.json",
 						'-ItemsReport', "$env:MINERUST_DATA\reports\items.json",
+						'-BlockTagsReport', "$env:MINERUST_DATA\reports\block_tags.json",
 						'-OursOps', 'ToolA')
 				}
 				's56' {

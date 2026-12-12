@@ -500,6 +500,17 @@ fn test_hardness_with_tool(hardness: f64) -> Arc<BlockHardness> {
     Arc::new(BlockHardness::parse(&text, "test".to_owned()).expect("a valid report"))
 }
 
+/// Block tags for the tests: stone wants a pickaxe (Шаг 63a).
+fn test_block_tools() -> Arc<data::BlockTools> {
+    Arc::new(
+        data::BlockTools::parse(
+            r##"{"source":"test","tags":{"minecraft:mineable/pickaxe":{"values":["minecraft:stone"]}}}"##,
+            "test".to_owned(),
+        )
+        .expect("valid block tags"),
+    )
+}
+
 /// Advances the mining timer one tick and returns the stage bytes the observer
 /// (player 2) received this tick.
 fn dig_tick(scheduler: &mut Scheduler, observer: &mut mpsc::Receiver<ServerMessage>) -> Vec<u8> {
@@ -885,6 +896,8 @@ fn a_correct_tool_digs_at_the_thirty_divisor() {
     );
     scheduler.set_registries(Some(registries));
     scheduler.set_items(Some(items));
+    // Шаг 63a: stone wants a pickaxe, so the diamond pickaxe harvests.
+    scheduler.set_block_tools(Some(test_block_tools()));
     scheduler
         .region_mut(SINGLE_REGION)
         .expect("the region")

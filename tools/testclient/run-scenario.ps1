@@ -58,6 +58,10 @@ param(
 	# resolved through registries_report, which the server.toml template already
 	# carries; without this report a broken block leaves no item.
 	[string]$LootReport = '',
+	# Шаг 63a: which tool a block wants (reports/block_tags.json). Written into
+	# the generated config as block_tags_report; the mining speed then takes the
+	# tool kind from the block tags instead of a name heuristic.
+	[string]$BlockTagsReport = '',
 	# Шаг 32c: stage-1 block light. The report path is written into the
 	# generated config as light_report; the switch turns light_recalc on (our
 	# server recomputes the chunk-light arrays). Both stay optional.
@@ -155,6 +159,8 @@ if ($OursSaveDir) { Assert-WriteOutsideRepo $OursSaveDir 'OursSaveDir' }
 foreach ($report in @(
 		@{ Path = $CollisionReport; Label = 'CollisionReport' },
 		@{ Path = $HardnessReport; Label = 'HardnessReport' },
+		@{ Path = $LootReport; Label = 'LootReport' },
+		@{ Path = $BlockTagsReport; Label = 'BlockTagsReport' },
 		@{ Path = $OursLightReport; Label = 'LightReport' },
 		@{ Path = $LightPropsPath; Label = 'LightPropsPath' })) {
 	if ($report.Path) {
@@ -675,6 +681,15 @@ function Start-Stand {
 				$config = $config -replace '(?m)^loot_report\s*=.*$', "loot_report = `"$lootPath`""
 			} else {
 				$config = $config.TrimEnd() + "`r`nloot_report = `"$lootPath`"`r`n"
+			}
+		}
+		if ($BlockTagsReport) {
+			# Шаг 63a: block -> wanted tool (data-pack block tags).
+			$toolsPath = $BlockTagsReport -replace '\\', '/'
+			if ($config -match '(?m)^block_tags_report\s*=') {
+				$config = $config -replace '(?m)^block_tags_report\s*=.*$', "block_tags_report = `"$toolsPath`""
+			} else {
+				$config = $config.TrimEnd() + "`r`nblock_tags_report = `"$toolsPath`"`r`n"
 			}
 		}
 		if ($OursLightReport) {
@@ -7441,6 +7456,119 @@ function Invoke-S59fall {
 	$null = Invoke-TestCmd $portA (New-SessionCmd 's59fall-off' 'disconnect')
 	Start-Sleep -Seconds 3
 }
+# S63wear (step 63c): does a tool wear in creative and on an instant block?
+# Vanilla-only trace collection.
+function Invoke-S63wear {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Info $Result 'S63wear: vanilla-only data collection' 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$x = [int]$Cfg.columnX
+	$z = [int]$Cfg.columnZ
+	$settle = [int]$Cfg.settleMs
+	$hold = [int]$Cfg.holdMs
+	$standY = [double]$Cfg.standY
+	$standZ = [double]$Cfg.standZ
+	$yaw = [int]$Cfg.yaw
+	$pitch = [int]$Cfg.pitch
+	$t = $Cfg.targets
+	$inv = [Globalization.CultureInfo]::InvariantCulture
+
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	$trace = Get-FreshTrace $watermark
+	if (-not $trace) { Add-Check $Result 'S63wear: the client trace is available' $false 'no trace file'; return }
+	$fl = @($Cfg.forceload)
+	Invoke-VanillaConsole ("forceload add {0} {1} {2} {3}" -f $fl[0], $fl[1], $fl[2], $fl[3]) | Out-Null
+	foreach ($cmd in @($Cfg.platform)) { Invoke-VanillaConsole $cmd | Out-Null }
+	Set-VanillaGamerule 'spawn_mobs' 'false'
+	Set-VanillaGamerule 'random_tick_speed' '0'
+	Set-VanillaGamerule 'keep_inventory' 'true'
+	Invoke-VanillaConsole 'difficulty normal' | Out-Null
+	Invoke-VanillaConsole ("gamemode survival {0}" -f $nickA) | Out-Null
+	Start-Sleep -Milliseconds 800
+
+	function ToolDamage([string]$Tag) {
+		$invr = (Invoke-TestCmd $portA (New-InventoryCmd $Tag)).result
+		$tool = @(Get-S40StackFacts $invr 'minecraft:wooden_pickaxe')
+		if ($tool.Count -gt 0) { return [int]$tool[0].damage }
+		return [int]-1
+	}
+	function AimAt([int]$Tx, [int]$Ty, [int]$Tz) {
+		Invoke-VanillaConsole ([string]::Format($inv, "tp {0} {1} {2} {3} {4} {5}", $nickA, ($Tx + 0.5), $standY, $standZ, $yaw, $pitch)) | Out-Null
+		Start-Sleep -Milliseconds $settle
+	}
+	function GiveTool {
+		Invoke-VanillaConsole ("clear {0}" -f $nickA) | Out-Null
+		Invoke-VanillaConsole ("give {0} minecraft:wooden_pickaxe[minecraft:damage=5]" -f $nickA) | Out-Null
+		Start-Sleep -Milliseconds 500
+		$null = Invoke-TestCmd $portA (New-KeyCmd 's63wear-hotbar0' 'hotbar0' 'tap')
+		Start-Sleep -Milliseconds 300
+	}
+
+	$cases = New-Object System.Collections.ArrayList
+
+	# Case 1: survival break of stone -> one wear.
+	Invoke-VanillaConsole ([string]::Format($inv, "setblock {0} {1} {2} minecraft:stone", $t.survival[0], $t.survival[1], $t.survival[2])) | Out-Null
+	GiveTool
+	AimAt $t.survival[0] $t.survival[1] $t.survival[2]
+	$before = ToolDamage 's63wear-inv-survival0'
+	$null = Invoke-TestCmd $portA (New-KeyCmd 's63wear-survival-on' 'attack' 'down')
+	Start-Sleep -Milliseconds $hold
+	$null = Invoke-TestCmd $portA (New-KeyCmd 's63wear-survival-off' 'attack' 'up')
+	Start-Sleep -Milliseconds 400
+	$after = ToolDamage 's63wear-inv-survival1'
+	$cases.Add([PSCustomObject]@{ case = 'survival_stone'; before = $before; after = $after; worn = $after - $before }) | Out-Null
+
+	# Case 2: creative break of stone -> no wear expected.
+	Invoke-VanillaConsole ("gamemode creative {0}" -f $nickA) | Out-Null
+	Start-Sleep -Milliseconds 500
+	Invoke-VanillaConsole ([string]::Format($inv, "setblock {0} {1} {2} minecraft:stone", $t.creative[0], $t.creative[1], $t.creative[2])) | Out-Null
+	GiveTool
+	AimAt $t.creative[0] $t.creative[1] $t.creative[2]
+	$before = ToolDamage 's63wear-inv-creative0'
+	$null = Invoke-TestCmd $portA (New-KeyCmd 's63wear-creative-tap' 'attack' 'tap' 200)
+	Start-Sleep -Milliseconds 700
+	$after = ToolDamage 's63wear-inv-creative1'
+	$cases.Add([PSCustomObject]@{ case = 'creative_stone'; before = $before; after = $after; worn = $after - $before }) | Out-Null
+
+	# Case 3: survival break of an instant block (hardness 0) -> no wear
+	# expected. The plant needs a support block under it.
+	Invoke-VanillaConsole ("gamemode survival {0}" -f $nickA) | Out-Null
+	Start-Sleep -Milliseconds 500
+	Invoke-VanillaConsole ([string]::Format($inv, "setblock {0} {1} {2} minecraft:dirt", $t.instant[0], ($t.instant[1] - 1), $t.instant[2])) | Out-Null
+	Invoke-VanillaConsole ([string]::Format($inv, "setblock {0} {1} {2} minecraft:short_grass", $t.instant[0], $t.instant[1], $t.instant[2])) | Out-Null
+	GiveTool
+	AimAt $t.instant[0] $t.instant[1] $t.instant[2]
+	$before = ToolDamage 's63wear-inv-instant0'
+	$null = Invoke-TestCmd $portA (New-KeyCmd 's63wear-instant-tap' 'attack' 'tap' 200)
+	Start-Sleep -Milliseconds 700
+	$after = ToolDamage 's63wear-inv-instant1'
+	$cases.Add([PSCustomObject]@{ case = 'instant_short_grass'; before = $before; after = $after; worn = $after - $before }) | Out-Null
+
+	$survival = @($cases | Where-Object { $_.case -eq 'survival_stone' })[0]
+	$creative = @($cases | Where-Object { $_.case -eq 'creative_stone' })[0]
+	$instant = @($cases | Where-Object { $_.case -eq 'instant_short_grass' })[0]
+	Add-Check $Result 'S63wear: survival break wears the tool by one' `
+		($survival.worn -eq 1) ("{0} -> {1}" -f $survival.before, $survival.after)
+	Add-Info $Result 'S63wear: creative break wear' ("{0} -> {1} (delta {2})" -f $creative.before, $creative.after, $creative.worn)
+	Add-Info $Result 'S63wear: instant (hardness 0) break wear' ("{0} -> {1} (delta {2})" -f $instant.before, $instant.after, $instant.worn)
+
+	$document = [PSCustomObject]@{
+		generated = (Get-Date).ToString('o')
+		scenario  = 's63wear'
+		source    = $trace.Name
+		stand     = [PSCustomObject]@{ player = $nickA; x = $x; z = $z }
+		cases     = @($cases)
+	}
+	$path = Write-S40Artifact 's63wear' $document
+	Add-Info $Result 'S63wear artifact' $path
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's63wear-off' 'disconnect')
+	Start-Sleep -Seconds 3
+}
 function Invoke-S33 {
 	param($Cfg, $Result)
 	if (-not $isVanilla) {
@@ -9955,6 +10083,9 @@ function Invoke-S55 {
 	$watermark = Get-Date
 	$null = Start-Client $nickA $portA $watermark
 
+	# Шаг 63b diagnosis moved to the end of the scenario (after the wear checks),
+	# so the probe's extra items do not disturb slot 36.
+
 	function Aim-And-Break {
 		param([int]$Tx, [int]$Ty, [int]$Tz)
 		$null = Invoke-TestCmd $portA (New-TpCmd ("s55-tp-{0}-{1}" -f $Tx, $Tz) ($Tx + 0.5) $standY $standZ $yaw $pitch)
@@ -10029,6 +10160,30 @@ function Invoke-S55 {
 	}
 	Add-Check $Result 'the wooden pickaxe broke (slot 36 is empty)' $broke '58 + 1 = 59 = max'
 	Add-Check $Result 'the diamond pickaxe wore by one (slot 36 carries damage 1)' $worn 'the break sends the damaged tool'
+
+	# Шаг 63b: the hotbar number key is 1-based (`hotbar2` = the second slot).
+	# The old scenario used `hotbar1` for slot 1 (off by one): the client stayed
+	# on slot 0 and sent no `set_carried_item`. Give a second tool into slot 37,
+	# tap `hotbar2`, and check the client switched and the packet went out.
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's63b-give' 'give @s minecraft:wooden_pickaxe')
+	Start-Sleep -Milliseconds 400
+	$hbBefore = (Invoke-TestCmd $portA (New-ObserveCmd 's63b-before')).result
+	$null = Invoke-TestCmd $portA (New-KeyCmd 's63b-hotbar2' 'hotbar2' 'tap')
+	Start-Sleep -Milliseconds 700
+	$hbAfter = (Invoke-TestCmd $portA (New-ObserveCmd 's63b-after')).result
+	Add-Check $Result 'S63b: hotbar2 selects the second slot in survival' `
+		([int]$hbAfter.selectedSlot -eq 1) `
+		("before={0} after={1} held={2}" -f $hbBefore.selectedSlot, $hbAfter.selectedSlot, $hbAfter.heldItem)
+	# The proxy writes its trace asynchronously; give it a moment before the
+	# scan, or the just-sent packet is still in the buffer.
+	Start-Sleep -Seconds 2
+	$carriedRows = 0
+	if ($null -ne $aTrace) {
+		$carriedRows = @(Select-String -LiteralPath $aTrace.FullName -Pattern 'minecraft:set_carried_item' |
+			ForEach-Object { $_.Line | ConvertFrom-Json } |
+			Where-Object { $_.dir -eq 'serverbound' }).Count
+	}
+	Add-Check $Result 'S63b: the client sends set_carried_item' ($carriedRows -ge 1) ("count={0}" -f $carriedRows)
 
 	$null = Invoke-TestCmd $portA (New-SessionCmd 's55-off' 'disconnect')
 	Start-Sleep -Seconds 2
@@ -11531,6 +11686,7 @@ try {
 			's32' { Invoke-S32 $cfg $result }
 			's33' { Invoke-S33 $cfg $result }
 			's59fall' { Invoke-S59fall $cfg $result }
+			's63wear' { Invoke-S63wear $cfg $result }
 			's34' { Invoke-S34 $cfg $result }
 			's35' { Invoke-S35 $cfg $result }
 			's36' { Invoke-S36 $cfg $result }

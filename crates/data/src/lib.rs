@@ -15,6 +15,7 @@
 //! entries are sorted by identifier here to keep ids deterministic. The
 //! Update Tags packet then refers to those ids.
 
+mod block_tools;
 mod blocks;
 mod collision;
 mod error;
@@ -36,6 +37,7 @@ mod registry_ids_tests;
 #[cfg(test)]
 mod tests;
 
+pub use block_tools::{BlockTools, ToolTag};
 pub use blocks::{BlockStates, Properties};
 pub use collision::CollisionShapes;
 pub use error::DataError;
