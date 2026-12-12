@@ -3,7 +3,7 @@
 Полный план: `ARCHITECTURE.md` (раздел 8 — этапы M0–M10).
 Правила для агента: `AGENTS.md`.
 
-**Текущий этап: Шаг 59 (12.12.2026) — урон, смерть, респавн игрока (S5).**
+**Текущий этап: Шаг 60 (12.12.2026) — долги 59: респавн, сообщение смерти, урон-анимация.**
 
 ## Архив (шаги 1–36)
 
@@ -993,3 +993,35 @@ pitch 2.2602763, seed случаен). Тесты: префикс payload, см�
 **Gate 59:** fmt 0, clippy `-D warnings` 0, `cargo test --workspace` 0,
 тайминг-набор 0, `run-all -Standard` PASS=28 FAIL=0 (s56 PASS).
 `repo 4 367 МБ, data 19 338 МБ, free 158.8 ГБ`.
+
+## Шаг 60: долги 59 — респавн, сообщение смерти, урон-анимация (12.12.2026)
+
+**60a — окно чанков после `respawn` (сделано).** По записи после `respawn`
+сервер шлёт `set_chunk_cache_center` и полное окно чанков. Новый
+`ServerMessage::ResyncChunks { center }`; `Scheduler::respawn` шлёт его после
+`set_health`; connection пишет центр и `PendingBatch::reset_window` заново
+ставит всё окно в очередь. Сценарий `s57` после респавна **без `/tp`** читает
+блок под игроком: `minecraft:dark_oak_leaves`, `air=false` — чанк загружен.
+
+**60b — сообщение смерти (сделано).** `SystemChat::death(name, uuid)`:
+`translate death.attack.generic`, `with` — компонент имени; `die` шлёт всем
+перед `entity_event` 3. Тесты (protocol + scheduler). Порядок ключей NBT —
+наш сортированный (NBT порядок не задаёт).
+
+**60c — `respawn` без заглушек (сделано).** `seed` = `hashed_seed` мира
+(`GameConfig.hashed_seed` ← `WorldInfo.hashed_seed`; в s33 =
+`hashed_seed(12345)`); `data_to_keep` 0, sea level 63, portal cooldown 0,
+death location — место смерти. Тест `respawn_reports_the_seed_and_resyncs_the_chunks`.
+
+**60d — анимация урона (данные: пакета нет).** `s59fall2`: не-смертельный урон
+у игрока даёт только `set_health`, `entity_event` нет; клиент анимирует сам.
+Наблюдатели в записи отсутствуют — `unverified`, не реализовано.
+
+**60e — `s57` (сделано).** Падение 6 (3 урона, жив) → падение 31 (смерть,
+сообщение смерти + `entity_event` 3) → респавн → без `/tp` блок под игроком
+не air; на проводе `system_chat` смерти и 473 `level_chunk_with_light` после
+`respawn`. В `run-all -Standard` (`-OursOps RespA`).
+
+**Gate 60:** fmt 0, clippy `-D warnings` 0, `cargo test --workspace` 0,
+тайминг-набор 0, `run-all -Standard` PASS=29 FAIL=0 (s57 PASS).
+`repo 4 383 МБ, data 19 509 МБ, free 158.6 ГБ`.

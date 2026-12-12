@@ -26,7 +26,7 @@ param(
 # Step 42e levels: -Quick (no GUI), -Standard (fast live subset, ~25 min) and
 # -Full (every scenario). Standard reuses the live path with a fixed scenario
 # list, so L0/build/golden/replay still run.
-$standardIds = @('s1', 's12', 's17', 's21-time', 's27a', 's29', 's36', 's37', 's50', 's51', 's52', 's53', 's54', 's55', 's56')
+$standardIds = @('s1', 's12', 's17', 's21-time', 's27a', 's29', 's36', 's37', 's50', 's51', 's52', 's53', 's54', 's55', 's56', 's57')
 if ($Standard) {
 	$Full = $true
 	if ($Scenarios.Count -eq 0) { $Scenarios = $standardIds }
@@ -460,6 +460,10 @@ try {
 				's56' {
 					$gameMode = 0
 					@('-OursOps', 'DeathA')
+				}
+				's57' {
+					$gameMode = 0
+					@('-OursOps', 'RespA')
 				}
 				default { @() }
 			}

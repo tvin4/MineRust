@@ -23,10 +23,10 @@ use protocol::{
     ContainerSetSlot, DisconnectPlay, EntityEvent, GameEvent, KeepAlive, LevelEvent, PacketReader,
     PickItemFromBlock, PlayerAbilities, PlayerAction, PlayerChat, PlayerCommand,
     PlayerInfoGameMode, PlayerInput, Position, ProtocolState, Punch, RemoveEntities, Respawn,
-    SetCarriedItem, SetCreativeModeSlot, SetEntityData, SetHealth, SetHeldSlot, SetTime, Sound,
-    StatusInfo, SynchronizePlayerPosition, SystemChat, TakeItemEntity, UseItemOn, MAX_STRING_CHARS,
-    MOVE_PLAYER_POS, MOVE_PLAYER_POS_ROT, MOVE_PLAYER_ROT, MOVE_PLAYER_STATUS_ONLY,
-    PLAY_PLUGIN_MESSAGE,
+    SetCarriedItem, SetCenterChunk, SetCreativeModeSlot, SetEntityData, SetHealth, SetHeldSlot,
+    SetTime, Sound, StatusInfo, SynchronizePlayerPosition, SystemChat, TakeItemEntity, UseItemOn,
+    MAX_STRING_CHARS, MOVE_PLAYER_POS, MOVE_PLAYER_POS_ROT, MOVE_PLAYER_ROT,
+    MOVE_PLAYER_STATUS_ONLY, PLAY_PLUGIN_MESSAGE,
 };
 use std::sync::Arc;
 
@@ -700,6 +700,31 @@ where
                                 center_x = center.0,
                                 center_z = center.1,
                                 "window move before the world was ready"
+                            );
+                        }
+                    }
+                    // The whole window must be re-sent (Шаг 60a): the client
+                    // dropped its level on `respawn`. The centre goes out,
+                    // then the full window is queued.
+                    Some(ServerMessage::ResyncChunks { center }) => {
+                        stream_center = center;
+                        if let Some(batch) = pending.as_mut() {
+                            let center_packet = SetCenterChunk {
+                                chunk_x: center.0,
+                                chunk_z: center.1,
+                            };
+                            write_tracked(
+                                &mut writer,
+                                ProtocolState::Play,
+                                ids.id(SetCenterChunk::KEY),
+                                &center_packet.encode_payload(),
+                            )
+                            .await?;
+                            batch.reset_window(center);
+                            debug!(
+                                center_x = center.0,
+                                center_z = center.1,
+                                "chunk window resync after respawn"
                             );
                         }
                     }

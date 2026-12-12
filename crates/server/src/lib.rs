@@ -703,6 +703,7 @@ pub async fn run(config: ServerConfig, game_data: Arc<GameData>) -> Result<(), R
         recipes,
         loot,
         ops: load_ops(&config)?,
+        hashed_seed: world.hashed_seed,
         clock: Arc::clone(&clock),
         ..net::game::GameConfig::default()
     };

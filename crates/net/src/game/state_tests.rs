@@ -484,3 +484,42 @@ fn a_death_drops_the_inventory_with_pickup_delay_40() {
     assert_eq!(dropped.stack.count, 3);
     assert_eq!(dropped.pickup_delay, 40);
 }
+
+/// The death broadcasts the recorded `death.attack.generic` line (Шаг 60b).
+#[test]
+fn a_death_sends_the_death_message() {
+    let (mut scheduler, mut receiver) = scheduler_with_player();
+    scheduler.damage_player(1, 30.0);
+    let mut saw = false;
+    while let Ok(message) = receiver.try_recv() {
+        if let super::ServerMessage::SystemChat(line) = message {
+            if format!("{:?}", line.component).contains("death.attack.generic") {
+                saw = true;
+            }
+        }
+    }
+    assert!(saw, "the death message is sent");
+}
+
+/// `respawn` reports the configured hashed seed and asks for the chunk window
+/// to be re-sent (Шаги 60a/60c).
+#[test]
+fn respawn_reports_the_seed_and_resyncs_the_chunks() {
+    let (mut scheduler, mut receiver) = scheduler_with_player();
+    scheduler.set_hashed_seed(0x0413_9124_5135_54E1);
+    scheduler.damage_player(1, 30.0);
+    while receiver.try_recv().is_ok() {}
+
+    scheduler.respawn(1);
+    let mut seed = None;
+    let mut resync = false;
+    while let Ok(message) = receiver.try_recv() {
+        match message {
+            super::ServerMessage::Respawn(packet) => seed = Some(packet.seed),
+            super::ServerMessage::ResyncChunks { .. } => resync = true,
+            _ => {}
+        }
+    }
+    assert_eq!(seed, Some(0x0413_9124_5135_54E1));
+    assert!(resync, "the respawn asks for the chunk window again");
+}

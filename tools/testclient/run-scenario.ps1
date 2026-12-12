@@ -2869,6 +2869,13 @@ function Write-DevGeometryFile {
 		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
 		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
+	if ($Scenarios -contains 's57') {
+		# Шаг 60e: the same fall platform as s56.
+		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's57-*.json' | Select-Object -First 1
+		if (-not $scenarioFile) { throw 'no s57 scenario file to build the geometry from' }
+		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
+		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
+	}
 	if ($lines.Count -eq 0) { throw 'no dev geometry for the selected scenarios' }
 	$lines | Set-Content -LiteralPath $Path -Encoding utf8
 	Write-Host ("  [info] dev geometry: {0} commands written to {1}" -f $lines.Count, $Path)
@@ -9689,6 +9696,116 @@ function Invoke-S51drop {
 # pickaxe at damage 58 breaks. Ours-only. A is op (/give).
 # S56 (step 59e): a 31-block fall kills A, the death drops the stone, the
 # respawn returns A alive and the stone is picked up again (debt 55d).
+# S57 (step 60a/b/d/e): non-lethal fall (set_health only), death message,
+# respawn without /tp and the re-sent chunk window.
+function Invoke-S57 {
+	param($Cfg, $Result)
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$x = [int]$Cfg.standX
+	$z = [int]$Cfg.standZ
+	$y = [double]$Cfg.standY
+	$hurtH = [int]$Cfg.nonLethalHeight
+	$deadH = [int]$Cfg.lethalHeight
+	$inv = [Globalization.CultureInfo]::InvariantCulture
+
+	if ($isVanilla) {
+		Add-Info $Result 'S57: ours-only' 'run with -Target ours'
+		return
+	}
+	if (-not $OursDevGeometry) {
+		Add-Check $Result 'S57 needs the geometry file' $false 'pass -OursDevGeometry'
+		return
+	}
+
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	Start-Sleep -Milliseconds $settle
+
+	function Drop([int]$Height) {
+		$null = Invoke-TestCmd $portA (New-CommandCmd ("s57-up-{0}" -f $Height) `
+				([string]::Format($inv, 'tp {0} {1} {2}', ($x + 0.5), ($y + 1.0 + $Height), ($z + 0.5))))
+	}
+
+	# Non-lethal fall (6 blocks -> 3 damage). 60d: the record shows only
+	# set_health for the hurt player, no entity_event.
+	Drop $hurtH
+	$hurt = $null
+	for ($i = 0; $i -lt 30; $i++) {
+		Start-Sleep -Milliseconds 200
+		$hurt = (Invoke-TestCmd $portA (New-VitalsCmd ("s57-hurt-{0}" -f $i))).result
+		if ([double]$hurt.health -lt 20.0) { break }
+	}
+	Add-Check $Result 'S57: the fall hurts but does not kill (set_health only)' `
+		([double]$hurt.health -eq 17.0 -and -not [bool]$hurt.dead) `
+		("health={0} dead={1}" -f $hurt.health, $hurt.dead)
+
+	# Lethal fall (31 blocks -> 28 damage).
+	Drop $deadH
+	$dead = $null
+	for ($i = 0; $i -lt 40; $i++) {
+		Start-Sleep -Milliseconds 200
+		$dead = (Invoke-TestCmd $portA (New-VitalsCmd ("s57-dead-{0}" -f $i))).result
+		if ([bool]$dead.dead) { break }
+	}
+	Add-Check $Result 'S57: the fall kills the player' `
+		([bool]$dead.dead -and [double]$dead.health -le 0) `
+		("health={0} dead={1}" -f $dead.health, $dead.dead)
+
+	# Respawn; from here on there is no /tp.
+	$resp = (Invoke-TestCmd $portA (New-RespawnCmd 's57-respawn')).result
+	Start-Sleep -Seconds 2
+	$alive = (Invoke-TestCmd $portA (New-VitalsCmd 's57-alive')).result
+	Add-Check $Result 'S57: respawn returns a living player at full health' `
+		([bool]$resp.wasDead -and -not [bool]$alive.dead -and [double]$alive.health -eq 20.0) `
+		("wasDead={0} health={1} pos={2},{3},{4}" -f $resp.wasDead, $alive.health, $alive.pos.x, $alive.pos.y, $alive.pos.z)
+
+	# The client must see the spawn chunk again: read the block under the
+	# player. No /tp is used after the respawn.
+	$bx = [int][Math]::Floor([double]$alive.pos.x)
+	$by = [int][Math]::Floor([double]$alive.pos.y) - 1
+	$bz = [int][Math]::Floor([double]$alive.pos.z)
+	$block = $null
+	try {
+		$under = Invoke-TestCmd $portA (New-BlockCmd 's57-under' $bx $by $bz)
+		if ($null -ne $under -and $null -ne $under.result -and [bool]$under.result.inGame) {
+			$block = $under.result.block
+		}
+	} catch { $block = $null }
+	$loaded = $null -ne $block -and -not [bool]$block.air
+	Add-Check $Result 'S57: the client sees the spawn chunk after respawn (no /tp)' $loaded `
+		("block=({0},{1},{2}) id={3} air={4}" -f $bx, $by, $bz, $(if ($block) { $block.id } else { '?' }), $(if ($block) { $block.air } else { '?' }))
+
+	# Wire: the death message and a full chunk window after respawn.
+	$files = @(Get-NewTraceFiles $traceDir $watermark)
+	$aTrace = Select-TraceByPattern $files 'minecraft:respawn'
+	$deathMessage = $false
+	$respawnSeq = -1
+	$chunksAfter = 0
+	if ($null -ne $aTrace) {
+		$rows = @(Select-String -LiteralPath $aTrace.FullName -Pattern 'minecraft:respawn|minecraft:level_chunk_with_light|minecraft:system_chat' |
+			ForEach-Object { $_.Line | ConvertFrom-Json } |
+			Where-Object { $_.dir -eq 'clientbound' })
+		foreach ($row in $rows) {
+			if ($row.name -eq 'minecraft:respawn') { $respawnSeq = [int]$row.seq; continue }
+			if ($row.name -eq 'minecraft:system_chat') {
+				$p = ConvertFrom-TraceB64 $row.b64
+				$text = -join ($p | ForEach-Object { if ($_ -ge 32 -and $_ -lt 127) { [char]$_ } else { '.' } })
+				if ($text -match 'death\.attack\.generic') { $deathMessage = $true }
+			}
+		}
+		foreach ($row in $rows) {
+			if ($row.name -eq 'minecraft:level_chunk_with_light' -and [int]$row.seq -gt $respawnSeq) { $chunksAfter++ }
+		}
+	}
+	Add-Check $Result 'S57: the death message is on the wire (death.attack.generic)' $deathMessage 'system_chat after death'
+	Add-Check $Result 'S57: the respawn re-sends the chunk window' ($chunksAfter -ge 1) `
+		("respawnSeq={0} chunksAfter={1}" -f $respawnSeq, $chunksAfter)
+
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's57-off' 'disconnect')
+	Start-Sleep -Seconds 2
+}
 function Invoke-S56 {
 	param($Cfg, $Result)
 	$portA = [int]$Cfg.controlPortA
@@ -11166,10 +11283,10 @@ try {
 	# Step 30a: S17 needs its setblock/fill fixture too; without it our run
 	# stops at the "fixture blocks reached our store" check and reports a
 	# harness error instead of a placement result (seen in step30-live-r2).
-	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53') -or ($Scenarios -contains 's54') -or ($Scenarios -contains 's55') -or ($Scenarios -contains 's56'))) {
+	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53') -or ($Scenarios -contains 's54') -or ($Scenarios -contains 's55') -or ($Scenarios -contains 's56') -or ($Scenarios -contains 's57'))) {
 		$OursDevGeometry = Join-Path $RunDir ("{0}-dev-geometry.txt" -f ($Scenarios -join '-'))
 	}
-	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53') -or ($Scenarios -contains 's54') -or ($Scenarios -contains 's55') -or ($Scenarios -contains 's56'))) {
+	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53') -or ($Scenarios -contains 's54') -or ($Scenarios -contains 's55') -or ($Scenarios -contains 's56') -or ($Scenarios -contains 's57'))) {
 		Write-DevGeometryFile $OursDevGeometry
 	}
 	# Step 27b: fail fast on stale binaries, then fill a missing golden baseline
@@ -11414,6 +11531,7 @@ try {
 			's54' { Invoke-S54 $cfg $result }
 			's55' { Invoke-S55 $cfg $result }
 			's56' { Invoke-S56 $cfg $result }
+			's57' { Invoke-S57 $cfg $result }
 
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}

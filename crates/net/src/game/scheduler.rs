@@ -126,6 +126,8 @@ pub struct Scheduler {
     /// The `keep_inventory` rule (Шаг 59): with it a death keeps the inventory
     /// and spawns no dropped items. Default `false` (the s33/s59fall rule).
     keep_inventory: bool,
+    /// Hashed world seed the respawn packet reports (Шаг 60c).
+    hashed_seed: i64,
 }
 
 impl Scheduler {
@@ -184,6 +186,7 @@ impl Scheduler {
             items: None,
             registries: None,
             keep_inventory: false,
+            hashed_seed: 0,
         }
     }
 
@@ -571,6 +574,11 @@ impl Scheduler {
         self.keep_inventory = keep_inventory;
     }
 
+    /// Sets the hashed world seed the respawn packet reports (Шаг 60c).
+    pub(crate) fn set_hashed_seed(&mut self, hashed_seed: i64) {
+        self.hashed_seed = hashed_seed;
+    }
+
     /// The numeric item id of a namespaced item name (Шаг 58c `/give`).
     pub(crate) fn item_id(&self, name: &str) -> Option<i32> {
         self.registries.as_deref()?.entry_id("minecraft:item", name)
@@ -697,7 +705,7 @@ impl Scheduler {
     /// off. The dead flag itself is set by [`Player::set_health`].
     fn die(&mut self, id: PlayerId, region_id: RegionId) {
         let keep_inventory = self.keep_inventory;
-        let (position, drops) = {
+        let (position, drops, name, uuid) = {
             let Some(player) = self
                 .region_mut(region_id)
                 .and_then(|region| region.get_mut(id))
@@ -705,6 +713,8 @@ impl Scheduler {
                 return;
             };
             let position = player.position();
+            let name = player.name().to_owned();
+            let uuid = player.uuid();
             player.set_death_position(protocol::Position {
                 x: position.x.floor() as i32,
                 y: position.y.floor() as i32,
@@ -728,8 +738,17 @@ impl Scheduler {
                 }
                 drops
             };
-            (position, drops)
+            (position, drops, name, uuid)
         };
+
+        // The death line first, as the trace orders it (s33: `system_chat`
+        // then `entity_event` 3). SOURCE: 59a, the recorded
+        // `death.attack.generic` component.
+        let death_line = protocol::SystemChat::death(&name, uuid);
+        let recipients: Vec<PlayerId> = self.players().map(|player| player.id()).collect();
+        for recipient in recipients {
+            let _ = self.deliver(recipient, ServerMessage::SystemChat(death_line.clone()));
+        }
 
         let event = protocol::EntityEvent {
             entity_id: id,
@@ -824,9 +843,9 @@ impl Scheduler {
         let respawn = protocol::Respawn {
             dimension_type: 0,
             dimension: "minecraft:overworld".to_owned(),
-            // The hashed seed is not carried by `PlayerJoin`; zero is a
-            // placeholder until the join values expose it (debt).
-            seed: 0,
+            // The hashed seed `LoginPlay` carries (Шаг 60c; the s33 respawn payload
+            // has the same 8 bytes as `hashed_seed(12345)`).
+            seed: self.hashed_seed,
             game_mode: game_mode as u8,
             previous_game_mode: game_mode as i8,
             is_debug: false,
@@ -878,6 +897,14 @@ impl Scheduler {
                 food: 20,
                 saturation: 5.0,
             }),
+        );
+        // The client dropped its level on `respawn`; push the whole window
+        // around the spawn again (Шаг 60a).
+        let _ = self.deliver(
+            id,
+            ServerMessage::ResyncChunks {
+                center: (spawn.x >> 4, spawn.z >> 4),
+            },
         );
     }
 

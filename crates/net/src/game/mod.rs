@@ -276,6 +276,9 @@ pub struct GameConfig {
     /// inventory and spawns no dropped items. Default `false`, the rule of the
     /// s33/s59fall traces.
     pub keep_inventory: bool,
+    /// Hashed world seed the `respawn` packet reports (Шаг 60c); the same value
+    /// `LoginPlay` carries. Zero without a world.
+    pub hashed_seed: i64,
 }
 
 /// Operator level an operator joins with.
@@ -311,6 +314,7 @@ impl Default for GameConfig {
             loot: None,
             ops: Vec::new(),
             keep_inventory: false,
+            hashed_seed: 0,
         }
     }
 }
@@ -550,6 +554,7 @@ fn game_loop(
     scheduler.set_items(config.items.clone());
     scheduler.set_registries(config.registries.clone());
     scheduler.set_keep_inventory(config.keep_inventory);
+    scheduler.set_hashed_seed(config.hashed_seed);
     scheduler.set_clock(Arc::clone(&config.clock));
     let mut recorder = Recorder::new(config.period);
     let mut replay = Replay::new(open_replay());

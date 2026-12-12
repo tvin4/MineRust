@@ -1,0 +1,19 @@
+{
+  "tags": ["item"],
+  "id": "s57",
+  "title": "our server: hurt, death message and the respawn chunk window (60a/b/d/e)",
+  "playerA": "RespA",
+  "controlPortA": 25571,
+  "settleMs": 700,
+  "nonLethalHeight": 6,
+  "lethalHeight": 31,
+  "standX": 100,
+  "standZ": -50,
+  "standY": 200.0,
+  "geometry": [
+    "fill 94 199 -56 110 199 -44 minecraft:bedrock",
+    "fill 94 200 -56 110 200 -44 minecraft:stone",
+    "fill 94 201 -56 110 240 -44 minecraft:air"
+  ],
+  "notes": "Ours-only (step 60e). A is op; the runner passes -OursOps RespA and -OursDevGeometry. A falls 6 blocks (3 damage, survives) — the record shows vanilla sends only set_health, no hurt entity_event (60d). Then A falls 31 blocks and dies; the death message (system_chat death.attack.generic) and entity_event 3 go out (60b). A respawns through client_command; WITHOUT any /tp the client must already see the spawn chunk again — the server re-sends the window (60a) and a block read under the player is not air. Checks also: respawn and level_chunk_with_light on the wire after the respawn (60c seed, no placeholders)."
+}

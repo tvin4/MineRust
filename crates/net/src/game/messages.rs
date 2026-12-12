@@ -243,6 +243,14 @@ pub enum ServerMessage {
         /// Chunks leaving the window, ascending `(x, z)` (the traced order).
         remove: Vec<(i32, i32)>,
     },
+    /// Re-send the whole chunk window (Шаг 60a): after a respawn the client
+    /// has dropped its level, so the server must push the window around
+    /// `center` again. The connection clears its streaming bookkeeping and
+    /// queues the full window.
+    ResyncChunks {
+        /// The new cache centre, in chunks.
+        center: (i32, i32),
+    },
     /// The entities a viewer starts or stops seeing, plus their movement
     /// (M4.5 Шаг 3; items added in Шаг 53a). The connection turns each list
     /// into the entity packets (spawn order per the trace); delivery uses the

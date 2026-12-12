@@ -2381,6 +2381,30 @@ impl SystemChat {
         }
     }
 
+    /// The death line (Шаг 60b): the `death.attack.generic` translation with
+    /// the player's name component as its argument, no colour.
+    ///
+    /// SOURCE: s33/s59fall `/damage 100` `system_chat`: `with` (one name
+    /// component: click suggest `/tell <name> `, hover show_entity, insertion
+    /// and text = name) and `translate` = `death.attack.generic`. The compound
+    /// key order is our sorted map's (NBT does not define one; the trace has
+    /// `with` first).
+    pub fn death(name: &str, uuid: Uuid) -> Self {
+        let mut root = BTreeMap::new();
+        root.insert(
+            "translate".to_owned(),
+            NbtTag::String("death.attack.generic".to_owned()),
+        );
+        root.insert(
+            "with".to_owned(),
+            NbtTag::List(vec![PlayerChat::name_component(name, uuid)]),
+        );
+        Self {
+            component: NbtTag::Compound(root),
+            overlay: false,
+        }
+    }
+
     /// Encodes the payload (packet id excluded).
     pub fn encode_payload(&self) -> Result<Vec<u8>, CodecError> {
         let mut writer = PacketWriter::new();
@@ -4008,5 +4032,18 @@ mod chat_tests {
         let decoded = Respawn::decode_payload(&mut reader).expect("decodable");
         reader.ensure_empty().expect("no trailing bytes");
         assert_eq!(decoded, packet);
+    }
+    /// The death line (Шаг 60b): `death.attack.generic` with the player's name
+    /// component. SOURCE: s33/s59fall `system_chat` (the trace key order is
+    /// `with` first; our compound is sorted — NBT defines no order).
+    #[test]
+    fn system_chat_death_carries_the_generic_translation_and_the_name() {
+        let id = crate::packets::test_support::uuid("00000000000000000000000000000001");
+        let line = SystemChat::death("FallA", id);
+        let raw = line.encode_payload().expect("encodable");
+        let text = String::from_utf8_lossy(&raw);
+        assert!(text.contains("death.attack.generic"), "translate key");
+        assert!(text.contains("FallA"), "the name component");
+        assert!(text.contains("suggest_command"), "the name click event");
     }
 }

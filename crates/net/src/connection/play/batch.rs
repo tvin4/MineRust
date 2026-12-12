@@ -283,6 +283,36 @@ impl PendingBatch {
         forget
     }
 
+    /// Re-queues the whole window after a respawn (Шаг 60a).
+    ///
+    /// The client drops its level on `respawn`, so every chunk around `center`
+    /// is sent again: the sent set and the queue are cleared first, then the
+    /// cached window is queued centre-first (the caller writes
+    /// `set_chunk_cache_center`). The burst opens fresh ([`Stage::First`]).
+    pub(super) fn reset_window(&mut self, center: (i32, i32)) {
+        self.center_x = center.0;
+        self.center_z = center.1;
+        self.sent.clear();
+        self.queue.clear();
+        let ready = self.chunks.snapshot();
+        let mut cells: Vec<(i32, i32)> = window(center.0, center.1, self.radius)
+            .into_iter()
+            .filter(|&(chunk_x, chunk_z)| ready.position(chunk_x, chunk_z).is_some())
+            .collect();
+        cells.sort_unstable_by_key(|&(chunk_x, chunk_z)| {
+            order_key(chunk_x, chunk_z, center.0, center.1)
+        });
+        self.queue.extend(cells);
+        self.written = 0;
+        self.batches = 0;
+        self.stage = if self.queue.is_empty() {
+            Stage::Parked
+        } else {
+            Stage::First
+        };
+        debug_assert!(self.within_window());
+    }
+
     /// Whether every chunk sent or queued sits inside `window(center)` —
     /// the M4.4 B invariant (tests, and the `debug_assert!` that checks it
     /// after each move).
