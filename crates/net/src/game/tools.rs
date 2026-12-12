@@ -72,30 +72,59 @@ fn kind_of(tag: data::ToolTag) -> ToolKind {
     }
 }
 
+/// The material tier of a tool item, from its identifier; `None` for a
+/// non-tool. Wooden and golden share level 0 (vanilla material order).
+pub fn tier_of(item_name: &str) -> Option<data::Tier> {
+    let short = item_name.strip_prefix("minecraft:")?;
+    let tiers = [
+        ("netherite_", data::Tier::Netherite),
+        ("diamond_", data::Tier::Diamond),
+        ("iron_", data::Tier::Iron),
+        ("golden_", data::Tier::Wood),
+        ("stone_", data::Tier::Stone),
+        ("wooden_", data::Tier::Wood),
+    ];
+    tiers
+        .iter()
+        .find_map(|(prefix, tier)| short.strip_prefix(prefix).map(|_| *tier))
+}
+
 /// The mining contribution of a held item on a block: the tier speed and
 /// whether the item is the kind the block wants (`correct`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Mining {
     /// Progress-per-tick numerator (the tier speed, `1.0` for anything else).
     pub speed: f64,
-    /// Whether the held item is the tool kind the block wants.
+    /// Whether the held item is the tool kind and tier the block wants.
     pub correct: bool,
 }
 
 /// The mining speed and harvest flag a held item gives on a block whose wanted
-/// tool is `required` (from the block tags): the tool's tier speed when its
-/// kind matches, otherwise `1.0` (a wrong tool behaves like an empty hand).
-pub fn mining(held_name: Option<&str>, required: Option<data::ToolTag>) -> Mining {
+/// tool is `required` and whose minimum tier is `min_tier` (from the block
+/// tags): the tool's tier speed when its kind matches **and** its tier is
+/// sufficient, otherwise `1.0` / not correct — vanilla's `getDestroySpeed`
+/// returns 1 for a too-low tier too.
+pub fn mining(
+    held_name: Option<&str>,
+    required: Option<data::ToolTag>,
+    min_tier: Option<data::Tier>,
+) -> Mining {
     let wanted = required.map(kind_of);
-    match held_name.and_then(tool_of) {
-        Some((kind, speed)) if Some(kind) == wanted => Mining {
-            speed,
-            correct: true,
-        },
-        _ => Mining {
-            speed: 1.0,
-            correct: false,
-        },
+    let tool = held_name.and_then(tool_of);
+    let tier = held_name.and_then(tier_of);
+    let kind_ok = matches!(tool, Some((kind, _)) if Some(kind) == wanted);
+    let tier_ok = min_tier.is_none_or(|required_tier| tier.is_some_and(|t| t >= required_tier));
+    if kind_ok && tier_ok {
+        if let Some((_, speed)) = tool {
+            return Mining {
+                speed,
+                correct: true,
+            };
+        }
+    }
+    Mining {
+        speed: 1.0,
+        correct: false,
     }
 }
 
@@ -136,14 +165,22 @@ mod tests {
         // Stone wants a pickaxe (block tag): the diamond pickaxe gives 8 and
         // harvests, a shovel gives 1 and does not.
         assert_eq!(
-            mining(Some("minecraft:diamond_pickaxe"), Some(ToolTag::Pickaxe)),
+            mining(
+                Some("minecraft:diamond_pickaxe"),
+                Some(ToolTag::Pickaxe),
+                None
+            ),
             Mining {
                 speed: 8.0,
                 correct: true
             }
         );
         assert_eq!(
-            mining(Some("minecraft:diamond_shovel"), Some(ToolTag::Pickaxe)),
+            mining(
+                Some("minecraft:diamond_shovel"),
+                Some(ToolTag::Pickaxe),
+                None
+            ),
             Mining {
                 speed: 1.0,
                 correct: false
@@ -151,7 +188,7 @@ mod tests {
         );
         // Dirt wants a shovel.
         assert_eq!(
-            mining(Some("minecraft:iron_shovel"), Some(ToolTag::Shovel)),
+            mining(Some("minecraft:iron_shovel"), Some(ToolTag::Shovel), None),
             Mining {
                 speed: 6.0,
                 correct: true
@@ -159,7 +196,7 @@ mod tests {
         );
         // A block with no mineable tag wants no tool.
         assert_eq!(
-            mining(Some("minecraft:diamond_pickaxe"), None),
+            mining(Some("minecraft:diamond_pickaxe"), None, None),
             Mining {
                 speed: 1.0,
                 correct: false
@@ -167,12 +204,67 @@ mod tests {
         );
         // Nothing in hand.
         assert_eq!(
-            mining(None, Some(ToolTag::Pickaxe)),
+            mining(None, Some(ToolTag::Pickaxe), None),
             Mining {
                 speed: 1.0,
                 correct: false
             }
         );
+    }
+
+    /// The tier gate (Шаг 64.0): a wooden pickaxe cannot harvest obsidian
+    /// (needs diamond), a diamond pickaxe can; both are "pickaxe".
+    #[test]
+    fn mining_respects_the_minimum_tier() {
+        assert_eq!(
+            mining(
+                Some("minecraft:wooden_pickaxe"),
+                Some(ToolTag::Pickaxe),
+                Some(data::Tier::Diamond)
+            ),
+            Mining {
+                speed: 1.0,
+                correct: false
+            },
+            "wood (level 0) is below the diamond requirement"
+        );
+        assert_eq!(
+            mining(
+                Some("minecraft:diamond_pickaxe"),
+                Some(ToolTag::Pickaxe),
+                Some(data::Tier::Diamond)
+            ),
+            Mining {
+                speed: 8.0,
+                correct: true
+            }
+        );
+        assert_eq!(
+            mining(
+                Some("minecraft:iron_pickaxe"),
+                Some(ToolTag::Pickaxe),
+                Some(data::Tier::Iron)
+            ),
+            Mining {
+                speed: 6.0,
+                correct: true
+            },
+            "iron meets the iron requirement"
+        );
+        assert_eq!(
+            mining(
+                Some("minecraft:wooden_pickaxe"),
+                Some(ToolTag::Pickaxe),
+                Some(data::Tier::Iron)
+            ),
+            Mining {
+                speed: 1.0,
+                correct: false
+            }
+        );
+        // tier_of: golden shares wood level 0.
+        assert_eq!(tier_of("minecraft:golden_pickaxe"), Some(data::Tier::Wood));
+        assert_eq!(tier_of("minecraft:stone"), None);
     }
 
     #[test]

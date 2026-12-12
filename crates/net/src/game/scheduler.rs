@@ -452,6 +452,7 @@ impl Scheduler {
         // replay journal.
         self.update_swimming();
         self.apply_fall_damage();
+        self.apply_environment_damage();
         self.step_items();
         self.damage_items();
         self.maintain_items();
@@ -661,11 +662,11 @@ impl Scheduler {
     /// The mining contribution of the player's held item on `block_name`: the
     /// tier speed and whether the item is the kind the block wants (Шаг 58b).
     pub(crate) fn held_mining(&self, player: PlayerId, block_name: &str) -> super::tools::Mining {
-        let required = self
-            .block_tools
-            .as_deref()
-            .and_then(|tools| tools.tool(block_name));
-        super::tools::mining(self.held_item_name(player).as_deref(), required)
+        let (required, min_tier) = match self.block_tools.as_deref() {
+            Some(tools) => (tools.tool(block_name), tools.min_tier(block_name)),
+            None => (None, None),
+        };
+        super::tools::mining(self.held_item_name(player).as_deref(), required, min_tier)
     }
 
     /// Wears the held tool by one use and returns the `container_set_slot` the
@@ -725,12 +726,69 @@ impl Scheduler {
         }
     }
 
+    /// Environment damage on a 10-tick cadence (Шаг 64b): lava (4), fire (1),
+    /// void (4 below the world). Lava also sets the 15 s fire timer.
+    ///
+    /// SOURCE: the s64dmg trace — lava 12→8→4→0 and void 20→16→12→…→0 are 4
+    /// damage per 0.5 s, fire drops ≈1 per 0.5 s; death keys
+    /// `death.attack.lava` / `death.attack.inFire` / `death.attack.outOfWorld`.
+    fn apply_environment_damage(&mut self) {
+        const MIN_Y: i32 = -64;
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let mut hits: Vec<(PlayerId, f32, &'static str)> = Vec::new();
+        for region in &mut self.regions {
+            let ids: Vec<PlayerId> = region.player_ids().collect();
+            for id in ids {
+                let Some(player) = region.get_mut(id) else {
+                    continue;
+                };
+                if player.is_dead() {
+                    continue;
+                }
+                let position = player.position();
+                let (x, z) = (position.x.floor() as i32, position.z.floor() as i32);
+                let feet_y = position.y.floor() as i32;
+                let head_y = (position.y + 1.62).floor() as i32;
+                let in_lava = store.is_lava_at(x, feet_y, z) || store.is_lava_at(x, head_y, z);
+                let in_fire = is_named(&store, x, feet_y, z, "minecraft:fire");
+                if in_lava {
+                    player.set_fire_ticks(300);
+                } else if player.fire_ticks() > 0 {
+                    player.set_fire_ticks(player.fire_ticks() - 1);
+                }
+                let burning = in_fire || player.fire_ticks() > 0;
+                let due = player.hazard_due();
+                if !due {
+                    continue;
+                }
+                if in_lava {
+                    hits.push((id, 4.0, "death.attack.lava"));
+                } else if burning {
+                    hits.push((id, 1.0, "death.attack.inFire"));
+                } else if position.y < f64::from(MIN_Y) {
+                    hits.push((id, 4.0, "death.attack.outOfWorld"));
+                }
+            }
+        }
+        for (id, damage, key) in hits {
+            self.damage_player_with(id, damage, key);
+        }
+    }
+
     /// Applies `amount` survival damage to a player (Шаг 59b/c): lowers the
     /// health, sends `set_health` to that player and starts the death at zero.
     ///
     /// Creative (`1`) and spectator (`3`) players take no damage — the s33
     /// trace only covers survival.
     pub(crate) fn damage_player(&mut self, id: PlayerId, amount: f32) {
+        self.damage_player_with(id, amount, "death.attack.generic");
+    }
+
+    /// Like [`Self::damage_player`] but names the death message key (Шаг 64b:
+    /// `death.attack.lava`, `death.attack.inFire`, `death.attack.outOfWorld`).
+    pub(crate) fn damage_player_with(&mut self, id: PlayerId, amount: f32, key: &str) {
         let Some(region_id) = self.region_of(id) else {
             return;
         };
@@ -757,14 +815,14 @@ impl Scheduler {
             }),
         );
         if health <= 0.0 {
-            self.die(id, region_id);
+            self.die(id, region_id, key);
         }
     }
 
     /// The death effects (Шаг 59c): the death animation to the player and the
     /// same-region observers, then the inventory drop when `keep_inventory` is
     /// off. The dead flag itself is set by [`Player::set_health`].
-    fn die(&mut self, id: PlayerId, region_id: RegionId) {
+    fn die(&mut self, id: PlayerId, region_id: RegionId, key: &str) {
         let keep_inventory = self.keep_inventory;
         let (position, drops, name, uuid) = {
             let Some(player) = self
@@ -805,7 +863,7 @@ impl Scheduler {
         // The death line first, as the trace orders it (s33: `system_chat`
         // then `entity_event` 3). SOURCE: 59a, the recorded
         // `death.attack.generic` component.
-        let death_line = protocol::SystemChat::death(&name, uuid);
+        let death_line = protocol::SystemChat::death(&name, uuid, key);
         let recipients: Vec<PlayerId> = self.players().map(|player| player.id()).collect();
         for recipient in recipients {
             let _ = self.deliver(recipient, ServerMessage::SystemChat(death_line.clone()));
@@ -891,6 +949,7 @@ impl Scheduler {
             player.set_saturation(5.0);
             player.set_dead(false);
             player.reset_fall();
+            player.reset_hazards();
             player.teleport(
                 f64::from(spawn.x) + 0.5,
                 f64::from(spawn.y),
@@ -1624,4 +1683,12 @@ fn merge_entity_events(
         }
     }
     merged
+}
+
+/// Whether the block at `(x, y, z)` has the given name (Шаг 64b).
+fn is_named(store: &ChunkStore, x: i32, y: i32, z: i32, name: &str) -> bool {
+    store
+        .block(x, y, z)
+        .and_then(|state| store.blocks().block_name(state))
+        .is_some_and(|block| block == name)
 }

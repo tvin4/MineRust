@@ -1,0 +1,20 @@
+{
+  "tags": ["item"],
+  "id": "s58",
+  "title": "our server: lava and void damage, death keys (64b/64d)",
+  "playerA": "LavaA",
+  "controlPortA": 25571,
+  "settleMs": 700,
+  "standX": 100,
+  "standZ": -50,
+  "standY": 200.0,
+  "geometry": [
+    "fill 94 199 -56 110 199 -44 minecraft:bedrock",
+    "fill 94 200 -56 110 200 -44 minecraft:stone",
+    "fill 94 201 -56 110 205 -44 minecraft:air",
+    "setblock 100 201 -50 minecraft:lava",
+    "setblock 100 202 -50 minecraft:lava",
+    "setblock 101 200 -50 minecraft:stone"
+  ],
+  "notes": "Ours-only (step 64d). A is op; the runner passes -OursOps LavaA and -OursDevGeometry. A is teleported into a two-block lava column at (100,201..202,-50): lava deals 4 damage every 10 ticks and sets the 15 s fire timer, so A dies in ~2.5 s. Checks: health 0/dead, `set_health`, `entity_event` 3, and a `system_chat` carrying `death.attack.lava`; then survive a respawn. Then A is teleported to y=-80: void damage 4 every 10 ticks, death key `death.attack.outOfWorld`. SOURCE: the s64dmg trace (step 64a)."
+}

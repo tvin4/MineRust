@@ -29,6 +29,34 @@ const TOOL_TAGS: [(ToolTag, &str); 4] = [
     (ToolTag::Hoe, "minecraft:mineable/hoe"),
 ];
 
+/// The minimum tool tier the `minecraft:needs_*_tool` block tags impose, in
+/// the order a block is looked up (a block in several takes the maximum).
+const TIER_TAGS: [(Tier, &str); 3] = [
+    (Tier::Stone, "minecraft:needs_stone_tool"),
+    (Tier::Iron, "minecraft:needs_iron_tool"),
+    (Tier::Diamond, "minecraft:needs_diamond_tool"),
+];
+
+/// The material tier a tool has, and the minimum tier a block needs.
+///
+/// The numeric order matches vanilla's tier levels (wood/gold = 0, stone = 1,
+/// iron = 2, diamond = 3, netherite = 4). SOURCE: the `needs_*_tool` block
+/// tags of the owner's jar (Шаг 64.0) name the blocks; the tier levels are the
+/// vanilla material order the tags are built around.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Tier {
+    /// Wood, gold (level 0).
+    Wood = 0,
+    /// Stone (level 1); `minecraft:needs_stone_tool`.
+    Stone = 1,
+    /// Iron (level 2); `minecraft:needs_iron_tool`.
+    Iron = 2,
+    /// Diamond (level 3); `minecraft:needs_diamond_tool`.
+    Diamond = 3,
+    /// Netherite (level 4).
+    Netherite = 4,
+}
+
 /// One tool kind from the `minecraft:mineable/<kind>` tags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolTag {
@@ -59,6 +87,8 @@ impl ToolTag {
 pub struct BlockTools {
     /// One entry per block name its `minecraft:mineable/*` tag names.
     by_block: BTreeMap<String, ToolTag>,
+    /// The minimum tier the `minecraft:needs_*_tool` tags impose per block.
+    tier: BTreeMap<String, Tier>,
 }
 
 /// One raw tag: its listed entries (names or `#` references).
@@ -148,12 +178,35 @@ impl BlockTools {
                 by_block.entry(block).or_insert(tool);
             }
         }
-        Ok(Self { by_block })
+
+        let mut tier = BTreeMap::new();
+        for (minimum, tag) in TIER_TAGS {
+            if !raw.contains_key(tag) {
+                continue;
+            }
+            let blocks =
+                resolve_tag(tag, &raw, &mut resolved).map_err(|reason| DataError::Malformed {
+                    report: "block_tags".to_owned(),
+                    reason,
+                })?;
+            for block in blocks {
+                let entry = tier.entry(block).or_insert(minimum);
+                if minimum > *entry {
+                    *entry = minimum;
+                }
+            }
+        }
+        Ok(Self { by_block, tier })
     }
 
     /// The tool `block_name` wants, if the tags name one.
     pub fn tool(&self, block_name: &str) -> Option<ToolTag> {
         self.by_block.get(block_name).copied()
+    }
+
+    /// The minimum tier `block_name` needs, if the tags name one.
+    pub fn min_tier(&self, block_name: &str) -> Option<Tier> {
+        self.tier.get(block_name).copied()
     }
 
     /// Whether the report describes no block.
@@ -207,7 +260,8 @@ mod tests {
       "tags": {
         "minecraft:logs": { "values": ["minecraft:oak_log", "minecraft:birch_log"] },
         "minecraft:mineable/axe": { "values": ["#minecraft:logs", "minecraft:crafting_table"] },
-        "minecraft:mineable/pickaxe": { "values": ["minecraft:stone"] },
+        "minecraft:mineable/pickaxe": { "values": ["minecraft:stone", "minecraft:obsidian"] },
+        "minecraft:needs_diamond_tool": { "values": ["minecraft:obsidian"] },
         "minecraft:mineable/shovel": { "values": ["minecraft:dirt", {"id": "#minecraft:missing", "required": false}] }
       }
     }"##;
@@ -232,6 +286,15 @@ mod tests {
         assert_eq!(tools.tool("minecraft:dirt"), Some(ToolTag::Shovel));
         // A block in no mineable tag: null, not a guessed tool.
         assert_eq!(tools.tool("minecraft:diamond"), None);
+    }
+
+    /// The minimum tier comes from the `needs_*_tool` tags (Шаг 64.0).
+    #[test]
+    fn the_minimum_tier_comes_from_the_needs_tags() {
+        let tools = fixture();
+        assert_eq!(tools.tool("minecraft:obsidian"), Some(ToolTag::Pickaxe));
+        assert_eq!(tools.min_tier("minecraft:obsidian"), Some(Tier::Diamond));
+        assert_eq!(tools.min_tier("minecraft:stone"), None);
     }
 
     /// An optional reference to a missing tag is skipped, not fatal.

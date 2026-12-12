@@ -2895,6 +2895,13 @@ function Write-DevGeometryFile {
 		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
 		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
+	if ($Scenarios -contains 's58') {
+		# Шаг 64d: the lava column and the void drop.
+		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's58-*.json' | Select-Object -First 1
+		if (-not $scenarioFile) { throw 'no s58 scenario file to build the geometry from' }
+		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
+		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
+	}
 	if ($lines.Count -eq 0) { throw 'no dev geometry for the selected scenarios' }
 	$lines | Set-Content -LiteralPath $Path -Encoding utf8
 	Write-Host ("  [info] dev geometry: {0} commands written to {1}" -f $lines.Count, $Path)
@@ -7458,6 +7465,169 @@ function Invoke-S59fall {
 }
 # S63wear (step 63c): does a tool wear in creative and on an instant block?
 # Vanilla-only trace collection.
+# S64dmg (step 64a): player damage from lava, fire, cactus, suffocation, void
+# and a PvP hit. Vanilla-only trace collection.
+function Invoke-S64dmg {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Info $Result 'S64dmg: vanilla-only data collection' 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$portB = [int]$Cfg.controlPortB
+	$nickA = [string]$Cfg.playerA
+	$nickB = [string]$Cfg.playerB
+	$base = [int]$Cfg.baseY
+	$x = [int]$Cfg.columnX
+	$z = [int]$Cfg.columnZ
+	$settle = [int]$Cfg.settleMs
+	$inv = [Globalization.CultureInfo]::InvariantCulture
+
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	$null = Start-Client $nickB $portB (Get-Date)
+	$trace = Get-FreshTrace $watermark
+	if (-not $trace) { Add-Check $Result 'S64dmg: the client trace is available' $false 'no trace file'; return }
+	$fl = @($Cfg.forceload)
+	Invoke-VanillaConsole ("forceload add {0} {1} {2} {3}" -f $fl[0], $fl[1], $fl[2], $fl[3]) | Out-Null
+	foreach ($cmd in @($Cfg.platform)) { Invoke-VanillaConsole $cmd | Out-Null }
+	Set-VanillaGamerule 'spawn_mobs' 'false'
+	Set-VanillaGamerule 'random_tick_speed' '0'
+	Set-VanillaGamerule 'keep_inventory' 'true'
+	Set-VanillaGamerule 'natural_health_regeneration' 'false'
+	Invoke-VanillaConsole 'difficulty normal' | Out-Null
+	Start-Sleep -Milliseconds 1000
+
+	function Vitals([string]$Tag) { (Invoke-TestCmd $portA (New-VitalsCmd $Tag)).result }
+	function VitalsB([string]$Tag) { (Invoke-TestCmd $portB (New-VitalsCmd $Tag)).result }
+
+	function Reset-A {
+		Invoke-VanillaConsole ("effect clear {0}" -f $nickA) | Out-Null
+		$v = Vitals 's64dmg-check'
+		if ([bool]$v.dead) {
+			$null = Invoke-TestCmd $portA (New-RespawnCmd 's64dmg-respawn')
+			Start-Sleep -Seconds 2
+		}
+		Invoke-VanillaConsole ([string]::Format($inv, "tp {0} {1} {2} {3} 0 0", $nickA, ($x + 0.5), ($base + 1.0), ($z + 0.5))) | Out-Null
+		Invoke-VanillaConsole ("effect give {0} minecraft:instant_health 1 10" -f $nickA) | Out-Null
+		Start-Sleep -Milliseconds 600
+	}
+
+	$cases = New-Object System.Collections.ArrayList
+	function RunCase {
+		param([string]$Name, [int]$LineBefore)
+		$series = New-Object System.Collections.ArrayList
+		$dead = $false
+		$min = 20.0
+		$deathPoll = -1
+		for ($i = 0; $i -lt 24; $i++) {
+			Start-Sleep -Milliseconds 250
+			$v = Vitals ("s64dmg-$Name-$i")
+			$health = [double]$v.health
+			if ($health -lt $min) { $min = $health }
+			$series.Add([PSCustomObject]@{ poll = $i; health = $health }) | Out-Null
+			if ([bool]$v.dead) { $dead = $true; $deathPoll = $i; break }
+		}
+		$cases.Add([PSCustomObject]@{
+				case = $Name; dead = $dead; minHealth = $min; deathPoll = $deathPoll
+				polls = @($series)
+			}) | Out-Null
+	}
+
+	$lava = [string]::Format($inv, "setblock {0} {1} {2} minecraft:lava", $x, ($base + 1), $z)
+	$lava2 = [string]::Format($inv, "setblock {0} {1} {2} minecraft:lava", $x, ($base + 2), $z)
+	$fire = [string]::Format($inv, "setblock {0} {1} {2} minecraft:fire", $x, ($base + 1), $z)
+	$cactus = [string]::Format($inv, "setblock {0} {1} {2} minecraft:cactus", ($x + 1), ($base + 1), $z)
+	$stoneHead = [string]::Format($inv, "setblock {0} {1} {2} minecraft:stone", $x, ($base + 2), $z)
+	$air = [string]::Format($inv, "fill {0} {1} {2} {3} {4} {5} minecraft:air", ($x - 2), ($base + 1), ($z - 2), ($x + 2), ($base + 4), ($z + 2))
+
+	# 1. Lava.
+	Reset-A
+	Invoke-VanillaConsole $air | Out-Null
+	Invoke-VanillaConsole $lava | Out-Null
+	Invoke-VanillaConsole $lava2 | Out-Null
+	Invoke-VanillaConsole ([string]::Format($inv, "tp {0} {1} {2} {3} 0 0", $nickA, ($x + 0.5), ($base + 1.0), ($z + 0.5))) | Out-Null
+	Start-Sleep -Milliseconds 400
+	RunCase 'lava' 0
+
+	# 2. Fire.
+	Reset-A
+	Invoke-VanillaConsole $air | Out-Null
+	Invoke-VanillaConsole $fire | Out-Null
+	Invoke-VanillaConsole ([string]::Format($inv, "tp {0} {1} {2} {3} 0 0", $nickA, ($x + 0.5), ($base + 1.0), ($z + 0.5))) | Out-Null
+	Start-Sleep -Milliseconds 400
+	RunCase 'fire' 0
+
+	# 3. Cactus (A stands against the block at x+1).
+	Reset-A
+	Invoke-VanillaConsole $air | Out-Null
+	Invoke-VanillaConsole $cactus | Out-Null
+	Invoke-VanillaConsole ([string]::Format($inv, "tp {0} {1} {2} {3} 0 0", $nickA, ($x + 0.8), ($base + 1.0), ($z + 0.5))) | Out-Null
+	Start-Sleep -Milliseconds 400
+	RunCase 'cactus' 0
+
+	# 4. Suffocation (a stone block in the head cell).
+	Reset-A
+	Invoke-VanillaConsole $air | Out-Null
+	Invoke-VanillaConsole $stoneHead | Out-Null
+	Invoke-VanillaConsole ([string]::Format($inv, "tp {0} {1} {2} {3} 0 0", $nickA, ($x + 0.5), ($base + 1.0), ($z + 0.5))) | Out-Null
+	Start-Sleep -Milliseconds 400
+	RunCase 'suffocation' 0
+
+	# 5. Void (below the world).
+	Reset-A
+	Invoke-VanillaConsole $air | Out-Null
+	Invoke-VanillaConsole ([string]::Format($inv, "tp {0} {1} {2} {3} 0 0", $nickA, ($x + 0.5), -80.0, ($z + 0.5))) | Out-Null
+	Start-Sleep -Milliseconds 400
+	RunCase 'void' 0
+
+	# 6. PvP: A taps attack on B; record B's health series and the wire.
+	Invoke-VanillaConsole $air | Out-Null
+	Invoke-VanillaConsole ("effect give {0} minecraft:instant_health 1 10" -f $nickB) | Out-Null
+	Invoke-VanillaConsole ([string]::Format($inv, "tp {0} {1} {2} {3} 0 0", $nickA, ($x + 0.5), ($base + 1.0), ($z - 1.5))) | Out-Null
+	Invoke-VanillaConsole ([string]::Format($inv, "tp {0} {1} {2} {3} 0 0", $nickB, ($x + 0.5), ($base + 1.0), ($z + 0.5))) | Out-Null
+	Start-Sleep -Milliseconds 800
+	$bBefore = VitalsB 's64dmg-pvp-b0'
+	Invoke-VanillaConsole ([string]::Format($inv, "tp {0} {1} {2} {3} 0 0", $nickA, ($x + 0.5), ($base + 1.0), ($z - 1.5))) | Out-Null
+	Start-Sleep -Milliseconds 300
+	$null = Invoke-TestCmd $portA (New-KeyCmd 's64dmg-pvp-tap' 'attack' 'tap' 150)
+	$bAfter = $null
+	for ($i = 0; $i -lt 12; $i++) {
+		Start-Sleep -Milliseconds 250
+		$bAfter = VitalsB ("s64dmg-pvp-b{0}" -f ($i + 1))
+		if ([double]$bAfter.health -lt [double]$bBefore.health) { break }
+	}
+	$pvp = [PSCustomObject]@{
+		before = [double]$bBefore.health
+		after = if ($bAfter) { [double]$bAfter.health } else { [double]$bBefore.health }
+	}
+
+	$wireNames = @('minecraft:set_health', 'minecraft:set_entity_data', 'minecraft:set_entity_motion',
+		'minecraft:entity_event', 'minecraft:sound', 'minecraft:system_chat', 'minecraft:remove_entities',
+		'minecraft:respawn', 'minecraft:player_combat', 'minecraft:damage_event')
+	$wire = @(Get-S40WireRows $trace.FullName $wireNames)
+
+	$lavaCase = @($cases | Where-Object { $_.case -eq 'lava' })[0]
+	$fireCase = @($cases | Where-Object { $_.case -eq 'fire' })[0]
+	Add-Info $Result 'S64dmg: lava result' ("dead={0} min={1} poll={2}" -f $lavaCase.dead, $lavaCase.minHealth, $lavaCase.deathPoll)
+	Add-Info $Result 'S64dmg: fire result' ("dead={0} min={1} poll={2}" -f $fireCase.dead, $fireCase.minHealth, $fireCase.deathPoll)
+	Add-Info $Result 'S64dmg: pvp health' ("{0} -> {1}" -f $pvp.before, $pvp.after)
+
+	$document = [PSCustomObject]@{
+		generated = (Get-Date).ToString('o')
+		scenario  = 's64dmg'
+		source    = $trace.Name
+		stand     = [PSCustomObject]@{ player = $nickA; base = $base; x = $x; z = $z }
+		cases     = @($cases)
+		pvp       = $pvp
+		wire      = @($wire)
+	}
+	$path = Write-S40Artifact 's64dmg' $document
+	Add-Info $Result 'S64dmg artifact' $path
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's64dmg-off-a' 'disconnect')
+	$null = Invoke-TestCmd $portB (New-SessionCmd 's64dmg-off-b' 'disconnect')
+	Start-Sleep -Seconds 3
+}
 function Invoke-S63wear {
 	param($Cfg, $Result)
 	if (-not $isVanilla) {
@@ -9830,6 +10000,97 @@ function Invoke-S51drop {
 # respawn returns A alive and the stone is picked up again (debt 55d).
 # S57 (step 60a/b/d/e): non-lethal fall (set_health only), death message,
 # respawn without /tp and the re-sent chunk window.
+# S58 (step 64b/64d): lava and void damage, death keys. Ours-only.
+function Invoke-S58 {
+	param($Cfg, $Result)
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$x = [int]$Cfg.standX
+	$z = [int]$Cfg.standZ
+	$inv = [Globalization.CultureInfo]::InvariantCulture
+
+	if ($isVanilla) {
+		Add-Info $Result 'S58: ours-only' 'run with -Target ours (player damage is our mechanic)'
+		return
+	}
+	if (-not $OursDevGeometry) {
+		Add-Check $Result 'S58 needs the geometry file' $false 'pass -OursDevGeometry'
+		return
+	}
+
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	Start-Sleep -Milliseconds $settle
+
+	function Wait-Dead([string]$Tag) {
+		$v = $null
+		for ($i = 0; $i -lt 32; $i++) {
+			Start-Sleep -Milliseconds 250
+			$v = (Invoke-TestCmd $portA (New-VitalsCmd ("{0}-{1}" -f $Tag, $i))).result
+			if ([bool]$v.dead) { break }
+		}
+		return $v
+	}
+
+	# 1. Lava: feet in the lava column.
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's58-lava-tp' `
+			([string]::Format($inv, 'tp {0} {1} {2}', ($x + 0.5), 201.25, ($z + 0.5))))
+	$lavaDead = Wait-Dead 's58-lava'
+	Add-Check $Result 'S58: lava kills the player' `
+		([bool]$lavaDead.dead -and [double]$lavaDead.health -le 0) `
+		("health={0} dead={1}" -f $lavaDead.health, $lavaDead.dead)
+
+	$null = Invoke-TestCmd $portA (New-RespawnCmd 's58-respawn')
+	Start-Sleep -Seconds 2
+	$alive = (Invoke-TestCmd $portA (New-VitalsCmd 's58-alive')).result
+	Add-Check $Result 'S58: respawn returns a living player at full health' `
+		(-not [bool]$alive.dead -and [double]$alive.health -eq 20.0) `
+		("dead={0} health={1}" -f $alive.dead, $alive.health)
+
+	# 2. Void: below the world.
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's58-void-tp' `
+			([string]::Format($inv, 'tp {0} {1} {2}', ($x + 0.5), -80.0, ($z + 0.5))))
+	$voidDead = Wait-Dead 's58-void'
+	Add-Check $Result 'S58: the void kills the player' `
+		([bool]$voidDead.dead -and [double]$voidDead.health -le 0) `
+		("health={0} dead={1}" -f $voidDead.health, $voidDead.dead)
+
+	Start-Sleep -Seconds 2
+	$files = @(Get-NewTraceFiles $traceDir $watermark)
+	$aTrace = Select-TraceByPattern $files 'minecraft:set_health'
+	$lavaKey = $false
+	$voidKey = $false
+	$deathEvents = 0
+	$healthZero = 0
+	if ($null -ne $aTrace) {
+		$rows = @(Select-String -LiteralPath $aTrace.FullName `
+				-Pattern 'minecraft:set_health|minecraft:entity_event|minecraft:system_chat' |
+				ForEach-Object { $_.Line | ConvertFrom-Json } |
+				Where-Object { $_.dir -eq 'clientbound' })
+		foreach ($row in $rows) {
+			$p = ConvertFrom-TraceB64 $row.b64
+			if ($row.name -eq 'minecraft:entity_event' -and $p.Length -ge 5 -and $p[4] -eq 3) { $deathEvents++; continue }
+			if ($row.name -eq 'minecraft:set_health' -and $p.Length -ge 4) {
+				$bytes = [byte[]]@($p[3], $p[2], $p[1], $p[0])
+				if ([BitConverter]::ToSingle($bytes, 0) -le 0.0) { $healthZero++ }
+				continue
+			}
+			if ($row.name -eq 'minecraft:system_chat') {
+				$text = -join ($p | ForEach-Object { if ($_ -ge 32 -and $_ -lt 127) { [char]$_ } else { '.' } })
+				if ($text -match 'death\.attack\.lava') { $lavaKey = $true }
+				if ($text -match 'death\.attack\.outOfWorld') { $voidKey = $true }
+			}
+		}
+	}
+	Add-Check $Result 'S58: the lava death message key is on the wire' $lavaKey 'death.attack.lava'
+	Add-Check $Result 'S58: the void death message key is on the wire' $voidKey 'death.attack.outOfWorld'
+	Add-Check $Result 'S58: both deaths send health 0 and entity_event 3' ($healthZero -ge 2 -and $deathEvents -ge 2) `
+		("health0={0} deathEvents={1}" -f $healthZero, $deathEvents)
+
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's58-off' 'disconnect')
+	Start-Sleep -Seconds 2
+}
 function Invoke-S57 {
 	param($Cfg, $Result)
 	$portA = [int]$Cfg.controlPortA
@@ -11463,10 +11724,10 @@ try {
 	# Step 30a: S17 needs its setblock/fill fixture too; without it our run
 	# stops at the "fixture blocks reached our store" check and reports a
 	# harness error instead of a placement result (seen in step30-live-r2).
-	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53') -or ($Scenarios -contains 's54') -or ($Scenarios -contains 's55') -or ($Scenarios -contains 's56') -or ($Scenarios -contains 's57'))) {
+	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53') -or ($Scenarios -contains 's54') -or ($Scenarios -contains 's55') -or ($Scenarios -contains 's56') -or ($Scenarios -contains 's57') -or ($Scenarios -contains 's58'))) {
 		$OursDevGeometry = Join-Path $RunDir ("{0}-dev-geometry.txt" -f ($Scenarios -join '-'))
 	}
-	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53') -or ($Scenarios -contains 's54') -or ($Scenarios -contains 's55') -or ($Scenarios -contains 's56') -or ($Scenarios -contains 's57'))) {
+	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53') -or ($Scenarios -contains 's54') -or ($Scenarios -contains 's55') -or ($Scenarios -contains 's56') -or ($Scenarios -contains 's57') -or ($Scenarios -contains 's58'))) {
 		Write-DevGeometryFile $OursDevGeometry
 	}
 	# Step 27b: fail fast on stale binaries, then fill a missing golden baseline
@@ -11687,6 +11948,7 @@ try {
 			's33' { Invoke-S33 $cfg $result }
 			's59fall' { Invoke-S59fall $cfg $result }
 			's63wear' { Invoke-S63wear $cfg $result }
+			's64dmg' { Invoke-S64dmg $cfg $result }
 			's34' { Invoke-S34 $cfg $result }
 			's35' { Invoke-S35 $cfg $result }
 			's36' { Invoke-S36 $cfg $result }
@@ -11723,6 +11985,7 @@ try {
 			's55' { Invoke-S55 $cfg $result }
 			's56' { Invoke-S56 $cfg $result }
 			's57' { Invoke-S57 $cfg $result }
+			's58' { Invoke-S58 $cfg $result }
 
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}

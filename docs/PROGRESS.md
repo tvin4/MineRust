@@ -3,7 +3,7 @@
 Полный план: `ARCHITECTURE.md` (раздел 8 — этапы M0–M10).
 Правила для агента: `AGENTS.md`.
 
-**Текущий этап: Шаг 63 (13.12.2026) — долги 58: теги инструментов, хотбар, креатив-неизнос.**
+**Текущий этап: Шаг 64 (13.12.2026) — тир инструмента + урон от окружения (S5).**
 
 ## Архив (шаги 1–36)
 
@@ -1118,5 +1118,31 @@ README; dry-run проверен.
 survival камень 5→6, creative 5→5, instant (`short_grass`) 5→5. `unverified`
 снят, SOURCE `s63wear` в `block_action::wear`. STEP40 7.17.
 
-**Gate 63:** `-Smoke` (см. ниже); L0 зелёный; fmt/clippy/test/timing 0.
-`repo __REPO__ МБ, data __DATA__ МБ, free __FREE__ ГБ`.
+**Gate 63:** `-Smoke` PASS=15 FAIL=0 (300 с); L0 зелёный; fmt/clippy/test/timing 0.
+`repo 4 398 МБ, data 19 768 МБ, free 158.3 ГБ`.
+
+## Шаг 64: тир инструмента + урон от окружения (13.12.2026)
+
+**64.0 — тир (сделано).** `BlockTools` читает `needs_stone/iron/diamond_tool`
+(77/12/5) → `min_tier`; `data::Tier` (Wood=0..Netherite=4; золото=дерево).
+`mining(held, required, min_tier)`: правильный инструмент при совпадении вида и
+тира (иначе скорость 1). Тесты: obsidian (дерево не берёт, алмаз берёт),
+iron_ore.
+
+**64a — данные (частично, `s64dmg`; STEP40 7.19).** Лава 4/0.5 с
+(`death.attack.lava`), огонь ≈1/0.5 с (`death.attack.inFire`), пустота
+4/0.5 с (`death.attack.outOfWorld`). **Заблокировано:** кактус/удушение
+(фикстуры не сработали), PvP (урон 20→20).
+
+**64b — окружение (сделано: лава/огонь/пустота).** `apply_environment_damage`
+(10-тик каденция); `Player.fire_ticks`/`hazard_due`/`reset_hazards`; ключ смерти
+из источника. Тесты каденции/капа/ключа; `respawn` чистит огонь. Кактус/
+удушение — нет записи.
+
+**64c — удар (заблокировано).** Нет данных PvP — пункт явно заблокирован.
+
+**64d — `s58` (сделано).** Лава (смерть ~2.5 с), респавн, пустота; ключи
+`death.attack.lava`/`death.attack.outOfWorld`. В `-Smoke`/`-Standard`/`-Tags`.
+
+**Gate 64:** `-Smoke` (s58,s56,s55) PASS=15 FAIL=0 SKIP=1 (289 с); L0 зелёный.
+`repo 4 414 МБ, data 20 118 МБ, free 158 ГБ`.

@@ -501,6 +501,65 @@ fn a_death_sends_the_death_message() {
     assert!(saw, "the death message is sent");
 }
 
+/// The hazard cadence is 10 ticks and the fire timer is capped at 300
+/// (Шаг 64b).
+#[test]
+fn the_hazard_cadence_and_fire_timer() {
+    let (mut scheduler, _receiver) = scheduler_with_player();
+    let player = scheduler
+        .region_mut(SINGLE_REGION)
+        .expect("the region")
+        .get_mut(1)
+        .expect("the player");
+    let mut due = 0;
+    for _ in 0..10 {
+        if player.hazard_due() {
+            due += 1;
+        }
+    }
+    assert_eq!(due, 1, "one application per ten ticks");
+    player.set_fire_ticks(500);
+    assert_eq!(player.fire_ticks(), 300, "lava's 15 s cap");
+    player.set_fire_ticks(-5);
+    assert_eq!(player.fire_ticks(), 0, "never negative");
+}
+
+/// A lava death names `death.attack.lava` (Шаг 64b).
+#[test]
+fn a_lava_death_names_the_lava_key() {
+    let (mut scheduler, mut receiver) = scheduler_with_player();
+    scheduler.damage_player_with(1, 30.0, "death.attack.lava");
+    let mut saw = false;
+    while let Ok(message) = receiver.try_recv() {
+        if let super::ServerMessage::SystemChat(line) = message {
+            if format!("{:?}", line.component).contains("death.attack.lava") {
+                saw = true;
+            }
+        }
+    }
+    assert!(saw, "the death message carries the lava key");
+}
+
+/// `respawn` clears the fire timer, so a lava death does not keep burning the
+/// fresh player (Шаг 64b).
+#[test]
+fn respawn_clears_the_fire_timer() {
+    let (mut scheduler, _receiver) = scheduler_with_player();
+    scheduler
+        .region_mut(SINGLE_REGION)
+        .expect("the region")
+        .get_mut(1)
+        .expect("the player")
+        .set_fire_ticks(200);
+    scheduler.damage_player(1, 30.0);
+    scheduler.respawn(1);
+    assert_eq!(
+        scheduler.player(1).expect("the player").fire_ticks(),
+        0,
+        "the fire timer is cleared on respawn"
+    );
+}
+
 /// `respawn` reports the configured hashed seed and asks for the chunk window
 /// to be re-sent (Шаги 60a/60c).
 #[test]

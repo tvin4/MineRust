@@ -2381,20 +2381,17 @@ impl SystemChat {
         }
     }
 
-    /// The death line (Шаг 60b): the `death.attack.generic` translation with
-    /// the player's name component as its argument, no colour.
+    /// The death line (Шаг 60b, key from Шаг 64b): the `key` translation with the
+    /// player's name component as its argument, no colour.
     ///
-    /// SOURCE: s33/s59fall `/damage 100` `system_chat`: `with` (one name
-    /// component: click suggest `/tell <name> `, hover show_entity, insertion
-    /// and text = name) and `translate` = `death.attack.generic`. The compound
-    /// key order is our sorted map's (NBT does not define one; the trace has
-    /// `with` first).
-    pub fn death(name: &str, uuid: Uuid) -> Self {
+    /// SOURCE: s33/s59fall `/damage 100` `system_chat` (`death.attack.generic`);
+    /// s64dmg lava/fire/void deaths carry `death.attack.lava`,
+    /// `death.attack.inFire`, `death.attack.outOfWorld`. The compound key order
+    /// is our sorted map's (NBT does not define one; the trace has `with`
+    /// first).
+    pub fn death(name: &str, uuid: Uuid, key: &str) -> Self {
         let mut root = BTreeMap::new();
-        root.insert(
-            "translate".to_owned(),
-            NbtTag::String("death.attack.generic".to_owned()),
-        );
+        root.insert("translate".to_owned(), NbtTag::String(key.to_owned()));
         root.insert(
             "with".to_owned(),
             NbtTag::List(vec![PlayerChat::name_component(name, uuid)]),
@@ -4039,7 +4036,7 @@ mod chat_tests {
     #[test]
     fn system_chat_death_carries_the_generic_translation_and_the_name() {
         let id = crate::packets::test_support::uuid("00000000000000000000000000000001");
-        let line = SystemChat::death("FallA", id);
+        let line = SystemChat::death("FallA", id, "death.attack.generic");
         let raw = line.encode_payload().expect("encodable");
         let text = String::from_utf8_lossy(&raw);
         assert!(text.contains("death.attack.generic"), "translate key");

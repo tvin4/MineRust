@@ -37,7 +37,7 @@ mod registry_ids_tests;
 #[cfg(test)]
 mod tests;
 
-pub use block_tools::{BlockTools, ToolTag};
+pub use block_tools::{BlockTools, Tier, ToolTag};
 pub use blocks::{BlockStates, Properties};
 pub use collision::CollisionShapes;
 pub use error::DataError;

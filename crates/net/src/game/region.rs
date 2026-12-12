@@ -200,6 +200,12 @@ pub struct Player {
     pending_fall_damage: Option<f32>,
     /// Where the player last died (Шаг 59c); the respawn packet reports it.
     death_position: Option<protocol::Position>,
+    /// Ticks of fire left on the player (Шаг 64b); lava sets it, it counts down
+    /// every tick and keeps dealing fire damage while positive.
+    fire_ticks: i32,
+    /// Ticks since the last hazard damage application (Шаг 64b); lava/fire/void
+    /// damage lands on a 10-tick cadence.
+    hazard_ticks: u32,
     /// Chunk the client's chunk-cache centre is at (M4.4 B): the join spawn
     /// chunk first, then the chunk of the newest applied move or `/tp`. The
     /// tick derives a [`StreamChunks`] event whenever this changes, and
@@ -302,6 +308,8 @@ impl Player {
             fall_distance: 0.0,
             pending_fall_damage: None,
             death_position: None,
+            fire_ticks: 0,
+            hazard_ticks: 0,
             window_center,
             visible: BTreeMap::new(),
             visible_items: BTreeSet::new(),
@@ -394,6 +402,30 @@ impl Player {
     /// The last death position, if any (Шаг 59c).
     pub fn death_position(&self) -> Option<protocol::Position> {
         self.death_position
+    }
+
+    /// Ticks of fire left on the player (Шаг 64b).
+    pub fn fire_ticks(&self) -> i32 {
+        self.fire_ticks
+    }
+
+    /// Sets the fire timer, capped at vanilla's 15 s (300 ticks) (Шаг 64b).
+    pub fn set_fire_ticks(&mut self, ticks: i32) {
+        self.fire_ticks = ticks.clamp(0, 300);
+    }
+
+    /// Counts this tick and returns whether the 10-tick hazard cadence is due
+    /// (Шаг 64b).
+    pub fn hazard_due(&mut self) -> bool {
+        self.hazard_ticks = self.hazard_ticks.wrapping_add(1);
+        self.hazard_ticks.is_multiple_of(10)
+    }
+
+    /// Clears the fire timer and the hazard cadence (Шаг 64b): called on
+    /// respawn, so a death by lava does not keep burning the fresh player.
+    pub fn reset_hazards(&mut self) {
+        self.fire_ticks = 0;
+        self.hazard_ticks = 0;
     }
 
     /// Game mode of this player (M4.5 Шаг 7.3).

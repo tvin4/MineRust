@@ -1,0 +1,19 @@
+{
+  "id": "s64dmg",
+  "title": "S64 player damage: lava, fire, cactus, suffocation, void and a PvP hit",
+  "playerA": "DmgA",
+  "playerB": "DmgB",
+  "controlPortA": 25571,
+  "controlPortB": 25572,
+  "settleMs": 700,
+  "baseY": 200,
+  "columnX": 100,
+  "columnZ": -50,
+  "forceload": [80, -50, 130, -10],
+  "platform": [
+    "fill 88 199 -60 112 199 -40 minecraft:bedrock",
+    "fill 88 200 -60 112 200 -40 minecraft:stone",
+    "fill 88 201 -60 112 205 -40 minecraft:air"
+  ],
+  "notes": "Vanilla trace collection (step 64a). keep_inventory=true, natural_health_regeneration=false, spawn_mobs=false, random_tick_speed=0, difficulty normal. For each damage kind the console builds the hazard, teleports A (or A and B for the PvP hit) and the client `vitals` is polled every 250 ms until death or a 6 s cap; the wire rows (set_health, set_entity_data, set_entity_motion, entity_event, sound, system_chat, remove_entities, respawn) are recorded. Cases: lava (A in a lava cell), fire (A on a fire block), cactus (A against a cactus), suffocation (a stone block in A's head cell), void (A at y=-80), pvp (A taps attack on B; B's health and the set_entity_motion/sound rows). s64dmg-samples.json carries each case's health series, death tick, death message and the wire rows."
+}
