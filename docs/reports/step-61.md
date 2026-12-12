@@ -106,4 +106,5 @@ no-op сразу после того прогона: `cargo build --release -p s
 ## Коммиты
 
 - `a5ceae7` — backlog + prompts шага 61 (первый коммит).
-- (итоговый) — 61.0/61a–61d/61f, отчёт.
+- `0073c4d` — 61.0/61a–61d/61f: шаблон на чтение/robocopy, `/tick`,
+  golden drift, `CARGO_BUILD_JOBS`, WORKFLOW/HANDOFF, PROGRESS/BACKLOG, отчёт.
