@@ -33,6 +33,13 @@ if ($Standard) {
 }
 if (-not $env:MINERUST_DATA) { $env:MINERUST_DATA = 'E:\MineRust-data' }
 
+# Шаг 61b: leave the two foreground services (clients, the OS) some room. A
+# full-core cargo build starves the paced timing tests and the live clients.
+if (-not $env:CARGO_BUILD_JOBS) {
+	$env:CARGO_BUILD_JOBS = [string]([Math]::Max(1, [Environment]::ProcessorCount - 2))
+}
+Write-Host ("cargo jobs: {0} of {1} cores" -f $env:CARGO_BUILD_JOBS, [Environment]::ProcessorCount)
+
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = 'E:\projects\MineRust'

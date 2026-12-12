@@ -147,6 +147,42 @@ function Get-GoldenKey {
 	}
 }
 
+# Names the component that changed against the newest existing baseline of the
+# scenario (Шаг 61f). Returns '' when there is no earlier baseline or nothing
+# differs. A golden key must not change without a visible reason.
+function Get-GoldenKeyDrift {
+	param([string]$GoldenDir, [string]$ScenarioId, $KeyParts)
+	$root = Join-Path $GoldenDir $ScenarioId
+	if (-not (Test-Path -LiteralPath $root)) { return '' }
+	$meta = @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue |
+		ForEach-Object { Join-Path $_.FullName 'meta.json' } |
+		Where-Object { Test-Path -LiteralPath $_ } |
+		ForEach-Object {
+			[PSCustomObject]@{
+				time = (Get-Item -LiteralPath $_).LastWriteTime
+				meta = (Get-Content -LiteralPath $_ -Raw | ConvertFrom-Json)
+			}
+		} |
+		Sort-Object -Property time -Descending)
+	if ($meta.Count -eq 0) { return '' }
+	$previous = $meta[0].meta
+	$changed = New-Object System.Collections.ArrayList
+	if ([string]$previous.scenarioSha256 -ne [string]$KeyParts.scenario) {
+		$changed.Add('scenario (JSON/parameters)') | Out-Null
+	}
+	if ([string]$previous.serverJarSha256 -ne [string]$KeyParts.jar) {
+		$changed.Add('server.jar (game version)') | Out-Null
+	}
+	if ([string]$previous.levelDatSha256 -ne [string]$KeyParts.level) {
+		$changed.Add('level.dat (world template/seed)') | Out-Null
+	}
+	if ([string]$previous.profileSha256 -ne [string]$KeyParts.profile) {
+		$changed.Add('server.properties/game_rules (profile)') | Out-Null
+	}
+	if ($changed.Count -eq 0) { return '' }
+	return ('key changed: ' + ($changed -join ', '))
+}
+
 # Directory of one baseline: <GoldenDir>\<ScenarioId>\<Key>.
 function Get-GoldenPath {
 	param([string]$GoldenDir, [string]$ScenarioId, [string]$Key)

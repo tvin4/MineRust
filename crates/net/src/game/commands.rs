@@ -187,6 +187,26 @@ pub(crate) fn tree(op_level: i32) -> CommandTree {
             CommandNode::argument("message", ArgumentParser::Message).executable(),
         );
         nodes[say as usize].children.push(message);
+
+        // /tick query | freeze | unfreeze | step <n> (Шаг 61d).
+        //
+        // The exact vanilla reply strings are not in a captured trace (the
+        // server was driven through RCON, not the client tree), so the texts
+        // below are `unverified`; the behaviour (freeze, N ticks, query) is
+        // ours and covered by the scheduler tests.
+        let tick = push(&mut nodes, CommandNode::literal("tick"));
+        root_children.push(tick);
+        let tick_query = push(&mut nodes, CommandNode::literal("query").executable());
+        let tick_freeze = push(&mut nodes, CommandNode::literal("freeze").executable());
+        let tick_unfreeze = push(&mut nodes, CommandNode::literal("unfreeze").executable());
+        let tick_step = push(
+            &mut nodes,
+            CommandNode::argument("time", ArgumentParser::String(StringKind::SingleWord))
+                .executable(),
+        );
+        nodes[tick as usize]
+            .children
+            .extend([tick_query, tick_freeze, tick_unfreeze, tick_step]);
     }
 
     nodes[0].children = root_children;
@@ -421,6 +441,7 @@ pub fn apply(scheduler: &mut Scheduler, tick: u64, id: PlayerId, text: &str) {
         }
         "time" if level >= OP_LEVEL => time(scheduler, id, text, &args, tick),
         "say" if level >= OP_LEVEL => say(scheduler, id, &args),
+        "tick" if level >= OP_LEVEL => tick_command(scheduler, id, text, &args),
         "give" if level >= OP_LEVEL => give(scheduler, id, &actor, &args),
         // Vanilla hides commands above the player's level from the tree and
         // answers them exactly like a misspelt command (S21 non-op, `/op` at
@@ -824,6 +845,66 @@ fn say(scheduler: &mut Scheduler, id: PlayerId, args: &[&str]) {
     super::chat::broadcast(scheduler, id, &message);
 }
 
+/// `/tick query|freeze|unfreeze|step <n>` (Шаг 61d).
+///
+/// The behaviour is the server's own test control; the reply strings are
+/// `unverified` (the vanilla `/tick` was driven through RCON, not a captured
+/// client command tree), so they are plain text, not translation keys.
+fn tick_command(scheduler: &mut Scheduler, id: PlayerId, text: &str, args: &[&str]) {
+    let Some(sub) = args.first().map(|value| value.to_ascii_lowercase()) else {
+        reply(scheduler, id, context(text));
+        return;
+    };
+    match sub.as_str() {
+        "query" => {
+            let message = if scheduler.is_frozen() {
+                let queued = scheduler.step_budget();
+                if queued > 0 {
+                    format!("The game is frozen ({queued} tick(s) queued)")
+                } else {
+                    "The game is frozen".to_owned()
+                }
+            } else {
+                "The game is running normally".to_owned()
+            };
+            reply(scheduler, id, NbtTag::String(message));
+        }
+        "freeze" => {
+            scheduler.set_frozen(true);
+            reply(scheduler, id, NbtTag::String("Froze the game".to_owned()));
+        }
+        "unfreeze" => {
+            scheduler.set_frozen(false);
+            reply(scheduler, id, NbtTag::String("Unfroze the game".to_owned()));
+        }
+        "step" => {
+            let Some(ticks) = args
+                .get(1)
+                .and_then(|value| value.parse::<u32>().ok())
+                .filter(|n| *n > 0)
+            else {
+                reply(scheduler, id, context(text));
+                return;
+            };
+            if !scheduler.is_frozen() {
+                reply(
+                    scheduler,
+                    id,
+                    NbtTag::String("The game is not frozen".to_owned()),
+                );
+                return;
+            }
+            scheduler.step_ticks(ticks);
+            reply(
+                scheduler,
+                id,
+                NbtTag::String(format!("Stepped the game {ticks} time(s)")),
+            );
+        }
+        _ => reply(scheduler, id, context(text)),
+    }
+}
+
 /// `/give <target> <item>[<components>]` (Шаг 58c).
 ///
 /// Minimal form: one item (default namespace `minecraft:`) with an optional
@@ -1176,8 +1257,8 @@ mod tests {
         let tree = tree(2);
         assert_eq!(
             tree.nodes[0].children.len(),
-            6,
-            "help, gamemode, teleport, tp, time, say"
+            7,
+            "help, gamemode, teleport, tp, time, say, tick"
         );
         assert!(tree.nodes.len() > 10);
         tree.encode_payload().expect("encodable");
@@ -1828,5 +1909,29 @@ mod tests {
             }
         }
         assert!(saw, "the item slot is sent");
+    }
+    /// `/tick freeze|step|query|unfreeze` (Шаг 61d): the world pauses, a step
+    /// consumes exactly N ticks and then pauses again, and unfreeze runs.
+    #[test]
+    fn tick_freeze_step_and_unfreeze() {
+        let (mut scheduler, _receiver) = one_player("CmdA", 2);
+
+        apply(&mut scheduler, 1, 1, "tick freeze");
+        assert!(scheduler.is_frozen());
+        assert!(scheduler.tick_paused(), "a frozen world is idle");
+
+        apply(&mut scheduler, 2, 1, "tick step 3");
+        assert!(scheduler.is_frozen());
+        assert_eq!(scheduler.step_budget(), 3);
+        assert!(!scheduler.tick_paused(), "a queued step runs");
+        for _ in 0..3 {
+            scheduler.tick(1, std::time::Instant::now());
+        }
+        assert_eq!(scheduler.step_budget(), 0);
+        assert!(scheduler.tick_paused(), "the step budget is spent");
+
+        apply(&mut scheduler, 3, 1, "tick unfreeze");
+        assert!(!scheduler.is_frozen());
+        assert!(!scheduler.tick_paused());
     }
 }

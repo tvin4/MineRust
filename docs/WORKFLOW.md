@@ -26,6 +26,20 @@
 9. Полный отчёт по шагу пишем в `docs/reports/step-NN.md`; в чат — только
    digest ≤ 40 строк.
 
+## Порядок gate (Шаг 61b)
+
+- **Во время работы** (быстрый цикл): `cargo fmt` + `cargo clippy -p <крейты>` +
+  `cargo test -p <крейты>` — только затронутые крейты; полный workspace не гонять
+  на каждую правку.
+- **В конце пункта/шага**: полный `cargo fmt --all --check`,
+  `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test
+  --workspace`, тайминг-набор (`--test-threads=1 --ignored the_first_flush
+  the_thread_stops a_two_bot_smoke_paced a_final_flush_times_out`), затем
+  `run-all -Standard`; перед коммитом — зелёно.
+- CI GitHub — страховка, не замена локальному gate.
+- `CARGO_BUILD_JOBS` = ядра минус 2 (`run-all` ставит сам), чтобы сборка не
+  вытесняла живые клиенты и тайминг-тесты.
+
 ## Формат отчёта (digest ≤ 40 строк)
 
 - Таблица: пункт — статус (сделано / частично / заблокировано / не выполнялось

@@ -600,25 +600,31 @@ fn game_loop(
             &config,
         );
         let after_apply = Instant::now();
+        let paused = scheduler.tick_paused();
         let outcome = scheduler.tick(tick, deadline);
-        // Шаг 37b: the world clock advances every tick. Every 20 ticks the
-        // server resends `set_time` with no clock updates (9 bytes), exactly
-        // like vanilla; the join carries the two clocks.
-        config.clock.advance();
-        if tick.is_multiple_of(20) {
-            let snapshot = config.clock.snapshot();
-            let packet = protocol::SetTime {
-                game_time: snapshot.game_time,
-                clocks: Vec::new(),
-            };
-            let recipients: Vec<PlayerId> = scheduler.players().map(|player| player.id()).collect();
-            for recipient in recipients {
-                scheduler.deliver(recipient, ServerMessage::SetTime(packet.clone()));
+        if !paused {
+            // Шаг 37b: the world clock advances every tick. Every 20 ticks the
+            // server resends `set_time` with no clock updates (9 bytes), exactly
+            // like vanilla; the join carries the two clocks. A `/tick freeze`
+            // (Шаг 61d) pauses both the clock and this resend.
+            config.clock.advance();
+            if tick.is_multiple_of(20) {
+                let snapshot = config.clock.snapshot();
+                let packet = protocol::SetTime {
+                    game_time: snapshot.game_time,
+                    clocks: Vec::new(),
+                };
+                let recipients: Vec<PlayerId> =
+                    scheduler.players().map(|player| player.id()).collect();
+                for recipient in recipients {
+                    scheduler.deliver(recipient, ServerMessage::SetTime(packet.clone()));
+                }
             }
+            // The mining timer advances after the regions (Шаг 16a.3), so a
+            // player that crossed a region boundary is advanced in its new
+            // region.
+            dig::tick(&mut scheduler);
         }
-        // The mining timer advances after the regions (Шаг 16a.3), so a player
-        // that crossed a region boundary is advanced in its new region.
-        dig::tick(&mut scheduler);
         let after_sched = Instant::now();
         // Positions the tick applied (M4.2) are recorded after the queued
         // messages, so `seq` continues the per-tick counter that

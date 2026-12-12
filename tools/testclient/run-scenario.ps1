@@ -489,23 +489,27 @@ function Prepare-RunWorld {
 	if (-not (Test-Path -LiteralPath $templateWorldDir -PathType Container)) {
 		throw "world template does not exist: $templateWorldDir"
 	}
-	$script:activeWorldDir = if ($isVanilla) {
-		Join-Path $vanillaDir 'world'
-	} else {
-		Join-Path (Split-Path -Parent $templateWorldDir) 'world'
+	if (-not $isVanilla) {
+		# Шаг 61c: our server opens the template read-only and writes every
+		# change (chunks, players) to save_dir — open_playerdata/open_worldsave
+		# refuse a save_dir inside the world, so the per-run copy of the 61 MB
+		# template is not needed. The template also carries no run state.
+		$script:activeWorldDir = $templateWorldDir
+		return
 	}
+	$script:activeWorldDir = Join-Path $vanillaDir 'world'
 	if ([string]::Equals($script:activeWorldDir, $templateWorldDir, [StringComparison]::OrdinalIgnoreCase)) {
 		throw 'refusing to replace the source world template'
 	}
-	if (Test-Path -LiteralPath $script:activeWorldDir) {
-		$stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
-		$staleDir = "$($script:activeWorldDir).stale-$stamp"
-		if (Test-Path -LiteralPath $staleDir) { throw "stale world destination already exists: $staleDir" }
-		Rename-Item -LiteralPath $script:activeWorldDir -NewName (Split-Path -Leaf $staleDir)
+	# Шаг 61c: mirror the template over the previous vanilla world (robocopy
+	# copies changed files and deletes the run's extra ones), instead of
+	# renaming the old world away and copying all 61 MB again. Robocopy codes
+	# below 8 are success (0 = nothing to do); 8+ is a real error.
+	New-Item -ItemType Directory -Path $script:activeWorldDir -Force | Out-Null
+	& robocopy $templateWorldDir $script:activeWorldDir /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+	if ($LASTEXITCODE -ge 8) {
+		throw "robocopy mirror of the world template failed (code $LASTEXITCODE)"
 	}
-	Prune-StaleWorlds -ActiveWorldDir $script:activeWorldDir -Keep 2
-	New-Item -ItemType Directory -Path $script:activeWorldDir | Out-Null
-	Get-ChildItem -LiteralPath $templateWorldDir -Force | Copy-Item -Destination $script:activeWorldDir -Recurse -Force
 
 	$snapshot = Get-WorldSnapshot $script:activeWorldDir
 	$templatePlayerDataDir = Join-Path $templateWorldDir 'players\data'
@@ -9803,6 +9807,27 @@ function Invoke-S57 {
 	Add-Check $Result 'S57: the respawn re-sends the chunk window' ($chunksAfter -ge 1) `
 		("respawnSeq={0} chunksAfter={1}" -f $respawnSeq, $chunksAfter)
 
+	# /tick freeze|query|step|unfreeze (Шаг 61d): every subcommand answers.
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's57-tick-freeze' 'tick freeze')
+	Start-Sleep -Milliseconds 300
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's57-tick-query' 'tick query')
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's57-tick-step' 'tick step 5')
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's57-tick-unfreeze' 'tick unfreeze')
+	Start-Sleep -Milliseconds 600
+	$tickReplies = 0
+	if ($null -ne $aTrace) {
+		$tickRows = @(Select-String -LiteralPath $aTrace.FullName -Pattern 'minecraft:system_chat' |
+			ForEach-Object { $_.Line | ConvertFrom-Json } |
+			Where-Object { $_.dir -eq 'clientbound' })
+		foreach ($row in $tickRows) {
+			$p = ConvertFrom-TraceB64 $row.b64
+			$text = -join ($p | ForEach-Object { if ($_ -ge 32 -and $_ -lt 127) { [char]$_ } else { '.' } })
+			if ($text -match 'Froze the game|The game is frozen|Stepped the game|Unfroze the game') { $tickReplies++ }
+		}
+	}
+	Add-Check $Result 'S57: /tick freeze/query/step/unfreeze answer' ($tickReplies -ge 4) `
+		("replies={0}" -f $tickReplies)
+
 	$null = Invoke-TestCmd $portA (New-SessionCmd 's57-off' 'disconnect')
 	Start-Sleep -Seconds 2
 }
@@ -11300,7 +11325,17 @@ try {
 		foreach ($id in $Scenarios) {
 			if (-not (Test-GoldenCapable $id)) { continue }
 			$parts = Get-GoldenKeyForScenario $id
-			if ($RefreshGolden -or $null -eq (Read-Golden $GoldenDir $id $parts.key)) { $missingGolden += $id }
+			if ($RefreshGolden -or $null -eq (Read-Golden $GoldenDir $id $parts.key)) {
+				if (-not $RefreshGolden) {
+					# Шаг 61f: a miss must name what changed the key.
+					$drift = Get-GoldenKeyDrift -GoldenDir $GoldenDir -ScenarioId $id -KeyParts $parts
+					if ($drift) {
+						Write-Host ("  golden: {0} {1}" -f $id, $drift)
+						$script:s7Facts.Add(("golden {0}: {1}" -f $id, $drift)) | Out-Null
+					}
+				}
+				$missingGolden += $id
+			}
 		}
 		if ($RefreshGolden -or $missingGolden.Count -gt 0) {
 			$producerDir = Join-Path $RunDir ('golden-producer-' + (Get-Date -Format 'HHmmss'))

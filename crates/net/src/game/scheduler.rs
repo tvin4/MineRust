@@ -128,6 +128,10 @@ pub struct Scheduler {
     keep_inventory: bool,
     /// Hashed world seed the respawn packet reports (Шаг 60c).
     hashed_seed: i64,
+    /// `/tick freeze` (Шаг 61d): the world does not advance while set.
+    frozen: bool,
+    /// Ticks left to run while frozen (`/tick step N`).
+    step_budget: u32,
 }
 
 impl Scheduler {
@@ -187,6 +191,8 @@ impl Scheduler {
             registries: None,
             keep_inventory: false,
             hashed_seed: 0,
+            frozen: false,
+            step_budget: 0,
         }
     }
 
@@ -424,6 +430,15 @@ impl Scheduler {
     /// the Шаг 3.5 benchmark can time the visibility pass apart from the rest
     /// of the tick.
     pub fn tick(&mut self, tick: u64, now: Instant) -> TickOutcome {
+        // `/tick freeze` (Шаг 61d): with no step budget the world stands still
+        // — no region ticks, no physics, no visibility. Commands still arrive
+        // because the game loop applies them before this call.
+        if self.frozen {
+            if self.step_budget == 0 {
+                return TickOutcome::default();
+            }
+            self.step_budget -= 1;
+        }
         // The delayed kelp cascade is minecraft world state: it runs before the
         // regions so a block that breaks now is the one the tick broadcasts.
         super::break_block::tick_pending(self, tick);
@@ -577,6 +592,37 @@ impl Scheduler {
     /// Sets the hashed world seed the respawn packet reports (Шаг 60c).
     pub(crate) fn set_hashed_seed(&mut self, hashed_seed: i64) {
         self.hashed_seed = hashed_seed;
+    }
+
+    /// Whether the world is frozen by `/tick freeze` (Шаг 61d).
+    pub fn is_frozen(&self) -> bool {
+        self.frozen
+    }
+
+    /// Whether the next tick is paused (frozen with no step budget left).
+    /// The game loop reads this **before** [`Self::tick`] to skip the world
+    /// clock and the mining timer on the same ticks.
+    pub fn tick_paused(&self) -> bool {
+        self.frozen && self.step_budget == 0
+    }
+
+    /// Freezes or unfreezes the world (`/tick freeze|unfreeze`); freezing
+    /// cancels a pending step (Шаг 61d).
+    pub(crate) fn set_frozen(&mut self, frozen: bool) {
+        self.frozen = frozen;
+        self.step_budget = 0;
+    }
+
+    /// Runs exactly `ticks` more ticks while frozen (`/tick step N`), then
+    /// freezes again (Шаг 61d).
+    pub(crate) fn step_ticks(&mut self, ticks: u32) {
+        self.frozen = true;
+        self.step_budget = ticks;
+    }
+
+    /// Ticks still queued by `/tick step` (`/tick query`).
+    pub fn step_budget(&self) -> u32 {
+        self.step_budget
     }
 
     /// The numeric item id of a namespaced item name (Шаг 58c `/give`).
