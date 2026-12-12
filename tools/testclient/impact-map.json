@@ -1,0 +1,27 @@
+{
+  "comment": "Шаг 62b: changed code path -> scenario tags. select-tags.ps1 maps a git diff through this file. Prefixes are repo-relative, forward slashes.",
+  "rules": [
+    { "prefix": "crates/net/src/game/dig.rs", "tags": ["dig"] },
+    { "prefix": "crates/net/src/game/block_action.rs", "tags": ["dig"] },
+    { "prefix": "crates/net/src/game/tools.rs", "tags": ["dig"] },
+    { "prefix": "crates/net/src/game/block_drop.rs", "tags": ["item"] },
+    { "prefix": "crates/net/src/game/item_", "tags": ["item"] },
+    { "prefix": "crates/net/src/game/inventory.rs", "tags": ["inventory"] },
+    { "prefix": "crates/net/src/game/placing.rs", "tags": ["place"] },
+    { "prefix": "crates/net/src/game/playerdata.rs", "tags": ["save"] },
+    { "prefix": "crates/net/src/game/clock.rs", "tags": ["clock"] },
+    { "prefix": "crates/net/src/game/commands.rs", "tags": ["commands"] },
+    { "prefix": "crates/net/src/game/chat.rs", "tags": ["commands"] },
+    { "prefix": "crates/net/src/game/entities.rs", "tags": ["pose"] },
+    { "prefix": "crates/net/src/game/movement.rs", "tags": ["pose"] },
+    { "prefix": "crates/net/src/game/scheduler.rs", "tags": ["dig", "inventory", "item", "commands", "clock"] },
+    { "prefix": "crates/net/src/game/region.rs", "tags": ["pose", "dig", "inventory"] },
+    { "prefix": "crates/net/src/game/mod.rs", "tags": ["pose", "dig", "inventory", "item", "commands", "clock"] },
+    { "prefix": "crates/net/src/connection/", "tags": ["pose", "commands"] },
+    { "prefix": "crates/net/src/chunks.rs", "tags": ["pose"] },
+    { "prefix": "crates/net/src/store.rs", "tags": ["dig", "place"] },
+    { "prefix": "crates/protocol/", "tags": ["pose", "dig", "inventory", "item", "commands", "clock", "place"] },
+    { "prefix": "crates/worldsave/", "tags": ["save"] },
+    { "prefix": "crates/data/", "tags": ["dig", "inventory", "item"] }
+  ]
+}

@@ -1,0 +1,405 @@
+{
+  "comment": "Step 62c: per-scenario GUI-client marking. gui=false means the check can move to the replay bot or a unit test; none has moved yet (debt).",
+  "scenarios": {
+    "s1": {
+      "gui": true,
+      "file": "s1-pose.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s10": {
+      "gui": true,
+      "file": "s10-swimcrawl.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s11": {
+      "gui": true,
+      "file": "s11-crawl.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s12": {
+      "gui": true,
+      "file": "s12-digstates.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s13": {
+      "gui": true,
+      "file": "s13-playerdata.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s13-gamemode": {
+      "gui": true,
+      "file": "s13-gamemode-check.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s13-stop": {
+      "gui": true,
+      "file": "s13-stop-check.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s14": {
+      "gui": true,
+      "file": "s14-instantbreak.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s15": {
+      "gui": true,
+      "file": "s15-duplicate-login.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s15b": {
+      "gui": true,
+      "file": "s15b-duplicate-login-case.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s15c": {
+      "gui": true,
+      "file": "s15c-duplicate-login-race.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s16a": {
+      "gui": true,
+      "file": "s16a-world-save-graceful.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s16b": {
+      "gui": true,
+      "file": "s16b-world-save-kill.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s17": {
+      "gui": true,
+      "file": "s17-creative-place.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s18": {
+      "gui": true,
+      "file": "s18-block-persist.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s19": {
+      "gui": true,
+      "file": "s19-chat.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s1b": {
+      "gui": true,
+      "file": "s1b-joinpose.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s2": {
+      "gui": true,
+      "file": "s2-angles.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s20": {
+      "gui": true,
+      "file": "s20-joinleave.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s21-l2": {
+      "gui": true,
+      "file": "s21-l2.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s21-l4": {
+      "gui": true,
+      "file": "s21-l4.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s21-nonop": {
+      "gui": true,
+      "file": "s21-nonop.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s21-time": {
+      "gui": true,
+      "file": "s21-time.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s22": {
+      "gui": true,
+      "file": "s22-teleport-chunks.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s24-tab": {
+      "gui": true,
+      "file": "s24-tab.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s24a": {
+      "gui": true,
+      "file": "s24a.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s24b": {
+      "gui": true,
+      "file": "s24b.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s26b": {
+      "gui": true,
+      "file": "s26b-stairs-trapdoors.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s27a": {
+      "gui": true,
+      "file": "s27a-light.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s27b": {
+      "gui": true,
+      "file": "s27b-light.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s29": {
+      "gui": true,
+      "file": "s29-clock.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s3": {
+      "gui": true,
+      "file": "s3-swing.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s30": {
+      "gui": true,
+      "file": "s30-drop-pickup.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s31": {
+      "gui": true,
+      "file": "s31-inventory-clicks.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s32": {
+      "gui": true,
+      "file": "s32-tools.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s33": {
+      "gui": true,
+      "file": "s33-damage-death.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s34": {
+      "gui": true,
+      "file": "s34-gamemode.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s35": {
+      "gui": true,
+      "file": "s35-reports.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s36": {
+      "gui": true,
+      "file": "s36-ours-inventory.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s37": {
+      "gui": true,
+      "file": "s37-ours-inventory-restart.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s4": {
+      "gui": true,
+      "file": "s4-gamemode.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s46a": {
+      "gui": true,
+      "file": "s46a.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s46d": {
+      "gui": true,
+      "file": "s46d.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s47a": {
+      "gui": true,
+      "file": "s47a.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s47b": {
+      "gui": true,
+      "file": "s47b.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s47drop": {
+      "gui": true,
+      "file": "s47drop.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s48collide": {
+      "gui": true,
+      "file": "s48collide.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s48merge": {
+      "gui": true,
+      "file": "s48merge.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s48phys": {
+      "gui": true,
+      "file": "s48phys.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s48pickup": {
+      "gui": true,
+      "file": "s48pickup.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s48pickup2": {
+      "gui": true,
+      "file": "s48pickup2.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s48quickcraft": {
+      "gui": true,
+      "file": "s48quickcraft.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s48throw-all": {
+      "gui": true,
+      "file": "s48throw-all.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s48throw-death": {
+      "gui": true,
+      "file": "s48throw-death.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s48throw-move": {
+      "gui": true,
+      "file": "s48throw-move.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s48throw-q": {
+      "gui": true,
+      "file": "s48throw-q.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s48water": {
+      "gui": true,
+      "file": "s48water.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s49fluid": {
+      "gui": true,
+      "file": "s49fluid.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s49soul": {
+      "gui": true,
+      "file": "s49soul.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s49vec": {
+      "gui": true,
+      "file": "s49vec.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s49window": {
+      "gui": true,
+      "file": "s49window.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s5": {
+      "gui": true,
+      "file": "s5-poses.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s50": {
+      "gui": true,
+      "file": "s50-items.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s50vec": {
+      "gui": true,
+      "file": "s50vec.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s51": {
+      "gui": true,
+      "file": "s51-items.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s51drop": {
+      "gui": true,
+      "file": "s51drop.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s52": {
+      "gui": true,
+      "file": "s52-items.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s53": {
+      "gui": true,
+      "file": "s53-items.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s54": {
+      "gui": true,
+      "file": "s54-items.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s54move": {
+      "gui": true,
+      "file": "s54move.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s54tick": {
+      "gui": true,
+      "file": "s54tick.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s55": {
+      "gui": true,
+      "file": "s55-items.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s56": {
+      "gui": true,
+      "file": "s56-death.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s57": {
+      "gui": true,
+      "file": "s57-respawn.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s59fall": {
+      "gui": true,
+      "file": "s59fall.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s6": {
+      "gui": true,
+      "file": "s6-digprobe.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s7": {
+      "gui": true,
+      "file": "s7-joinstate.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s8": {
+      "gui": true,
+      "file": "s8-water.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "s9": {
+      "gui": true,
+      "file": "s9-creative-break.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    },
+    "step30-light": {
+      "gui": true,
+      "file": "step30-light.json",
+      "note": "Fabric client drives the action; moving it to replay/unit is a separate step (needs the replay bot to assert the server side)."
+    }
+  }
+}

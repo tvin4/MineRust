@@ -13,6 +13,7 @@
 [CmdletBinding()]
 param(
 	[switch]$Quick,
+	[switch]$Smoke,
 	[switch]$Standard,
 	[switch]$Full,
 	[switch]$Resume,
@@ -25,8 +26,14 @@ param(
 )
 # Step 42e levels: -Quick (no GUI), -Standard (fast live subset, ~25 min) and
 # -Full (every scenario). Standard reuses the live path with a fixed scenario
-# list, so L0/build/golden/replay still run.
+# list, so L0/build/golden/replay still run. Шаг 62a adds -Smoke: L0 + hygiene +
+# the three shortest live scenarios, no replay/vanilla traces (goal <= 5 min).
 $standardIds = @('s1', 's12', 's17', 's21-time', 's27a', 's29', 's36', 's37', 's50', 's51', 's52', 's53', 's54', 's55', 's56', 's57')
+$smokeIds = @('s36', 's56', 's55')
+if ($Smoke) {
+	$Full = $true
+	if ($Scenarios.Count -eq 0) { $Scenarios = $smokeIds }
+}
 if ($Standard) {
 	$Full = $true
 	if ($Scenarios.Count -eq 0) { $Scenarios = $standardIds }
@@ -49,6 +56,12 @@ $repo = 'E:\projects\MineRust'
 $script:repoRoot = $repo
 
 # -Tags: run the scenarios whose schema:2 `tags` contain any requested tag.
+# -Tags auto (Шаг 62b): derive the tags from the working-tree/index diff.
+if ($Tags.Count -eq 1 -and $Tags[0] -eq 'auto') {
+	$selected = & (Join-Path $here 'select-tags.ps1')
+	$Tags = @(([string]$selected) -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+	Write-Host ("tags (auto): {0}" -f ($(if ($Tags.Count) { $Tags -join ',' } else { '(none)' })))
+}
 if ($Tags.Count -gt 0 -and $Scenarios.Count -eq 0) {
 	$Full = $true
 	$Scenarios = @(Get-ScenarioObjects -ScenarioDir (Join-Path $here 'scenarios') |
@@ -271,7 +284,10 @@ function Invoke-RunAllRetention {
 $exit = 0
 if ($DryRun) {
 	# РЁР°Рі 37f: print the plan and the preconditions without running anything.
-	$planned = if ($Full) {
+	$planned = if ($Smoke) {
+		@('L0 cargo fmt/clippy/test', 'L0 timing tests', 'build release server/parity', 'golden hit audit') +
+			($Scenarios | ForEach-Object { "scenario $_" })
+	} elseif ($Full) {
 		$ids = if ($Scenarios.Count -gt 0) { $Scenarios } else {
 			@('s1', 's1b', 's2', 's3', 's5', 's7', 's9', 's10', 's11', 's12', 's14', 's19', 's20', 's13', 's15', 's16a', 's16b', 's17', 's18', 's21-l2', 's21-time', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29', 's36')
 		}
@@ -308,6 +324,22 @@ try {
 		}
 		$warnings = Invoke-ScenarioWarnings -ScenarioDir (Join-Path $here 'scenarios')
 		Add-StepResult 'scenario schema warnings' 'INFO' ("$(@($warnings).Count) warning(s)") 0
+		# Шаг 62c: every scenario carries the GUI-client marking.
+		$guiMapPath = Join-Path $here 'scenario-gui.json'
+		if (Test-Path -LiteralPath $guiMapPath) {
+			$guiMap = Get-Content -LiteralPath $guiMapPath -Raw | ConvertFrom-Json
+			$guiIds = @($guiMap.scenarios.PSObject.Properties.Name)
+			$scenarioIds = @(Get-ScenarioObjects -ScenarioDir (Join-Path $here 'scenarios') |
+				Where-Object { $_.Cfg } | ForEach-Object { [string]$_.Cfg.id })
+			$missingGui = @($scenarioIds | Where-Object { $guiIds -notcontains $_ })
+			if ($missingGui.Count -eq 0) {
+				Add-StepResult 'scenario gui marking' 'PASS' ("{0} scenario(s) marked" -f $scenarioIds.Count) 0
+			} else {
+				Add-StepResult 'scenario gui marking' 'FAIL' ("unmarked: " + ($missingGui -join ',')) 0
+			}
+		} else {
+			Add-StepResult 'scenario gui marking' 'SKIP' 'scenario-gui.json missing' 0
+		}
 		$parityFailures = 0
 		foreach ($id in @('s27b', 's26b')) {
 			$file = Get-ChildItem (Join-Path $here 'scenarios') -Filter '*.json' |
@@ -357,6 +389,10 @@ try {
 			Add-StepResult "golden $($g.id)" $status $reason 0
 		}
 		# Bot replay: find the recorded vanilla traces ourselves (РЁР°Рі 38a.3).
+		$fastLive = $Smoke -or ($Tags.Count -gt 0)
+		if ($fastLive) {
+			Add-StepResult 'bot replay' 'SKIP' 'smoke/tags run skips the replay' 0
+		} else {
 		$replayRoot = "$env:MINERUST_DATA\autotests"
 		$findTrace = {
 			param([string]$Needle)
@@ -373,6 +409,7 @@ try {
 			Invoke-Step 'bot replay' 'cargo' @('test', '-p', 'parity', '--test', 'replay_bot', '--', '--ignored') | Out-Null
 		} else {
 			Add-StepResult 'bot replay' 'SKIP' 'no recorded vanilla s26b/s22 trace under $env:MINERUST_DATA\autotests' 0
+		}
 		}
 		$ids = if ($Scenarios.Count -gt 0) { $Scenarios } else {
 			@('s1', 's1b', 's2', 's3', 's5', 's7', 's9', 's10', 's11', 's12', 's14', 's19', 's20', 's13', 's15', 's16a', 's16b', 's17', 's18', 's21-l2', 's21-time', 's22', 's24-tab', 's26b', 's27a', 's27b', 's29', 's36')

@@ -727,13 +727,30 @@ Bot replay сам ищет ванильные трейсы (`s26b.*vanilla`, `va
 
 - `run-all -Quick` — L0 + schema warnings + schema:2 parity + golden + hygiene,
   без GUI (~10 мин).
-- `run-all -Standard` — быстрый живой набор (`s1,s12,s17,s21-time,s27a,s29,s36,s37`:
-  поза, копание, установка, команды, свет, часы, S3, перезапуск инвентаря), цель ≤ 25 мин;
-  L0/build/golden/replay выполняются. Замер на расширенном наборе (12
-  сценариев) — 47 мин, поэтому список урезан.
+- `run-all -Smoke` — L0 + hygiene + три самых коротких живых сценария
+  (`s36,s56,s55`), без replay и ванильных трейсов; цель ≤ 5 мин (Шаг 62a).
+- `run-all -Standard` — быстрый живой набор (`s1,s12,s17,s21-time,s27a,s29,s36,
+  s37,s50..s57`): поза, копание, установка, команды, свет, часы, S3, перезапуск
+  инвентаря, предметы, инструменты, смерть/респавн; L0/build/golden/replay
+  выполняются. Замер 2026-12-12 — 2197 с (~37 мин): 88% — старт сервера/клиента и
+  реальные действия; цель ≤ 20 мин — шаг 62 (Smoke/карта влияния/дистанции).
 - `run-all -Full` — всё. `run-all -Tags pose` (или `dig,place,commands,
-  inventory,clock`) — фильтр по `tags` из JSON (schema:2).
+  inventory,clock,item,save`) — фильтр по `tags` из JSON (schema:2).
+  `run-all -Tags auto` берёт теги из `git diff` через `select-tags.ps1` и
+  `impact-map.json` (Шаг 62b).
 - Время каждого шага — колонка `ms` в `summary-all.md`.
+
+### Шаг 62: карта влияния, `-Smoke`, ночной `-Full`
+
+- `tools/testclient/impact-map.json` — префикс кода → теги сценариев.
+  `tools/testclient/select-tags.ps1` читает `git diff` (рабочее дерево + индекс
+  против `-Base HEAD`) и печатает теги; `-Paths a.rs,b.rs` — явно; `-SelfTest` —
+  9 встроенных кейсов. `run-all -Tags auto` вызывает его сам.
+- `run-all -Smoke` — ≤ 5 мин (L0 + 3 коротких сценария); `-Tags` — ≤ 10 мин
+  (без replay/ванильных трейсов). Ночной `-Full` — `run-nightly.ps1`; регистрация:
+  `schtasks /Create /TN "MineRust nightly" /SC DAILY /ST 03:00 /RL HIGHEST /TR
+  "powershell -NoProfile -ExecutionPolicy Bypass -File <repo>\tools\testclient\run-nightly.ps1"`.
+  Утром — `<RunDir>\summary-all.md`. Dry-run: `run-nightly.ps1 -DryRun`.
 
 ### Шаг 45b: перезапуск инвентаря, сценарий s37
 
