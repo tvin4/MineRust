@@ -73,4 +73,6 @@
 ## Коммиты
 
 - `3caf49a` — backlog + prompts шага 59 (первый коммит).
-- (итоговый) — 59a–59e, отчёт.
+- `227c839` — 59a–59e: пакеты `client_command`/`respawn`/`entity_event`, урон от
+  падения, смерть/дропы/респавн, `s56`, `s59fall`, STEP40 7.16, PROGRESS/BACKLOG,
+  отчёт.
