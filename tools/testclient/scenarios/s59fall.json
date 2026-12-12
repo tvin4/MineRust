@@ -1,0 +1,17 @@
+{
+  "id": "s59fall",
+  "title": "S59 fall damage, death message, keep_inventory and immediate_respawn",
+  "playerA": "FallA",
+  "controlPortA": 25571,
+  "settleMs": 700,
+  "baseY": 200,
+  "columnX": 100,
+  "columnZ": -50,
+  "forceload": [80, -50, 130, -10],
+  "platform": [
+    "fill 94 199 -56 110 199 -44 minecraft:bedrock",
+    "fill 94 200 -56 110 200 -44 minecraft:stone"
+  ],
+  "fallHeights": [4, 5, 6, 7, 8, 10, 13, 20],
+  "notes": "Vanilla trace collection (step 59a). Difficulty normal, spawn_mobs=false, random_tick_speed=0, natural_health_regeneration=false, show_death_messages=true; keep_inventory and immediate_respawn are switched per case. Part A drops A from y=201+h onto the stone top for h in fallHeights after an instant-health top-up, and reads health before/after. Part B (keep_inventory=false) gives stone/beef, kills with /damage 100, records the death message and the item drops, then respawns through the client_command path. Part C sets keep_inventory=true, kills, respawns and reads the inventory. Part D sets immediate_respawn=true, kills and watches whether the server respawns without a client_command. s59fall-samples.json carries every set_health/entity_event/system_chat/player_chat/add_entity/client_command/respawn/game_event/player_info_update row."
+}

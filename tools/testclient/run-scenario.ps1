@@ -2862,6 +2862,13 @@ function Write-DevGeometryFile {
 		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
 		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
+	if ($Scenarios -contains 's56') {
+		# Шаг 59e: the fall platform; the item comes from /give.
+		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's56-*.json' | Select-Object -First 1
+		if (-not $scenarioFile) { throw 'no s56 scenario file to build the geometry from' }
+		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
+		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
+	}
 	if ($lines.Count -eq 0) { throw 'no dev geometry for the selected scenarios' }
 	$lines | Set-Content -LiteralPath $Path -Encoding utf8
 	Write-Host ("  [info] dev geometry: {0} commands written to {1}" -f $lines.Count, $Path)
@@ -7258,6 +7265,171 @@ function Invoke-S32 {
 # Topic 5: health, food, regeneration, death, drops and respawn. The server
 # console applies the damage/hunger/effect and the client is read through
 # `vitals`; the death drops are `items` before the respawn command.
+# S59fall (step 59a): fall damage by height, the death message, keep_inventory
+# and immediate_respawn. Vanilla-only trace collection.
+function Invoke-S59fall {
+	param($Cfg, $Result)
+	if (-not $isVanilla) {
+		Add-Info $Result 'S59fall: vanilla-only data collection' 'run with -Target vanilla'
+		return
+	}
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$base = [int]$Cfg.baseY
+	$x = [int]$Cfg.columnX
+	$z = [int]$Cfg.columnZ
+	$settle = [int]$Cfg.settleMs
+	$heights = @($Cfg.fallHeights)
+	$inv = [Globalization.CultureInfo]::InvariantCulture
+	$feetY = $base + 1.0
+
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	$trace = Get-FreshTrace $watermark
+	if (-not $trace) { Add-Check $Result 'S59fall: the client trace is available' $false 'no trace file'; return }
+	$fl = @($Cfg.forceload)
+	Invoke-VanillaConsole ("forceload add {0} {1} {2} {3}" -f $fl[0], $fl[1], $fl[2], $fl[3]) | Out-Null
+	foreach ($cmd in @($Cfg.platform)) { Invoke-VanillaConsole $cmd | Out-Null }
+	Set-VanillaGamerule 'spawn_mobs' 'false'
+	Set-VanillaGamerule 'random_tick_speed' '0'
+	Set-VanillaGamerule 'natural_health_regeneration' 'false'
+	Set-VanillaGamerule 'keep_inventory' 'false'
+	Set-VanillaGamerule 'immediate_respawn' 'false'
+	Set-VanillaGamerule 'show_death_messages' 'true'
+	Invoke-VanillaConsole 'difficulty normal' | Out-Null
+	Start-Sleep -Milliseconds 800
+	Invoke-VanillaConsole ([string]::Format($inv, "tp {0} {1} {2} {3} 0 0", $nickA, ($x + 0.5), $feetY, ($z + 0.5))) | Out-Null
+	Invoke-VanillaConsole ("clear {0}" -f $nickA) | Out-Null
+	Start-Sleep -Milliseconds $settle
+
+	function Get-Vitals([string]$Tag) { (Invoke-TestCmd $portA (New-VitalsCmd $Tag)).result }
+
+	# Part A: fall from y = feet + h. Instant health tops the player up before
+	# every drop so the damage is read from a full 20.
+	$falls = New-Object System.Collections.ArrayList
+	foreach ($h in $heights) {
+		Invoke-VanillaConsole ("effect give {0} minecraft:instant_health 1 10" -f $nickA) | Out-Null
+		Start-Sleep -Milliseconds 400
+		$before = Get-Vitals ("s59fall-before-{0}" -f $h)
+		Invoke-VanillaConsole ([string]::Format($inv, "tp {0} {1} {2} {3} 0 0", $nickA, ($x + 0.5), ($feetY + $h), ($z + 0.5))) | Out-Null
+		$after = $null
+		$landed = $false
+		for ($i = 0; $i -lt 30; $i++) {
+			Start-Sleep -Milliseconds 200
+			$after = Get-Vitals ("s59fall-after-{0}-{1}" -f $h, $i)
+			if ([double]$after.pos.y -le ($feetY + 0.05)) { $landed = $true; break }
+		}
+		Start-Sleep -Milliseconds 300
+		$after = Get-Vitals ("s59fall-final-{0}" -f $h)
+		$damage = [double]$before.health - [double]$after.health
+		$falls.Add([PSCustomObject]@{
+				height = [int]$h; beforeHealth = [double]$before.health
+				afterHealth = [double]$after.health; damage = $damage; landed = $landed
+			}) | Out-Null
+		Add-Check $Result ("S59fall: h={0} fall is recorded" -f $h) $landed `
+			("before={0} after={1} damage={2}" -f $before.health, $after.health, $damage)
+	}
+
+	# Part B: keep_inventory=false death, message and drops, then respawn.
+	Invoke-VanillaConsole ("effect clear {0}" -f $nickA) | Out-Null
+	Set-VanillaGamerule 'keep_inventory' 'false'
+	Invoke-VanillaConsole ("give {0} minecraft:stone 5" -f $nickA) | Out-Null
+	Invoke-VanillaConsole ("give {0} minecraft:cooked_beef 3" -f $nickA) | Out-Null
+	Start-Sleep -Milliseconds 500
+	$bLine = Get-S40TraceLineCount $trace.FullName
+	Invoke-VanillaConsole ("damage {0} 100" -f $nickA) | Out-Null
+	$dead = $null
+	for ($i = 0; $i -lt 20; $i++) {
+		Start-Sleep -Milliseconds 250
+		$dead = Get-Vitals ("s59fall-dead-{0}" -f $i)
+		if ([bool]$dead.dead) { break }
+	}
+	Add-Check $Result 'S59fall: keep_inventory=false death reaches health 0' `
+		([bool]$dead.dead -and [double]$dead.health -le 0) ("health={0} dead={1}" -f $dead.health, $dead.dead)
+	Start-Sleep -Milliseconds 800
+	$respB = (Invoke-TestCmd $portA (New-RespawnCmd 's59fall-respawn-b')).result
+	Start-Sleep -Seconds 2
+	$aliveB = Get-Vitals 's59fall-alive-b'
+	$wireB = @(Get-S40WireRows $trace.FullName @(
+			'minecraft:set_health', 'minecraft:entity_event', 'minecraft:add_entity',
+			'minecraft:remove_entities', 'minecraft:client_command', 'minecraft:respawn',
+			'minecraft:game_event', 'minecraft:player_info_update', 'minecraft:system_chat',
+			'minecraft:player_chat'))
+	$deathRows = @($wireB | Where-Object { [int]$_.line -gt $bLine })
+	$deathSpawns = @(@(Get-S40EntitySpawns $trace.FullName) | Where-Object { $_.type -eq 'minecraft:item' -and [int]$_.line -gt $bLine })
+	$deathMessages = @($deathRows | Where-Object { $_.name -in @('minecraft:system_chat', 'minecraft:player_chat') })
+	Add-Check $Result 'S59fall: keep_inventory=false drops items on death' ($deathSpawns.Count -ge 1) `
+		("deathSpawns={0}" -f $deathSpawns.Count)
+	Add-Check $Result 'S59fall: respawn after death is alive at full health' `
+		(-not [bool]$aliveB.dead -and [double]$aliveB.health -eq [double]$aliveB.maxHealth) `
+		("wasDead={0} health={1}" -f $respB.wasDead, $aliveB.health)
+
+	# Part C: keep_inventory=true keeps the inventory across the death.
+	Set-VanillaGamerule 'keep_inventory' 'true'
+	Invoke-VanillaConsole ([string]::Format($inv, "tp {0} {1} {2} {3} 0 0", $nickA, ($x + 0.5), $feetY, ($z + 0.5))) | Out-Null
+	Start-Sleep -Milliseconds 500
+	Invoke-VanillaConsole ("clear {0}" -f $nickA) | Out-Null
+	Invoke-VanillaConsole ("give {0} minecraft:stone 5" -f $nickA) | Out-Null
+	Start-Sleep -Milliseconds 500
+	$invBeforeC = (Invoke-TestCmd $portA (New-InventoryCmd 's59fall-inv-before-c')).result
+	$stoneBeforeC = @(Get-S40StackFacts $invBeforeC 'minecraft:stone')
+	$stoneCountC = if ($stoneBeforeC.Count -gt 0) { [int]$stoneBeforeC[0].count } else { 0 }
+	$cLine = Get-S40TraceLineCount $trace.FullName
+	Invoke-VanillaConsole ("damage {0} 100" -f $nickA) | Out-Null
+	$deadC = $null
+	for ($i = 0; $i -lt 20; $i++) {
+		Start-Sleep -Milliseconds 250
+		$deadC = Get-Vitals ("s59fall-dead-c-{0}" -f $i)
+		if ([bool]$deadC.dead) { break }
+	}
+	$respC = (Invoke-TestCmd $portA (New-RespawnCmd 's59fall-respawn-c')).result
+	Start-Sleep -Seconds 2
+	$invAfterC = (Invoke-TestCmd $portA (New-InventoryCmd 's59fall-inv-after-c')).result
+	$stoneAfterC = @(Get-S40StackFacts $invAfterC 'minecraft:stone')
+	$stoneCountAfterC = if ($stoneAfterC.Count -gt 0) { [int]$stoneAfterC[0].count } else { 0 }
+	$spawnsC = @(@(Get-S40EntitySpawns $trace.FullName) | Where-Object { $_.type -eq 'minecraft:item' -and [int]$_.line -gt $cLine })
+	Add-Check $Result 'S59fall: keep_inventory=true keeps the stone' ($stoneCountC -eq 5 -and $stoneCountAfterC -eq 5) `
+		("stone {0} -> {1}; deathSpawns={2}" -f $stoneCountC, $stoneCountAfterC, $spawnsC.Count)
+
+	# Part D: immediate_respawn=true. Kill and watch whether a respawn arrives
+	# without the client sending PERFORM_RESPAWN.
+	Set-VanillaGamerule 'keep_inventory' 'false'
+	Set-VanillaGamerule 'immediate_respawn' 'true'
+	Start-Sleep -Milliseconds 500
+	$dLine = Get-S40TraceLineCount $trace.FullName
+	Invoke-VanillaConsole ("damage {0} 100" -f $nickA) | Out-Null
+	Start-Sleep -Seconds 3
+	$aliveD = Get-Vitals 's59fall-alive-d'
+	$wireD = @(Get-S40WireRows $trace.FullName @('minecraft:client_command', 'minecraft:respawn', 'minecraft:set_health'))
+	$dRows = @($wireD | Where-Object { [int]$_.line -gt $dLine })
+	$dRespawn = @($dRows | Where-Object { $_.name -eq 'minecraft:respawn' -and $_.dir -eq 'clientbound' })
+	$dCommand = @($dRows | Where-Object { $_.name -eq 'minecraft:client_command' -and $_.dir -eq 'serverbound' })
+	Add-Info $Result 'S59fall: immediate_respawn result' `
+		("alive={0} health={1} respawnRows={2} clientCommandRows={3}" -f (-not [bool]$aliveD.dead), $aliveD.health, $dRespawn.Count, $dCommand.Count)
+
+	$document = [PSCustomObject]@{
+		generated = (Get-Date).ToString('o')
+		scenario  = 's59fall'
+		source    = $trace.Name
+		stand     = [PSCustomObject]@{ player = $nickA; base = $base; x = $x; z = $z }
+		falls     = @($falls)
+		death     = [PSCustomObject]@{
+			dead = $dead; respawn = $respB; alive = $aliveB
+			spawns = @($deathSpawns); messages = @($deathMessages); wire = @($deathRows)
+		}
+		keepInventory = [PSCustomObject]@{
+			stoneBefore = $stoneCountC; stoneAfter = $stoneCountAfterC
+			dead = $deadC; respawn = $respC; spawns = @($spawnsC)
+		}
+		immediateRespawn = [PSCustomObject]@{
+			alive = $aliveD; respawnRows = @($dRespawn); clientCommandRows = @($dCommand)
+		}
+	}
+	$path = Write-S40Artifact 's59fall' $document
+	Add-Info $Result 'S59fall artifact' $path
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's59fall-off' 'disconnect')
+	Start-Sleep -Seconds 3
+}
 function Invoke-S33 {
 	param($Cfg, $Result)
 	if (-not $isVanilla) {
@@ -9515,6 +9687,107 @@ function Invoke-S51drop {
 
 # S55 (step 58d): a diamond pickaxe wears by one damage per break and a wooden
 # pickaxe at damage 58 breaks. Ours-only. A is op (/give).
+# S56 (step 59e): a 31-block fall kills A, the death drops the stone, the
+# respawn returns A alive and the stone is picked up again (debt 55d).
+function Invoke-S56 {
+	param($Cfg, $Result)
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$x = [int]$Cfg.standX
+	$z = [int]$Cfg.standZ
+	$y = [double]$Cfg.standY
+	$h = [int]$Cfg.fallHeight
+	$inv = [Globalization.CultureInfo]::InvariantCulture
+
+	if ($isVanilla) {
+		Add-Info $Result 'S56: ours-only' 'run with -Target ours (fall damage/death are our mechanics)'
+		return
+	}
+	if (-not $OursDevGeometry) {
+		Add-Check $Result 'S56 needs the geometry file' $false 'pass -OursDevGeometry'
+		return
+	}
+
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	Start-Sleep -Milliseconds $settle
+
+	function StoneCount([string]$Tag) {
+		$inv = (Invoke-TestCmd $portA (New-InventoryCmd $Tag)).result
+		$stone = @(Get-S40StackFacts $inv 'minecraft:stone')
+		if ($stone.Count -gt 0) { return [int]$stone[0].count }
+		return 0
+	}
+
+	# One stone in the selected slot.
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's56-give' 'give @s minecraft:stone')
+	Start-Sleep -Milliseconds 500
+	$stoneBefore = StoneCount 's56-inv-before'
+	Add-Info $Result 'S56 the stone is in the inventory before the fall' ("count={0}" -f $stoneBefore)
+
+	# Fall from 31 blocks; `h - 3 = 28` damage kills a full-health player.
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's56-up' ([string]::Format($inv, 'tp {0} {1} {2}', ($x + 0.5), ($y + 1.0 + $h), ($z + 0.5))))
+	$dead = $null
+	for ($i = 0; $i -lt 40; $i++) {
+		Start-Sleep -Milliseconds 250
+		$dead = (Invoke-TestCmd $portA (New-VitalsCmd ("s56-vitals-{0}" -f $i))).result
+		if ([bool]$dead.dead) { break }
+	}
+	Add-Check $Result 'S56: the fall kills the player' `
+		([bool]$dead.dead -and [double]$dead.health -le 0) `
+		("health={0} dead={1}" -f $dead.health, $dead.dead)
+
+	# Respawn through the death screen; its `container_set_content` carries the
+	# cleared inventory (the server dropped the stone at death).
+	$resp = (Invoke-TestCmd $portA (New-RespawnCmd 's56-respawn')).result
+	Start-Sleep -Seconds 2
+	$alive = (Invoke-TestCmd $portA (New-VitalsCmd 's56-alive')).result
+	Add-Check $Result 'S56: respawn returns a living player at full health' `
+		([bool]$resp.wasDead -and -not [bool]$alive.dead -and [double]$alive.health -eq 20.0) `
+		("wasDead={0} health={1}" -f $resp.wasDead, $alive.health)
+	$stoneRespawn = StoneCount 's56-inv-respawn'
+	Add-Check $Result 'S56: the death dropped the stone (respawn inventory empty)' ($stoneRespawn -eq 0) `
+		("count={0}" -f $stoneRespawn)
+
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's56-back' ([string]::Format($inv, 'tp {0} {1} {2}', ($x + 0.5), ($y + 1.0), ($z + 0.5))))
+	$picked = 0
+	for ($i = 0; $i -lt 40; $i++) {
+		Start-Sleep -Milliseconds 250
+		$picked = StoneCount ("s56-inv-pick-{0}" -f $i)
+		if ($picked -gt 0) { break }
+	}
+	Add-Check $Result 'S56: the stone is picked up after the death' ($picked -eq $stoneBefore) `
+		("count={0} (before {1})" -f $picked, $stoneBefore)
+
+	# Wire: a health-0 set_health, a death entity_event and a respawn.
+	$files = @(Get-NewTraceFiles $traceDir $watermark)
+	$aTrace = Select-TraceByPattern $files 'minecraft:respawn'
+	$deathHealth = 0
+	$deathEvents = 0
+	$respawns = 0
+	if ($null -ne $aTrace) {
+		$rows = @(Select-String -LiteralPath $aTrace.FullName `
+				-Pattern 'minecraft:set_health|minecraft:entity_event|minecraft:respawn' |
+				ForEach-Object { $_.Line | ConvertFrom-Json } |
+				Where-Object { $_.dir -eq 'clientbound' })
+		foreach ($row in $rows) {
+			$p = ConvertFrom-TraceB64 $row.b64
+			if ($row.name -eq 'minecraft:respawn') { $respawns++; continue }
+			if ($row.name -eq 'minecraft:entity_event' -and $p.Length -ge 5 -and $p[4] -eq 3) { $deathEvents++; continue }
+			if ($row.name -eq 'minecraft:set_health' -and $p.Length -ge 4) {
+				$bytes = [byte[]]@($p[3], $p[2], $p[1], $p[0])
+				if ([BitConverter]::ToSingle($bytes, 0) -le 0.0) { $deathHealth++ }
+			}
+		}
+	}
+	Add-Check $Result 'S56: the death sends set_health 0 and entity_event 3' ($deathHealth -ge 1 -and $deathEvents -ge 1) `
+		("health0={0} deathEvents={1}" -f $deathHealth, $deathEvents)
+	Add-Check $Result 'S56: the respawn packet is on the wire' ($respawns -ge 1) ("rows={0}" -f $respawns)
+
+	$null = Invoke-TestCmd $portA (New-SessionCmd 's56-off' 'disconnect')
+	Start-Sleep -Seconds 2
+}
 function Invoke-S55 {
 	param($Cfg, $Result)
 	$portA = [int]$Cfg.controlPortA
@@ -10893,10 +11166,10 @@ try {
 	# Step 30a: S17 needs its setblock/fill fixture too; without it our run
 	# stops at the "fixture blocks reached our store" check and reports a
 	# harness error instead of a placement result (seen in step30-live-r2).
-	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53') -or ($Scenarios -contains 's54') -or ($Scenarios -contains 's55'))) {
+	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53') -or ($Scenarios -contains 's54') -or ($Scenarios -contains 's55') -or ($Scenarios -contains 's56'))) {
 		$OursDevGeometry = Join-Path $RunDir ("{0}-dev-geometry.txt" -f ($Scenarios -join '-'))
 	}
-	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53') -or ($Scenarios -contains 's54') -or ($Scenarios -contains 's55'))) {
+	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53') -or ($Scenarios -contains 's54') -or ($Scenarios -contains 's55') -or ($Scenarios -contains 's56'))) {
 		Write-DevGeometryFile $OursDevGeometry
 	}
 	# Step 27b: fail fast on stale binaries, then fill a missing golden baseline
@@ -11105,6 +11378,7 @@ try {
 			's31' { Invoke-S31 $cfg $result }
 			's32' { Invoke-S32 $cfg $result }
 			's33' { Invoke-S33 $cfg $result }
+			's59fall' { Invoke-S59fall $cfg $result }
 			's34' { Invoke-S34 $cfg $result }
 			's35' { Invoke-S35 $cfg $result }
 			's36' { Invoke-S36 $cfg $result }
@@ -11139,6 +11413,7 @@ try {
 			's53' { Invoke-S53 $cfg $result }
 			's54' { Invoke-S54 $cfg $result }
 			's55' { Invoke-S55 $cfg $result }
+			's56' { Invoke-S56 $cfg $result }
 
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}

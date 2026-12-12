@@ -18,14 +18,15 @@ use chunk_pace::ChunkPace;
 use data::{GameData, PacketIds};
 use protocol::{
     decode_frame, BlockChangedAck, BlockDestruction, BlockUpdate, ChatCommand, ChatCommandSigned,
-    ChatMessage, ChunkBatchReceived, ClientInformation, CommandSuggestion, CommandSuggestions,
-    ConfirmTeleportation, ContainerClick, ContainerClose, ContainerSetContent, ContainerSetSlot,
-    DisconnectPlay, GameEvent, KeepAlive, LevelEvent, PacketReader, PickItemFromBlock,
-    PlayerAbilities, PlayerAction, PlayerChat, PlayerCommand, PlayerInfoGameMode, PlayerInput,
-    Position, ProtocolState, Punch, RemoveEntities, SetCarriedItem, SetCreativeModeSlot,
-    SetEntityData, SetHeldSlot, SetTime, Sound, StatusInfo, SynchronizePlayerPosition, SystemChat,
-    TakeItemEntity, UseItemOn, MAX_STRING_CHARS, MOVE_PLAYER_POS, MOVE_PLAYER_POS_ROT,
-    MOVE_PLAYER_ROT, MOVE_PLAYER_STATUS_ONLY, PLAY_PLUGIN_MESSAGE,
+    ChatMessage, ChunkBatchReceived, ClientCommand, ClientInformation, CommandSuggestion,
+    CommandSuggestions, ConfirmTeleportation, ContainerClick, ContainerClose, ContainerSetContent,
+    ContainerSetSlot, DisconnectPlay, EntityEvent, GameEvent, KeepAlive, LevelEvent, PacketReader,
+    PickItemFromBlock, PlayerAbilities, PlayerAction, PlayerChat, PlayerCommand,
+    PlayerInfoGameMode, PlayerInput, Position, ProtocolState, Punch, RemoveEntities, Respawn,
+    SetCarriedItem, SetCreativeModeSlot, SetEntityData, SetHealth, SetHeldSlot, SetTime, Sound,
+    StatusInfo, SynchronizePlayerPosition, SystemChat, TakeItemEntity, UseItemOn, MAX_STRING_CHARS,
+    MOVE_PLAYER_POS, MOVE_PLAYER_POS_ROT, MOVE_PLAYER_ROT, MOVE_PLAYER_STATUS_ONLY,
+    PLAY_PLUGIN_MESSAGE,
 };
 use std::sync::Arc;
 
@@ -820,6 +821,37 @@ where
                         )
                         .await?;
                     }
+                    // Health/food/saturation of the player (Шаг 59):
+                    // `set_health`.
+                    Some(ServerMessage::SetHealth(packet)) => {
+                        write_tracked(
+                            &mut writer,
+                            ProtocolState::Play,
+                            ids.id(SetHealth::KEY),
+                            &packet.encode_payload(),
+                        )
+                        .await?;
+                    }
+                    // The respawn reset (Шаг 59): `respawn`.
+                    Some(ServerMessage::Respawn(packet)) => {
+                        write_tracked(
+                            &mut writer,
+                            ProtocolState::Play,
+                            ids.id(Respawn::KEY),
+                            &packet.encode_payload()?,
+                        )
+                        .await?;
+                    }
+                    // A living-entity event (Шаг 59): `entity_event`.
+                    Some(ServerMessage::EntityEvent(packet)) => {
+                        write_tracked(
+                            &mut writer,
+                            ProtocolState::Play,
+                            ids.id(EntityEvent::KEY),
+                            &packet.encode_payload(),
+                        )
+                        .await?;
+                    }
                     // A server teleport (Шаг 25b `/tp`).
                     Some(ServerMessage::PlayerPosition {
                         teleport_id,
@@ -1037,6 +1069,19 @@ where
                             .await
                         {
                             warn!(%err, "the game thread is gone, hotbar selection dropped");
+                        }
+                    }
+                    id if id == ids.id(ClientCommand::KEY) => {
+                        let packet = ClientCommand::decode_payload(&mut payload)?;
+                        payload.ensure_empty()?;
+                        if let Err(err) = game
+                            .send(ToGame::ClientCommand {
+                                id: player_id,
+                                action: packet.action,
+                            })
+                            .await
+                        {
+                            warn!(%err, "the game thread is gone, client command dropped");
                         }
                     }
                     id if id == ids.id(ContainerClick::KEY) => {

@@ -26,7 +26,7 @@ param(
 # Step 42e levels: -Quick (no GUI), -Standard (fast live subset, ~25 min) and
 # -Full (every scenario). Standard reuses the live path with a fixed scenario
 # list, so L0/build/golden/replay still run.
-$standardIds = @('s1', 's12', 's17', 's21-time', 's27a', 's29', 's36', 's37', 's50', 's51', 's52', 's53', 's54', 's55')
+$standardIds = @('s1', 's12', 's17', 's21-time', 's27a', 's29', 's36', 's37', 's50', 's51', 's52', 's53', 's54', 's55', 's56')
 if ($Standard) {
 	$Full = $true
 	if ($Scenarios.Count -eq 0) { $Scenarios = $standardIds }
@@ -380,7 +380,7 @@ try {
 			New-Item -ItemType Directory -Path $vanillaRun -Force | Out-Null
 			Invoke-Step 'survival vanilla traces s30-s35' 'powershell' @(
 				'-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner,
-				'-Target', 'vanilla', '-Scenarios', 's30,s31,s32,s33,s34,s35,s46a,s46d,s47a,s47b,s47drop,s48phys,s48water,s48collide,s48throw-q,s48throw-all,s48throw-move,s48throw-death,s48pickup,s48quickcraft,s48pickup2,s48merge,s49vec,s49fluid,s49soul,s49window,s50vec,s51drop,s54move,s54tick',
+				'-Target', 'vanilla', '-Scenarios', 's30,s31,s32,s33,s34,s35,s46a,s46d,s47a,s47b,s47drop,s48phys,s48water,s48collide,s48throw-q,s48throw-all,s48throw-move,s48throw-death,s48pickup,s48quickcraft,s48pickup2,s48merge,s49vec,s49fluid,s49soul,s49window,s50vec,s51drop,s54move,s54tick,s59fall',
 				'-RunDir', $vanillaRun) | Out-Null
 		}
 		$known = @(Get-ScenarioObjects -ScenarioDir (Join-Path $here 'scenarios') |
@@ -456,6 +456,10 @@ try {
 						'-LootReport', "$env:MINERUST_DATA\reports\loot_tables.json",
 						'-ItemsReport', "$env:MINERUST_DATA\reports\items.json",
 						'-OursOps', 'ToolA')
+				}
+				's56' {
+					$gameMode = 0
+					@('-OursOps', 'DeathA')
 				}
 				default { @() }
 			}

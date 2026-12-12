@@ -108,6 +108,14 @@ pub enum ToGame {
         /// Command text without the slash, capped to 256 characters.
         command: String,
     },
+    /// A player sent a `client_command` (Шаг 59): the death-screen respawn is
+    /// action 0. The game thread decides what the action means.
+    ClientCommand {
+        /// Player that sent it.
+        id: PlayerId,
+        /// Action id (`0` = perform respawn).
+        action: i32,
+    },
     /// A client asked for tab completion (Шаг 31a.2): the text it typed, the
     /// leading `/` included. The tick answers with `command_suggestions`
     /// computed from the player's operator-trimmed tree.
@@ -404,6 +412,15 @@ pub enum ServerMessage {
         /// Target pitch in degrees.
         pitch: f32,
     },
+    /// Health, food and saturation of one player (Шаг 59): `set_health`. Health
+    /// is player-private — the traces send it only to the affected client.
+    SetHealth(protocol::SetHealth),
+    /// The respawn resets the client to a dimension/game mode (Шаг 59):
+    /// `respawn`. Sent to the respawning player only.
+    Respawn(protocol::Respawn),
+    /// A living-entity event (Шаг 59): `entity_event`. The death animation is
+    /// event [`protocol::EntityEvent::EVENT_DEATH`].
+    EntityEvent(protocol::EntityEvent),
 }
 
 /// Why the game thread closes a connection.

@@ -300,3 +300,187 @@ fn the_s3_trace_punches_reproduce_the_cluster_structure() {
     let total: u32 = clusters.iter().sum();
     assert_eq!(total, 11, "11 swings out of 22 punches");
 }
+
+/// A scheduler with one survival player at the default spawn, plus the
+/// player's outbound receiver.
+fn scheduler_with_player() -> (
+    super::Scheduler,
+    tokio::sync::mpsc::Receiver<super::ServerMessage>,
+) {
+    let slot = Arc::new(MoveSlot::default());
+    let (outbound, receiver) = tokio::sync::mpsc::channel(64);
+    let join = PlayerJoin {
+        id: 1,
+        name: "death-test".to_owned(),
+        view_distance: 10,
+        spawn: Position::default(),
+        game_mode: 0,
+        op_level: 0,
+        pose: None,
+        health: 20.0,
+        food: 20,
+        saturation: 5.0,
+        saved_inventory: Vec::new(),
+        connection: PlayerConnection {
+            outbound,
+            kick: Arc::new(KickFlag::default()),
+            last_move: slot,
+        },
+    };
+    let mut scheduler = super::Scheduler::new(vec![Region::new(SINGLE_REGION)]);
+    scheduler.insert_player(join);
+    scheduler.confirm_teleport(1);
+    (scheduler, receiver)
+}
+
+/// Applies an airborne fall of `height` blocks starting at `from_y`, ending
+/// with the `on_ground` packet the server reads as a landing.
+fn air_fall(scheduler: &mut super::Scheduler, from_y: f64, height: f64) {
+    let player = scheduler
+        .region_mut(SINGLE_REGION)
+        .expect("the region")
+        .get_mut(1)
+        .expect("the player");
+    // Start at the fall height without letting the jump count as a fall.
+    player.teleport(0.5, from_y, 0.5);
+    player.apply_move(&MoveUpdate {
+        x: Some(0.5),
+        y: Some(from_y),
+        z: Some(0.5),
+        yaw: None,
+        pitch: None,
+        flags: 0,
+    });
+    let mut y = from_y;
+    while y > from_y - height {
+        y -= 1.0;
+        player.apply_move(&MoveUpdate {
+            x: None,
+            y: Some(y),
+            z: None,
+            yaw: None,
+            pitch: None,
+            flags: 0,
+        });
+    }
+    player.apply_move(&MoveUpdate {
+        x: None,
+        y: Some(y),
+        z: None,
+        yaw: None,
+        pitch: None,
+        flags: MoveUpdate::ON_GROUND,
+    });
+}
+
+/// Fall damage is `ceil(distance - 3)`. SOURCE: the s59fall trace (heights
+/// 4/5/6/7/8/10/13/20 gave 1/2/3/4/5/7/10/17).
+#[test]
+fn fall_damage_is_ceil_distance_minus_three() {
+    let (mut scheduler, _receiver) = scheduler_with_player();
+    air_fall(&mut scheduler, 220.0, 20.0);
+    scheduler.tick(1, std::time::Instant::now());
+    assert_eq!(
+        scheduler.player(1).expect("the player").health(),
+        3.0,
+        "20 blocks: 17 damage from full health"
+    );
+    assert!(!scheduler.player(1).expect("the player").is_dead());
+
+    scheduler
+        .region_mut(SINGLE_REGION)
+        .expect("the region")
+        .get_mut(1)
+        .expect("the player")
+        .set_health(20.0);
+    air_fall(&mut scheduler, 10.0, 4.0);
+    scheduler.tick(2, std::time::Instant::now());
+    assert_eq!(
+        scheduler.player(1).expect("the player").health(),
+        19.0,
+        "4 blocks: 1 damage"
+    );
+}
+
+/// A lethal fall reaches health 0, marks the player dead and records the
+/// death position for the respawn packet.
+#[test]
+fn a_lethal_fall_kills_the_player() {
+    let (mut scheduler, _receiver) = scheduler_with_player();
+    air_fall(&mut scheduler, 250.0, 30.0);
+    scheduler.tick(1, std::time::Instant::now());
+    let player = scheduler.player(1).expect("the player");
+    assert_eq!(player.health(), 0.0);
+    assert!(player.is_dead());
+    assert_eq!(
+        player.death_position(),
+        Some(Position { x: 0, y: 220, z: 0 })
+    );
+}
+
+/// `respawn` clears the death, restores the fresh vitals and moves the player
+/// to the spawn block's centre.
+#[test]
+fn respawn_restores_the_vitals_and_the_spawn() {
+    let (mut scheduler, _receiver) = scheduler_with_player();
+    scheduler.damage_player(1, 30.0);
+    assert!(scheduler.player(1).expect("the player").is_dead());
+
+    scheduler.respawn(1);
+    let player = scheduler.player(1).expect("the player");
+    assert_eq!(player.health(), 20.0);
+    assert_eq!(player.food(), 20);
+    assert!(!player.is_dead());
+    let position = player.position();
+    assert_eq!((position.x, position.y, position.z), (0.5, 0.0, 0.5));
+}
+
+/// `keep_inventory = true` keeps the stacks and spawns no dropped item.
+#[test]
+fn keep_inventory_keeps_the_items_on_death() {
+    let (mut scheduler, _receiver) = scheduler_with_player();
+    scheduler.set_keep_inventory(true);
+    scheduler
+        .region_mut(SINGLE_REGION)
+        .expect("the region")
+        .get_mut(1)
+        .expect("the player")
+        .inventory_mut()
+        .set_creative(36, protocol::ItemStack::new(1, 3));
+
+    scheduler.damage_player(1, 30.0);
+    let player = scheduler.player(1).expect("the player");
+    assert!(!player.inventory().slots()[36].is_empty());
+    assert_eq!(
+        scheduler
+            .region(SINGLE_REGION)
+            .expect("the region")
+            .item_count(),
+        0
+    );
+    scheduler.respawn(1);
+    assert!(!scheduler.player(1).expect("the player").inventory().slots()[36].is_empty());
+}
+
+/// Without `keep_inventory` the death empties the inventory and spawns the
+/// stacks as items with `PickupDelay 40`. SOURCE: s33/s59fall death drops.
+#[test]
+fn a_death_drops_the_inventory_with_pickup_delay_40() {
+    let (mut scheduler, _receiver) = scheduler_with_player();
+    scheduler
+        .region_mut(SINGLE_REGION)
+        .expect("the region")
+        .get_mut(1)
+        .expect("the player")
+        .inventory_mut()
+        .set_creative(36, protocol::ItemStack::new(1, 3));
+
+    scheduler.damage_player(1, 30.0);
+    let player = scheduler.player(1).expect("the player");
+    assert!(player.inventory().slots()[36].is_empty());
+    let region = scheduler.region(SINGLE_REGION).expect("the region");
+    assert_eq!(region.item_count(), 1);
+    let dropped = region.items().next().expect("the dropped stack");
+    assert_eq!(dropped.stack.count, 3);
+    assert_eq!(dropped.pickup_delay, 40);
+}

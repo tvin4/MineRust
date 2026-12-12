@@ -189,6 +189,17 @@ pub struct Player {
     food: i32,
     /// Food saturation the join carried (Шаг 18a).
     saturation: f32,
+    /// Whether the player is dead and waiting for `client_command` respawn
+    /// (Шаг 59).
+    dead: bool,
+    /// Blocks fallen since leaving the ground (Шаг 59b), accumulated from the
+    /// vertical movement packets until the next `on_ground` packet.
+    fall_distance: f32,
+    /// Fall distance banked on landing, consumed by the scheduler's damage
+    /// pass (Шаг 59b).
+    pending_fall_damage: Option<f32>,
+    /// Where the player last died (Шаг 59c); the respawn packet reports it.
+    death_position: Option<protocol::Position>,
     /// Chunk the client's chunk-cache centre is at (M4.4 B): the join spawn
     /// chunk first, then the chunk of the newest applied move or `/tp`. The
     /// tick derives a [`StreamChunks`] event whenever this changes, and
@@ -287,6 +298,10 @@ impl Player {
             health: join.health,
             food: join.food,
             saturation: join.saturation,
+            dead: join.health <= 0.0,
+            fall_distance: 0.0,
+            pending_fall_damage: None,
+            death_position: None,
             window_center,
             visible: BTreeMap::new(),
             visible_items: BTreeSet::new(),
@@ -331,6 +346,56 @@ impl Player {
         self.saturation
     }
 
+    /// Whether the player is dead and waiting for a respawn (Шаг 59).
+    pub fn is_dead(&self) -> bool {
+        self.dead
+    }
+
+    /// Sets the health, clamped to `0..=20` (Шаг 59b).
+    pub fn set_health(&mut self, health: f32) {
+        self.health = health.clamp(0.0, 20.0);
+        if self.health <= 0.0 {
+            self.dead = true;
+        }
+    }
+
+    /// Sets the food level, clamped to `0..=20` (Шаг 59c).
+    pub fn set_food(&mut self, food: i32) {
+        self.food = food.clamp(0, 20);
+    }
+
+    /// Sets the food saturation, clamped to `0..=20` (Шаг 59c).
+    pub fn set_saturation(&mut self, saturation: f32) {
+        self.saturation = saturation.clamp(0.0, 20.0);
+    }
+
+    /// Sets the dead flag directly (respawn clears it; a join with health 0
+    /// starts dead).
+    pub fn set_dead(&mut self, dead: bool) {
+        self.dead = dead;
+    }
+
+    /// Takes the fall distance banked on the last landing, if any (Шаг 59b).
+    pub fn take_fall_damage(&mut self) -> Option<f32> {
+        self.pending_fall_damage.take()
+    }
+
+    /// Clears the fall state: called on a teleport and on respawn (Шаг 59b).
+    pub fn reset_fall(&mut self) {
+        self.fall_distance = 0.0;
+        self.pending_fall_damage = None;
+    }
+
+    /// Records where the player died (Шаг 59c), for the respawn packet.
+    pub fn set_death_position(&mut self, position: protocol::Position) {
+        self.death_position = Some(position);
+    }
+
+    /// The last death position, if any (Шаг 59c).
+    pub fn death_position(&self) -> Option<protocol::Position> {
+        self.death_position
+    }
+
     /// Game mode of this player (M4.5 Шаг 7.3).
     pub fn game_mode(&self) -> i32 {
         self.game_mode
@@ -372,6 +437,7 @@ impl Player {
         self.position.z = z;
         self.ticks_since_broadcast = super::entities::UPDATE_INTERVAL;
         self.teleport_confirmed = false;
+        self.reset_fall();
     }
 
     /// The window event for the centre this player's position implies, or
@@ -539,7 +605,28 @@ impl Player {
     /// No movement is validated in M4 (ARCH-M4 §0): the values are accepted
     /// as they arrive.
     pub fn apply_move(&mut self, update: &MoveUpdate) {
+        let old_y = self.position.y;
+        let was_on_ground = self.position.on_ground();
         self.position.apply(update);
+        // Fall distance (Шаг 59b): the client's on_ground bit is the landing
+        // event; while airborne the downward delta accumulates. Vanilla keeps
+        // the same per-tick `fallDistance` on the server and applies it on the
+        // landing tick.
+        if self.position.on_ground() {
+            if !was_on_ground && self.fall_distance > 0.0 {
+                self.pending_fall_damage = Some(self.fall_distance);
+            }
+            self.fall_distance = 0.0;
+        } else {
+            let dy = old_y - self.position.y;
+            if dy > 0.0 {
+                self.fall_distance += dy as f32;
+            } else if dy < 0.0 {
+                // Jumping or being pushed up starts a new fall, not a
+                // continuation of the old one.
+                self.fall_distance = 0.0;
+            }
+        }
     }
 
     /// Applies only the angles of a decoded rotation-carrying packet (Шаг

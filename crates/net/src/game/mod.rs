@@ -272,6 +272,10 @@ pub struct GameConfig {
     /// the traced one (S21 l2 has the full command set, `docs/MECHANICS.md`
     /// 25.0c). Empty by default, so no player is an operator.
     pub ops: Vec<protocol::Uuid>,
+    /// The `keep_inventory` rule (Шаг 59c): with it a death keeps the
+    /// inventory and spawns no dropped items. Default `false`, the rule of the
+    /// s33/s59fall traces.
+    pub keep_inventory: bool,
 }
 
 /// Operator level an operator joins with.
@@ -306,6 +310,7 @@ impl Default for GameConfig {
             recipes: None,
             loot: None,
             ops: Vec::new(),
+            keep_inventory: false,
         }
     }
 }
@@ -544,6 +549,7 @@ fn game_loop(
     scheduler.set_store(config.store.clone());
     scheduler.set_items(config.items.clone());
     scheduler.set_registries(config.registries.clone());
+    scheduler.set_keep_inventory(config.keep_inventory);
     scheduler.set_clock(Arc::clone(&config.clock));
     let mut recorder = Recorder::new(config.period);
     let mut replay = Replay::new(open_replay());
@@ -1024,6 +1030,13 @@ fn apply<W: std::io::Write>(
                 if !player.inventory_mut().select(slot) {
                     warn!(player = id, slot, "hotbar slot outside 0..=8");
                 }
+            }
+        }
+        ToGame::ClientCommand { id, action } => {
+            // The death screen's respawn is action 0; the other client-command
+            // actions are not modelled.
+            if action == protocol::ClientCommand::PERFORM_RESPAWN {
+                scheduler.respawn(id);
             }
         }
         ToGame::ContainerClick { id, click } => {

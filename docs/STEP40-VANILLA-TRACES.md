@@ -840,3 +840,37 @@ Health 5 Fire 0; tick1 Health 1 Fire 300; tick2 удалён. Значит Healt
 damage 58 + 1 = 59 = max → слот пуст (`container_set_slot`, count 0).
 **`/give minecraft:wooden_pickaxe[minecraft:damage=N]`** работает (форма
 компонента). Источник — `s32-samples.json` (`tools/testclient`).
+
+### 7.16 Урон от падения, смерть, респавн (59a, `s59fall` + `s33`)
+
+**Урон от падения (`s59fall`).** С полного здоровья 20 падения с высот
+4/5/6/7/8/10/13/20 дали урон 1/2/3/4/5/7/10/17, т.е. **`damage = h - 3`**
+(ваниль: `ceil(fallDistance - 3)`, difficulty normal). Пакеты: только
+`set_health` (кровь не отдельным пакетом в этой серии).
+
+**Смерть (`s33` + `s59fall`).** `/damage 100` → `system_chat` с компонентом
+смерти (`translate` = `death.attack.generic` для generic-урона, `with` —
+компонент игрока с `click_event`/`hover_event`), затем
+`entity_event` (id 34: `i32 eid` + `u8 event`) с **event 3** (анимация
+смерти), затем `set_health` health 0 (food/saturation прежние). Дропы при
+`keep_inventory=false` — сущности `minecraft:item` (`add_entity` type 72):
+`s33` даёт `PickupDelay 40`, `Motion ≈ (±0.1, 0.2, ±0.1)`.
+
+**Респавн (`s33`).** Serverbound `client_command` (id 12) `00` (action 0 =
+PERFORM_RESPAWN) → clientbound `respawn` (id 84, 65 байт):
+`dimType 0`, `"minecraft:overworld"`, seed i64, gamemode u8, prev gamemode i8,
+isDebug/isFlat bool, death location (dimension + packed pos), portalCooldown
+VarInt, sea level VarInt (63), ещё один VarInt `00` (`data_to_keep` —
+**unverified**). Далее `player_position`, `set_default_spawn_position`,
+`game_event` **13** (`00 00 00 00`), `entity_event` **24**, затем полный
+набор чанков, `container_set_content` и `set_health` 20/20/5.
+
+**`immediate_respawn=true`.** Сервер шлёт `game_event` **11** value `1.0`;
+клиент не показывает экран смерти и **сам** отправляет `client_command 0`
+(в записи `clientCommandRows=1`, сразу после `entity_event 3`). Отдельного
+серверного пути нет — правило клиентское.
+
+**`keep_inventory=true`.** Камень 5 → 5 через смерть/респавн: инвентарь
+сохраняется (второй прогон `step59-s59fall2`; первый был невалиден — камень не
+выдали). Счётчик `deathSpawns` в артефакте шумный (шаблонный мир уже содержит
+предметы), поэтому опора — инвентарь.

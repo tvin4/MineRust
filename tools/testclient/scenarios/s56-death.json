@@ -1,0 +1,20 @@
+{
+  "tags": ["item"],
+  "id": "s56",
+  "title": "our server: fall damage, death, respawn and a pickup after death (59e)",
+  "playerA": "DeathA",
+  "controlPortA": 25571,
+  "settleMs": 700,
+  "fallHeight": 31,
+  "standX": 100,
+  "standZ": -50,
+  "standY": 200.0,
+  "geometry": [
+    "fill 94 199 -56 110 199 -44 minecraft:bedrock",
+    "fill 94 200 -56 110 200 -44 minecraft:stone",
+    "fill 94 201 -56 110 240 -44 minecraft:air",
+    "setblock 100 200 -50 minecraft:stone",
+    "setblock 101 200 -50 minecraft:stone"
+  ],
+  "notes": "Ours-only (step 59e). A is op; the runner passes -OursOps DeathA and -OursDevGeometry. A gets one stone with /give, is teleported 31 blocks above the stone platform and falls to death (fall damage = h - 3, so 28 from full health); the death drops the stone (keep_inventory is off). After the death screen A respawns through the client_command path, is teleported back to the death spot and picks the stone up again. Checks: dead at health 0, respawn at full health, and the stone back in the inventory (the pickup-after-death debt 55d). SOURCE: s59fall (fall damage, death, drops) and s33 (respawn)."
+}

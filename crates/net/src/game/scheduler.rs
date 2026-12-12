@@ -123,6 +123,9 @@ pub struct Scheduler {
     /// Static registries (Шаг 58): item id → name, so a held tool can be
     /// classified. Set from `GameConfig` after construction.
     registries: Option<std::sync::Arc<data::RegistryIds>>,
+    /// The `keep_inventory` rule (Шаг 59): with it a death keeps the inventory
+    /// and spawns no dropped items. Default `false` (the s33/s59fall rule).
+    keep_inventory: bool,
 }
 
 impl Scheduler {
@@ -180,6 +183,7 @@ impl Scheduler {
             drop_rng: super::rng::DropRng::new(DROP_RNG_SEED),
             items: None,
             registries: None,
+            keep_inventory: false,
         }
     }
 
@@ -426,6 +430,7 @@ impl Scheduler {
         // region. Entity streaming is transport state: it never touches the
         // replay journal.
         self.update_swimming();
+        self.apply_fall_damage();
         self.step_items();
         self.damage_items();
         self.maintain_items();
@@ -561,6 +566,11 @@ impl Scheduler {
         self.registries = registries;
     }
 
+    /// Sets the `keep_inventory` rule (Шаг 59).
+    pub(crate) fn set_keep_inventory(&mut self, keep_inventory: bool) {
+        self.keep_inventory = keep_inventory;
+    }
+
     /// The numeric item id of a namespaced item name (Шаг 58c `/give`).
     pub(crate) fn item_id(&self, name: &str) -> Option<i32> {
         self.registries.as_deref()?.entry_id("minecraft:item", name)
@@ -620,6 +630,255 @@ impl Scheduler {
             slot,
             item: new_stack,
         })
+    }
+
+    /// Fall damage pass (Шаг 59b): consumes the distance banked on each
+    /// landing and applies `ceil(distance - 3)` to the player.
+    ///
+    /// SOURCE: the s59fall trace (falls from full health): heights
+    /// 4/5/6/7/8/10/13/20 gave damage 1/2/3/4/5/7/10/17, i.e. `h - 3`.
+    fn apply_fall_damage(&mut self) {
+        let mut hits: Vec<(PlayerId, f32)> = Vec::new();
+        for region in &mut self.regions {
+            let ids: Vec<PlayerId> = region.player_ids().collect();
+            for id in ids {
+                let Some(fall) = region.get_mut(id).and_then(Player::take_fall_damage) else {
+                    continue;
+                };
+                let damage = (fall - 3.0).ceil();
+                if damage > 0.0 {
+                    hits.push((id, damage));
+                }
+            }
+        }
+        for (id, damage) in hits {
+            self.damage_player(id, damage);
+        }
+    }
+
+    /// Applies `amount` survival damage to a player (Шаг 59b/c): lowers the
+    /// health, sends `set_health` to that player and starts the death at zero.
+    ///
+    /// Creative (`1`) and spectator (`3`) players take no damage — the s33
+    /// trace only covers survival.
+    pub(crate) fn damage_player(&mut self, id: PlayerId, amount: f32) {
+        let Some(region_id) = self.region_of(id) else {
+            return;
+        };
+        let (health, food, saturation) = {
+            let Some(player) = self
+                .region_mut(region_id)
+                .and_then(|region| region.get_mut(id))
+            else {
+                return;
+            };
+            if player.is_dead() || matches!(player.game_mode(), 1 | 3) {
+                return;
+            }
+            let health = (player.health() - amount).max(0.0);
+            player.set_health(health);
+            (health, player.food(), player.saturation())
+        };
+        let _ = self.deliver(
+            id,
+            ServerMessage::SetHealth(protocol::SetHealth {
+                health,
+                food,
+                saturation,
+            }),
+        );
+        if health <= 0.0 {
+            self.die(id, region_id);
+        }
+    }
+
+    /// The death effects (Шаг 59c): the death animation to the player and the
+    /// same-region observers, then the inventory drop when `keep_inventory` is
+    /// off. The dead flag itself is set by [`Player::set_health`].
+    fn die(&mut self, id: PlayerId, region_id: RegionId) {
+        let keep_inventory = self.keep_inventory;
+        let (position, drops) = {
+            let Some(player) = self
+                .region_mut(region_id)
+                .and_then(|region| region.get_mut(id))
+            else {
+                return;
+            };
+            let position = player.position();
+            player.set_death_position(protocol::Position {
+                x: position.x.floor() as i32,
+                y: position.y.floor() as i32,
+                z: position.z.floor() as i32,
+            });
+            let drops: Vec<protocol::ItemStack> = if keep_inventory {
+                Vec::new()
+            } else {
+                let drops = player
+                    .inventory()
+                    .slots()
+                    .iter()
+                    .filter(|stack| !stack.is_empty())
+                    .cloned()
+                    .collect();
+                let slots = player.inventory().slots().len() as i16;
+                for slot in 0..slots {
+                    player
+                        .inventory_mut()
+                        .set_creative(slot, protocol::ItemStack::empty());
+                }
+                drops
+            };
+            (position, drops)
+        };
+
+        let event = protocol::EntityEvent {
+            entity_id: id,
+            event: protocol::EntityEvent::EVENT_DEATH,
+        };
+        let _ = self.deliver(id, ServerMessage::EntityEvent(event));
+        let observers: Vec<PlayerId> = self
+            .region(region_id)
+            .map(|region| region.player_ids().filter(|other| *other != id).collect())
+            .unwrap_or_default();
+        for other in observers {
+            let _ = self.deliver(other, ServerMessage::EntityEvent(event));
+        }
+        for stack in drops {
+            self.spawn_death_drop(stack, position);
+        }
+    }
+
+    /// Spawns one inventory stack at the death position (Шаг 59c): the s33
+    /// death drops carry `PickupDelay 40` and `Motion ≈ (±0.1, 0.2, ±0.1)`.
+    fn spawn_death_drop(&mut self, stack: protocol::ItemStack, position: super::region::PlayerPos) {
+        let id = self.allocate_entity_id();
+        let (px, pz) = {
+            let rng = self.drop_rng();
+            (rng.signed() * 0.25, rng.signed() * 0.25)
+        };
+        let (vx, vz) = {
+            let rng = self.drop_rng();
+            (rng.signed() * 0.1, rng.signed() * 0.1)
+        };
+        let uuid = self.drop_rng().fill_uuid();
+        let pos = [position.x + px, position.y + 0.2, position.z + pz];
+        let item = super::item_entity::ItemEntity {
+            id,
+            uuid,
+            stack,
+            pos,
+            velocity: [vx, 0.2, vz],
+            age: 0,
+            pickup_delay: 40,
+            on_ground: false,
+            ticks_since_update: 0,
+            last_update_pos: pos,
+            update_due: false,
+            merge_ticks: 0,
+            merge_due: false,
+            lava_ticks: 0,
+        };
+        self.insert_item(item);
+    }
+
+    /// Respawns a dead player (Шаг 59c): resets the vitals, moves to the world
+    /// spawn and sends the trace's respawn sequence — `respawn`,
+    /// `player_position`, `game_event` 13, `entity_event` 24,
+    /// `container_set_content` and `set_health`.
+    ///
+    /// SOURCE: the s33/s59fall respawn (serverbound `client_command 0`):
+    /// `respawn` → `player_position` → … → `game_event 13` → `entity_event 24`
+    /// → `container_set_content` → `set_health` (health 20, food 20, sat 5).
+    pub(crate) fn respawn(&mut self, id: PlayerId) {
+        let Some(region_id) = self.region_of(id) else {
+            return;
+        };
+        let (spawn, game_mode, death, state_id, items) = {
+            let Some(player) = self
+                .region_mut(region_id)
+                .and_then(|region| region.get_mut(id))
+            else {
+                return;
+            };
+            if !player.is_dead() {
+                return;
+            }
+            let spawn = player.spawn();
+            let game_mode = player.game_mode();
+            let death = player.death_position();
+            player.set_health(20.0);
+            player.set_food(20);
+            player.set_saturation(5.0);
+            player.set_dead(false);
+            player.reset_fall();
+            player.teleport(
+                f64::from(spawn.x) + 0.5,
+                f64::from(spawn.y),
+                f64::from(spawn.z) + 0.5,
+            );
+            let state_id = player.inventory().state_id();
+            let items = player.inventory().slots().to_vec();
+            (spawn, game_mode, death, state_id, items)
+        };
+
+        let respawn = protocol::Respawn {
+            dimension_type: 0,
+            dimension: "minecraft:overworld".to_owned(),
+            // The hashed seed is not carried by `PlayerJoin`; zero is a
+            // placeholder until the join values expose it (debt).
+            seed: 0,
+            game_mode: game_mode as u8,
+            previous_game_mode: game_mode as i8,
+            is_debug: false,
+            is_flat: false,
+            death_location: death.map(|position| ("minecraft:overworld".to_owned(), position)),
+            portal_cooldown: 0,
+            sea_level: 63,
+            data_to_keep: 0,
+        };
+        let teleport_id = self.next_teleport_id();
+        let _ = self.deliver(id, ServerMessage::Respawn(respawn));
+        let _ = self.deliver(
+            id,
+            ServerMessage::PlayerPosition {
+                teleport_id,
+                x: f64::from(spawn.x) + 0.5,
+                y: f64::from(spawn.y),
+                z: f64::from(spawn.z) + 0.5,
+                yaw: 0.0,
+                pitch: 0.0,
+            },
+        );
+        let _ = self.deliver(
+            id,
+            ServerMessage::GameEvent(protocol::GameEvent {
+                event: 13,
+                value: 0.0,
+            }),
+        );
+        let _ = self.deliver(
+            id,
+            ServerMessage::EntityEvent(protocol::EntityEvent {
+                entity_id: id,
+                event: 24,
+            }),
+        );
+        let _ = self.deliver(
+            id,
+            ServerMessage::ContainerSetContent {
+                state_id,
+                items,
+                carried: protocol::ItemStack::empty(),
+            },
+        );
+        let _ = self.deliver(
+            id,
+            ServerMessage::SetHealth(protocol::SetHealth {
+                health: 20.0,
+                food: 20,
+                saturation: 5.0,
+            }),
+        );
     }
 
     /// Destroys dropped items that stand in lava (Шаг 57a).

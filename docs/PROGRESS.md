@@ -3,7 +3,7 @@
 Полный план: `ARCHITECTURE.md` (раздел 8 — этапы M0–M10).
 Правила для агента: `AGENTS.md`.
 
-**Текущий этап: Шаг 58 (11.12.2026) — инструменты и износ предметов (S4, 50h).**
+**Текущий этап: Шаг 59 (12.12.2026) — урон, смерть, респавн игрока (S5).**
 
 ## Архив (шаги 1–36)
 
@@ -956,3 +956,40 @@ pitch 2.2602763, seed случаен). Тесты: префикс payload, см�
 **Gate 58:** fmt 0, clippy `-D warnings` 0, `cargo test --workspace` 0,
 тайминг-набор 0, `run-all -Standard` PASS=27 FAIL=0 (s55 PASS).
 `repo 4 359 МБ, data 19 005 МБ, free 158.3 ГБ`.
+
+## Шаг 59: урон, смерть, респавн игрока (12.12.2026)
+
+**59a — данные (сделано, STEP40 7.16).** Новый ванильный `s59fall`: с 20
+здоровья падения с 4/5/6/7/8/10/13/20 → урон 1/2/3/4/5/7/10/17 = **`h - 3`**.
+Смерть (`s33`+`s59fall`): `system_chat` (`translate death.attack.generic`),
+`entity_event` (id 34, event 3), `set_health` 0; дропы `keep_inventory=false`
+(`PickupDelay 40`, `Motion (±0.1,0.2,±0.1)`). Респавн: `client_command` (12)
+`00` → `respawn` (84) → `player_position` → `game_event` 13 → `entity_event`
+24 → `set_health` 20/20/5. `immediate_respawn` — клиентское (сам шлёт
+`client_command 0`, `game_event` 11).
+
+**59b — урон от падения (сделано).** `Player.fall_distance`/
+`pending_fall_damage`; `Scheduler::apply_fall_damage` → `ceil(d-3)`;
+`damage_player` шлёт `set_health` пострадавшему (креатив/спектатор — нет).
+
+**59c — смерть/дропы/респавн (сделано).** `entity_event` 3 игроку и
+наблюдателям; дроп всех слотов (`keep_inventory=false`, `PickupDelay 40`),
+иначе инвентарь сохраняется (`GameConfig.keep_inventory`, по умолчанию false);
+`respawn` по `client_command 0` (сброс vitals, `respawn`, `player_position`,
+`game_event` 13, `entity_event` 24, `container_set_content`, `set_health`).
+Новые пакеты protocol: `ClientCommand` (12), `Respawn` (84), `EntityEvent` (34),
+побайтные тесты на s33.
+
+**59d — подбор после смерти (сделано).** `s56` возвращает игрока `/tp` на
+место смерти; камень снова в инвентаре.
+
+**59e — `s56` (сделано).** 31 блок падения → смерть (28), дроп, респавн,
+`/tp` назад, подбор. В `run-all -Standard` (`-OursOps DeathA`).
+
+**Долги 59:** сообщение смерти записано, но `system_chat` не отправляется;
+респавн на мировой спавн без пере-отправки окна чанков (в `s56` позиция
+возвращается `/tp`); seed/`data_to_keep` в `respawn` — заглушки (`unverified`).
+
+**Gate 59:** fmt 0, clippy `-D warnings` 0, `cargo test --workspace` 0,
+тайминг-набор 0, `run-all -Standard` PASS=28 FAIL=0 (s56 PASS).
+`repo 4 367 МБ, data 19 338 МБ, free 158.8 ГБ`.

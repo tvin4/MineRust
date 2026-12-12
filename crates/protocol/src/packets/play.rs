@@ -2555,6 +2555,185 @@ fn read_count(reader: &mut PacketReader<'_>) -> Result<usize, CodecError> {
     usize::try_from(count).map_err(|_| CodecError::NegativeLength(count))
 }
 
+/// Serverbound Client Command (play id 12): a `VarInt` action.
+///
+/// SOURCE: the s33 (step 40b) and s59fall traces — the death-screen respawn is
+/// the one-byte payload `00` (PERFORM_RESPAWN).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClientCommand {
+    /// Action id (`0` = perform respawn).
+    pub action: i32,
+}
+
+impl ClientCommand {
+    /// Packet id of Client Command (play state, serverbound).
+    pub const ID: u32 = 12;
+
+    /// Key that resolves the Client Command id at runtime.
+    pub const KEY: PacketKey =
+        PacketKey::serverbound(ProtocolState::Play, "minecraft:client_command", Self::ID);
+
+    /// The action the death screen sends and the server answers with
+    /// [`Respawn`].
+    pub const PERFORM_RESPAWN: i32 = 0;
+
+    /// Decodes the payload; the packet id must already be consumed.
+    pub fn decode_payload(reader: &mut PacketReader<'_>) -> Result<Self, CodecError> {
+        Ok(Self {
+            action: reader.read_varint()?,
+        })
+    }
+
+    /// Encodes the payload (packet id excluded).
+    pub fn encode_payload(&self) -> Vec<u8> {
+        let mut writer = PacketWriter::new();
+        writer.write_varint(self.action);
+        writer.into_bytes()
+    }
+}
+
+/// Clientbound Entity Event (play id 34): a 4-byte entity id and one event
+/// byte. The two bytes are the whole packet (the s33 death rows are 5 bytes).
+///
+/// SOURCE: s33/s59fall — entity event `3` is the death animation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EntityEvent {
+    /// Network entity id.
+    pub entity_id: i32,
+    /// Event id.
+    pub event: u8,
+}
+
+impl EntityEvent {
+    /// Packet id of Entity Event (play state, clientbound).
+    pub const ID: u32 = 34;
+
+    /// Key that resolves the Entity Event id at runtime.
+    pub const KEY: PacketKey =
+        PacketKey::clientbound(ProtocolState::Play, "minecraft:entity_event", Self::ID);
+
+    /// The living entity death animation (s33 death, event `3`).
+    pub const EVENT_DEATH: u8 = 3;
+
+    /// Encodes the payload (packet id excluded).
+    pub fn encode_payload(&self) -> Vec<u8> {
+        let mut writer = PacketWriter::new();
+        writer.write_i32(self.entity_id);
+        writer.write_u8(self.event);
+        writer.into_bytes()
+    }
+
+    /// Decodes the payload; the packet id must already be consumed.
+    pub fn decode_payload(reader: &mut PacketReader<'_>) -> Result<Self, CodecError> {
+        Ok(Self {
+            entity_id: reader.read_i32()?,
+            event: reader.read_u8()?,
+        })
+    }
+}
+
+/// Clientbound Respawn (play id 84): the dimension, seed and game mode the
+/// client resets to, the death location and the portal cooldown.
+///
+/// SOURCE: the s33 respawn payload
+/// `00 13 6d…world 04 13 91 24 51 35 54 e1 00 00 00 00 01 13 6d…world
+/// 00 00 19 3f ff fc e0 c9 00 3f 00` = dimension type 0, overworld, seed,
+/// gamemode 0, previous 0, not debug, not flat, death location overworld
+/// (100,201,-50), portal cooldown 0, sea level 63, `00`. The last `00` is
+/// carried as `data_to_keep`; its name is **unverified** (the trace only shows
+/// the value 0).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Respawn {
+    /// Dimension type id (`0` = overworld in the traced level).
+    pub dimension_type: i32,
+    /// Dimension identifier.
+    pub dimension: String,
+    /// Hashed world seed.
+    pub seed: i64,
+    /// Game mode after the respawn.
+    pub game_mode: u8,
+    /// Game mode before the respawn.
+    pub previous_game_mode: i8,
+    /// Whether the level is a debug world.
+    pub is_debug: bool,
+    /// Whether the level is a superflat world.
+    pub is_flat: bool,
+    /// Where the player died, if the server reports it.
+    pub death_location: Option<(String, Position)>,
+    /// Portal cooldown in ticks.
+    pub portal_cooldown: i32,
+    /// Level sea level.
+    pub sea_level: i32,
+    /// Value the trace carries after the sea level; name **unverified**.
+    pub data_to_keep: i32,
+}
+
+impl Respawn {
+    /// Packet id of Respawn (play state, clientbound).
+    pub const ID: u32 = 84;
+
+    /// Key that resolves the Respawn id at runtime.
+    pub const KEY: PacketKey =
+        PacketKey::clientbound(ProtocolState::Play, "minecraft:respawn", Self::ID);
+
+    /// Encodes the payload (packet id excluded).
+    pub fn encode_payload(&self) -> Result<Vec<u8>, CodecError> {
+        let mut writer = PacketWriter::new();
+        writer.write_varint(self.dimension_type);
+        writer.write_string(&self.dimension, MAX_STRING_CHARS)?;
+        writer.write_i64(self.seed);
+        writer.write_u8(self.game_mode);
+        writer.write_i8(self.previous_game_mode);
+        writer.write_bool(self.is_debug);
+        writer.write_bool(self.is_flat);
+        match &self.death_location {
+            Some((dimension, position)) => {
+                writer.write_bool(true);
+                writer.write_string(dimension, MAX_STRING_CHARS)?;
+                writer.write_position(*position);
+            }
+            None => writer.write_bool(false),
+        }
+        writer.write_varint(self.portal_cooldown);
+        writer.write_varint(self.sea_level);
+        writer.write_varint(self.data_to_keep);
+        Ok(writer.into_bytes())
+    }
+
+    /// Decodes the payload; the packet id must already be consumed.
+    pub fn decode_payload(reader: &mut PacketReader<'_>) -> Result<Self, CodecError> {
+        let dimension_type = reader.read_varint()?;
+        let dimension = reader.read_string(MAX_STRING_CHARS)?;
+        let seed = reader.read_i64()?;
+        let game_mode = reader.read_u8()?;
+        let previous_game_mode = reader.read_i8()?;
+        let is_debug = reader.read_bool()?;
+        let is_flat = reader.read_bool()?;
+        let death_location = if reader.read_bool()? {
+            let dimension = reader.read_string(MAX_STRING_CHARS)?;
+            Some((dimension, reader.read_position()?))
+        } else {
+            None
+        };
+        let portal_cooldown = reader.read_varint()?;
+        let sea_level = reader.read_varint()?;
+        let data_to_keep = reader.read_varint()?;
+        Ok(Self {
+            dimension_type,
+            dimension,
+            seed,
+            game_mode,
+            previous_game_mode,
+            is_debug,
+            is_flat,
+            death_location,
+            portal_cooldown,
+            sea_level,
+            data_to_keep,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3764,5 +3943,70 @@ mod chat_tests {
         assert_eq!(decoded.z, -51.5);
         assert!((decoded.volume - 0.4).abs() < 1e-6);
         assert_eq!(decoded.seed, 0);
+    }
+    /// `client_command` (serverbound): the death-screen respawn is one byte.
+    /// SOURCE: s33/s59fall, serverbound `00`.
+    #[test]
+    fn client_command_decodes_the_respawn_action() {
+        let raw = hex("00");
+        let mut reader = PacketReader::new(&raw);
+        let decoded = ClientCommand::decode_payload(&mut reader).expect("decodable");
+        reader.ensure_empty().expect("no trailing bytes");
+        assert_eq!(decoded.action, ClientCommand::PERFORM_RESPAWN);
+        assert_eq!(decoded.encode_payload(), raw);
+    }
+
+    /// `entity_event` (clientbound): 4-byte entity id + 1 event byte. SOURCE:
+    /// s33 death row `00 00 05 38 03` (entity 1336, event 3).
+    #[test]
+    fn entity_event_roundtrips_the_s33_death_row() {
+        let raw = hex("00 00 05 38 03");
+        let mut reader = PacketReader::new(&raw);
+        let decoded = EntityEvent::decode_payload(&mut reader).expect("decodable");
+        reader.ensure_empty().expect("no trailing bytes");
+        assert_eq!(
+            decoded,
+            EntityEvent {
+                entity_id: 1336,
+                event: EntityEvent::EVENT_DEATH,
+            }
+        );
+        assert_eq!(decoded.encode_payload(), raw);
+    }
+
+    /// `respawn` (clientbound): the exact s33 payload after the death screen.
+    /// SOURCE: s33 respawn (37417 ms), 65 bytes.
+    #[test]
+    fn respawn_roundtrips_the_s33_payload() {
+        let raw = hex("00 13 6d 69 6e 65 63 72 61 66 74 3a 6f 76 65 72 77 6f 72 6c 64 04 13 91 24 51 35 54 e1 00 00 00 00 01 13 6d 69 6e 65 63 72 61 66 74 3a 6f 76 65 72 77 6f 72 6c 64 00 00 19 3f ff fc e0 c9 00 3f 00");
+        let packet = Respawn {
+            dimension_type: 0,
+            dimension: "minecraft:overworld".to_owned(),
+            seed: 293_737_985_876_514_017,
+            game_mode: 0,
+            previous_game_mode: 0,
+            is_debug: false,
+            is_flat: false,
+            death_location: Some((
+                "minecraft:overworld".to_owned(),
+                Position {
+                    x: 100,
+                    y: 201,
+                    z: -50,
+                },
+            )),
+            portal_cooldown: 0,
+            sea_level: 63,
+            data_to_keep: 0,
+        };
+        assert_eq!(
+            packet.encode_payload().expect("encodable"),
+            raw,
+            "encodes the trace bytes"
+        );
+        let mut reader = PacketReader::new(&raw);
+        let decoded = Respawn::decode_payload(&mut reader).expect("decodable");
+        reader.ensure_empty().expect("no trailing bytes");
+        assert_eq!(decoded, packet);
     }
 }
