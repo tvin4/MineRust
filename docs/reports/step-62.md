@@ -93,4 +93,5 @@
 ## Коммиты
 
 - `8a137a6` — backlog + prompts шага 62 (первый коммит).
-- (итоговый) — 62a–62d, 62e/f/g замеры, отчёт.
+- `0da8b47` — 62a–62d + замеры 62e/f/g: `-Smoke`/`-Tags auto`, impact map,
+  nightly, gui-разметка, README/PROGRESS/BACKLOG, отчёт.
