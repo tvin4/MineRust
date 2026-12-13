@@ -2020,6 +2020,35 @@ fn the_pickup_delay_sentinel_blocks_merging() {
     );
 }
 
+/// Шаг 69c: the "never pick up" sentinel does not tick down (vanilla skips the
+/// sentinel), while an ordinary delay does.
+#[test]
+fn the_infinite_pickup_delay_never_ticks_down() {
+    let (mut scheduler, _receiver_a, _receiver_b) = two_players();
+    scheduler.insert_item(far_item(
+        10,
+        100.5,
+        1,
+        super::scheduler::INFINITE_PICKUP_DELAY,
+        0,
+    ));
+    scheduler.insert_item(far_item(11, 110.5, 1, 40, 0));
+    for tick in 1..=80u64 {
+        scheduler.tick(tick, Instant::now());
+    }
+    let region = scheduler.region(SINGLE_REGION).expect("the region");
+    assert_eq!(
+        region.item(10).expect("the sentinel item").pickup_delay,
+        super::scheduler::INFINITE_PICKUP_DELAY,
+        "the sentinel stays 32767 after 80 ticks"
+    );
+    assert_eq!(
+        region.item(11).expect("the ordinary item").pickup_delay,
+        0,
+        "an ordinary delay ticks to zero"
+    );
+}
+
 /// An item at Age 6000 despawns (Шаг 56b).
 #[test]
 fn an_aged_item_despawns() {

@@ -62,6 +62,13 @@ pub const ITEM_LIFETIME_TICKS: i32 = 6000;
 /// sets Health 1, the second removes it).
 pub const LAVA_DEATH_TICKS: u32 = 2;
 
+/// The `PickupDelay` "never pick up" sentinel (Шаг 69c).
+///
+/// Vanilla stores the delay as a short and skips its decrement when it is this
+/// value, so such an item never becomes pickable and never merges
+/// (`docs/audit/item-entities.md` §1).
+pub const INFINITE_PICKUP_DELAY: i32 = 32767;
+
 /// Sound played where an item dies in lava (49c `s49fluid`): `sound_id` 700,
 /// source 8, volume 0.4. The pitch is one traced sample (`unverified`).
 pub const LAVA_DEATH_SOUND_ID: i32 = 700;
@@ -1242,7 +1249,7 @@ impl Scheduler {
                     if b.item != a.item || b.components != a.components {
                         continue;
                     }
-                    if a.pd == 32767 || b.pd == 32767 {
+                    if a.pd == INFINITE_PICKUP_DELAY || b.pd == INFINITE_PICKUP_DELAY {
                         continue;
                     }
                     let sum = a.count + b.count;
@@ -1351,7 +1358,7 @@ impl Scheduler {
             let ids: Vec<i32> = region.items().map(|item| item.id).collect();
             for id in ids {
                 if let Some(item) = region.item_mut(id) {
-                    if item.pickup_delay > 0 {
+                    if item.pickup_delay > 0 && item.pickup_delay != INFINITE_PICKUP_DELAY {
                         item.pickup_delay -= 1;
                     }
                 }
