@@ -158,17 +158,27 @@ impl Shaped {
         if self.width > 2 || self.height > 2 {
             return false;
         }
-        for offset_x in 0..=(2 - self.width) {
-            for offset_y in 0..=(2 - self.height) {
-                if self.matches_at(grid, offset_x, offset_y) {
-                    return true;
-                }
+        // Шаг 70c: vanilla tries the mirrored pattern too (unless the pattern
+        // is symmetrical), so a shaped recipe crafts in both orientations.
+        for (offset_x, offset_y) in
+            (0..=(2 - self.width)).flat_map(|x| (0..=(2 - self.height)).map(move |y| (x, y)))
+        {
+            if self.matches_at(grid, offset_x, offset_y, false)
+                || self.matches_at(grid, offset_x, offset_y, true)
+            {
+                return true;
             }
         }
         false
     }
 
-    fn matches_at(&self, grid: &[Option<i32>; 4], offset_x: usize, offset_y: usize) -> bool {
+    fn matches_at(
+        &self,
+        grid: &[Option<i32>; 4],
+        offset_x: usize,
+        offset_y: usize,
+        mirrored: bool,
+    ) -> bool {
         for y in 0..2 {
             for x in 0..2 {
                 let item = grid[y * 2 + x];
@@ -177,8 +187,13 @@ impl Shaped {
                     && y >= offset_y
                     && y < offset_y + self.height
                 {
+                    let cell = if mirrored {
+                        self.width - 1 - (x - offset_x)
+                    } else {
+                        x - offset_x
+                    };
                     self.cells
-                        .get((y - offset_y) * self.width + (x - offset_x))
+                        .get((y - offset_y) * self.width + cell)
                         .and_then(|cell| cell.as_ref())
                 } else {
                     None
@@ -447,6 +462,12 @@ mod tests {
               "pattern": ["##", "##"],
               "result": {"id": "minecraft:crafting_table"}
             },
+            "minecraft:birch_planks": {
+              "type": "minecraft:crafting_shaped",
+              "key": {"#": "minecraft:oak_planks", "%": "minecraft:stick"},
+              "pattern": ["#%"],
+              "result": {"id": "minecraft:birch_planks"}
+            },
             "minecraft:oak_slab": {
               "type": "minecraft:crafting_shaped",
               "key": {"#": "minecraft:oak_planks"},
@@ -469,7 +490,7 @@ mod tests {
     #[test]
     fn only_two_by_two_crafting_recipes_are_kept() {
         let recipes = recipes();
-        assert_eq!(recipes.len(), 3, "smelting and the 3-wide slab are skipped");
+        assert_eq!(recipes.len(), 4, "smelting and the 3-wide slab are skipped");
         assert!(!recipes.is_empty());
     }
 
@@ -524,5 +545,22 @@ mod tests {
         let recipes = recipes();
         assert!(recipes.matching(&[Some(1060), None, None, None]).is_none());
         assert!(recipes.matching(&[None, None, None, None]).is_none());
+    }
+
+    /// Шаг 70c: a shaped recipe matches its mirror too (vanilla tries the
+    /// mirrored pattern when the pattern is not symmetrical).
+    #[test]
+    fn a_shaped_recipe_matches_mirrored() {
+        let recipes = recipes();
+        let planks = 63;
+        let stick = 1060;
+        let straight = recipes
+            .matching(&[Some(planks), Some(stick), None, None])
+            .map(|recipe| recipe.id.as_str());
+        assert_eq!(straight, Some("minecraft:birch_planks"));
+        let mirrored = recipes
+            .matching(&[Some(stick), Some(planks), None, None])
+            .map(|recipe| recipe.id.as_str());
+        assert_eq!(mirrored, Some("minecraft:birch_planks"));
     }
 }

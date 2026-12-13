@@ -469,21 +469,28 @@ impl Inventory {
     }
 
     fn swap_with_hotbar(&mut self, slot: i16, button: i8) {
-        if (0..HOTBAR_SLOTS as i8).contains(&button) {
-            let hotbar = HOTBAR_START + i16::from(button);
-            let Some(index) = self.slot_index(slot) else {
-                return;
-            };
-            let Some(hotbar_index) = self.slot_index(hotbar) else {
-                return;
-            };
-            if index == hotbar_index {
-                return;
+        // Vanilla's SWAP button is a hotbar index 0..=8 (menu slots 36..=44)
+        // or 40 for the offhand (menu slot 45, Шаг 70c).
+        let other = if button == 40 {
+            45
+        } else if (0..HOTBAR_SLOTS as i8).contains(&button) {
+            HOTBAR_START + i16::from(button)
+        } else {
+            if slot == ContainerClick::OUTSIDE_SLOT {
+                // Swapping with the cursor is not traced; debt.
             }
-            self.slots.swap(index, hotbar_index);
-        } else if slot == ContainerClick::OUTSIDE_SLOT {
-            // Swapping with the cursor is not traced; debt.
+            return;
+        };
+        let Some(index) = self.slot_index(slot) else {
+            return;
+        };
+        let Some(other_index) = self.slot_index(other) else {
+            return;
+        };
+        if index == other_index {
+            return;
         }
+        self.slots.swap(index, other_index);
     }
 
     fn throw(&mut self, slot: i16, button: i8) {
@@ -492,6 +499,11 @@ impl Inventory {
         // Both buttons are verified by the S31 records (step 43b.3): button 0
         // drops exactly one item (slot 9 keeps 1), button 1 clears the stack
         // (slot 9 empty).
+        // Шаг 70c: vanilla's THROW needs an empty cursor; with a stack on the
+        // cursor the click does nothing (it used to drop the cursor stack).
+        if !self.cursor.is_empty() {
+            return;
+        }
         let take = |stack: &mut ItemStack| {
             if stack.is_empty() {
                 return;
@@ -505,12 +517,8 @@ impl Inventory {
                 *stack = ItemStack::empty();
             }
         };
-        if self.cursor.is_empty() {
-            if let Some(index) = self.slot_index(slot) {
-                take(&mut self.slots[index]);
-            }
-        } else {
-            take(&mut self.cursor);
+        if let Some(index) = self.slot_index(slot) {
+            take(&mut self.slots[index]);
         }
     }
 
@@ -1544,6 +1552,73 @@ mod tests {
             None,
         );
         assert!(inventory.stack(36).expect("slot").is_empty());
+    }
+
+    /// Шаг 70c: SWAP button 40 exchanges the stack with the offhand (menu
+    /// slot 45), not with a hotbar slot.
+    #[test]
+    fn swap_with_the_offhand_button_uses_slot_45() {
+        let items = item_info();
+        let mut inventory = Inventory::empty();
+        inventory.set_creative(9, ItemStack::new(1, 3));
+        let state = inventory.state_id();
+        inventory.click(
+            &click(
+                state,
+                9,
+                40,
+                ContainerClick::MODE_SWAP,
+                &[],
+                HashedStack::EMPTY,
+            ),
+            &items,
+            None,
+        );
+        assert_eq!(inventory.stack(45).expect("offhand").item, 1);
+        assert!(inventory.stack(9).expect("main").is_empty());
+    }
+
+    /// Шаг 70c: THROW with a stack on the cursor does nothing (vanilla needs
+    /// an empty cursor); it used to drop the cursor stack.
+    #[test]
+    fn a_throw_with_a_stack_on_the_cursor_does_nothing() {
+        let items = item_info();
+        let mut inventory = Inventory::empty();
+        inventory.set_creative(9, ItemStack::new(1, 5));
+        let state = inventory.state_id();
+        inventory.click(
+            &click(
+                state,
+                9,
+                0,
+                ContainerClick::MODE_PICKUP,
+                &[],
+                HashedStack::EMPTY,
+            ),
+            &items,
+            None,
+        );
+        assert_eq!(inventory.cursor().item, 1, "the stack is on the cursor");
+        inventory.set_creative(10, ItemStack::new(1060, 2));
+        let state = inventory.state_id();
+        inventory.click(
+            &click(
+                state,
+                10,
+                0,
+                ContainerClick::MODE_THROW,
+                &[],
+                HashedStack::EMPTY,
+            ),
+            &items,
+            None,
+        );
+        assert_eq!(
+            inventory.stack(10).expect("slot").count,
+            2,
+            "the clicked slot is untouched"
+        );
+        assert_eq!(inventory.cursor().item, 1, "the cursor is untouched");
     }
 
     #[test]
