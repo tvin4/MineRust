@@ -72,4 +72,5 @@
 ## Коммиты
 
 - `54895e6` — docs: промпт шага 69 и долг системы обновлений соседей.
-- (итоговый) — 69a–69e, отчёт.
+- `888f8d0` — 69a–69e: `docs/audit/item-entities.md`, фикс sentinel
+  `PickupDelay` с тестом, MECHANICS/BACKLOG/SOURCES, отчёт.
