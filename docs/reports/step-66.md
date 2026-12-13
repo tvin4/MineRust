@@ -62,4 +62,6 @@ gradle-кэше; `vanilla-src` не создан. Политика хранен�
 
 - `9d2a070` — docs: правила чтения кода ванили, audit-backlog, промпт 66.
 - `0255716` — chore(opencode): curator agent.
-- (итоговый) — 66a–66e, отчёт.
+- `4131ef9` — 66a/66b/66c/66d/66e: `vanilla-src.ps1`, гигиена `.java`/`vanilla-src`,
+  `similarity-check.ps1`, `SOURCES.md`, DECISIONS/README, INFO-шаг в `run-all`,
+  отчёт.
