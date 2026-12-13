@@ -10,10 +10,11 @@
 //! `tools/generate-block-tags.ps1` and lives under `$env:MINERUST_DATA\reports`
 //! (never committed). The report is data, not code.
 //!
-//! Debt: the tags carry the tool **kind**, not the tier. A wooden pickaxe and
-//! a diamond pickaxe both "harvest" `minecraft:obsidian` here; vanilla also
-//! requires the tier (diamond+) for a drop. The s32 trace only covers stone,
-//! so the tier rule is not modelled yet.
+//! The `minecraft:needs_*_tool` tags (Шаг 64.0) give the **minimum tier** the
+//! block wants: `min_tier` returns `Stone`/`Iron`/`Diamond`, and
+//! `net::game::tools::mining` requires both the right kind and a sufficient
+//! tier (a wooden pickaxe does not harvest `minecraft:obsidian`). The tier
+//! levels are the vanilla material order (wood/gold = 0 .. netherite = 4).
 
 use std::collections::{BTreeMap, BTreeSet};
 

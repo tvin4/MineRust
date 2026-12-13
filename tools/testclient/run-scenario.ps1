@@ -7558,20 +7558,28 @@ function Invoke-S64dmg {
 	Start-Sleep -Milliseconds 400
 	RunCase 'fire' 0
 
-	# 3. Cactus (A stands against the block at x+1).
+	# 3. Cactus (sand support under it, A stands against the block at x+1).
 	Reset-A
 	Invoke-VanillaConsole $air | Out-Null
-	Invoke-VanillaConsole $cactus | Out-Null
-	Invoke-VanillaConsole ([string]::Format($inv, "tp {0} {1} {2} {3} 0 0", $nickA, ($x + 0.8), ($base + 1.0), ($z + 0.5))) | Out-Null
+	Invoke-VanillaConsole ([string]::Format($inv, "setblock {0} {1} {2} minecraft:sand", ($x + 1), $base, $z)) | Out-Null
+	Invoke-VanillaConsole ([string]::Format($inv, "setblock {0} {1} {2} minecraft:cactus", ($x + 1), ($base + 1), $z)) | Out-Null
+	Invoke-VanillaConsole ([string]::Format($inv, "tp {0} {1} {2} {3} 0 0", $nickA, ($x + 0.9), ($base + 1.0), ($z + 0.5))) | Out-Null
 	Start-Sleep -Milliseconds 400
 	RunCase 'cactus' 0
 
-	# 4. Suffocation (a stone block in the head cell).
+	# 4. Suffocation (a sealed 1x1 pocket; the head block is placed after the tp
+	# so the player cannot be ejected before it lands).
 	Reset-A
 	Invoke-VanillaConsole $air | Out-Null
-	Invoke-VanillaConsole $stoneHead | Out-Null
+	foreach ($dy in @(1, 2)) {
+		foreach ($d in @(@(1, 0), @(-1, 0), @(0, 1), @(0, -1))) {
+			Invoke-VanillaConsole ([string]::Format($inv, "setblock {0} {1} {2} minecraft:stone", ($x + $d[0]), ($base + $dy), ($z + $d[1]))) | Out-Null
+		}
+	}
 	Invoke-VanillaConsole ([string]::Format($inv, "tp {0} {1} {2} {3} 0 0", $nickA, ($x + 0.5), ($base + 1.0), ($z + 0.5))) | Out-Null
-	Start-Sleep -Milliseconds 400
+	Start-Sleep -Milliseconds 300
+	Invoke-VanillaConsole $stoneHead | Out-Null
+	Start-Sleep -Milliseconds 300
 	RunCase 'suffocation' 0
 
 	# 5. Void (below the world).
@@ -7581,16 +7589,21 @@ function Invoke-S64dmg {
 	Start-Sleep -Milliseconds 400
 	RunCase 'void' 0
 
-	# 6. PvP: A taps attack on B; record B's health series and the wire.
+	# 6. PvP: both survival, A 1.5 blocks from B and looking at B; hold attack
+	# for a second (several swings) and record B's health series and the wire.
 	Invoke-VanillaConsole $air | Out-Null
+	Invoke-VanillaConsole ("gamemode survival {0}" -f $nickA) | Out-Null
+	Invoke-VanillaConsole ("gamemode survival {0}" -f $nickB) | Out-Null
 	Invoke-VanillaConsole ("effect give {0} minecraft:instant_health 1 10" -f $nickB) | Out-Null
-	Invoke-VanillaConsole ([string]::Format($inv, "tp {0} {1} {2} {3} 0 0", $nickA, ($x + 0.5), ($base + 1.0), ($z - 1.5))) | Out-Null
+	Invoke-VanillaConsole ("effect give {0} minecraft:instant_health 1 10" -f $nickA) | Out-Null
+	Start-Sleep -Milliseconds 500
 	Invoke-VanillaConsole ([string]::Format($inv, "tp {0} {1} {2} {3} 0 0", $nickB, ($x + 0.5), ($base + 1.0), ($z + 0.5))) | Out-Null
+	Invoke-VanillaConsole ([string]::Format($inv, "tp {0} {1} {2} {3} 0 0", $nickA, ($x + 0.5), ($base + 1.0), ($z - 1.0))) | Out-Null
 	Start-Sleep -Milliseconds 800
 	$bBefore = VitalsB 's64dmg-pvp-b0'
-	Invoke-VanillaConsole ([string]::Format($inv, "tp {0} {1} {2} {3} 0 0", $nickA, ($x + 0.5), ($base + 1.0), ($z - 1.5))) | Out-Null
-	Start-Sleep -Milliseconds 300
-	$null = Invoke-TestCmd $portA (New-KeyCmd 's64dmg-pvp-tap' 'attack' 'tap' 150)
+	$null = Invoke-TestCmd $portA (New-KeyCmd 's64dmg-pvp-down' 'attack' 'down')
+	Start-Sleep -Milliseconds 1200
+	$null = Invoke-TestCmd $portA (New-KeyCmd 's64dmg-pvp-up' 'attack' 'up')
 	$bAfter = $null
 	for ($i = 0; $i -lt 12; $i++) {
 		Start-Sleep -Milliseconds 250
@@ -7604,7 +7617,7 @@ function Invoke-S64dmg {
 
 	$wireNames = @('minecraft:set_health', 'minecraft:set_entity_data', 'minecraft:set_entity_motion',
 		'minecraft:entity_event', 'minecraft:sound', 'minecraft:system_chat', 'minecraft:remove_entities',
-		'minecraft:respawn', 'minecraft:player_combat', 'minecraft:damage_event')
+		'minecraft:respawn', 'minecraft:interact', 'minecraft:player_action', 'minecraft:swing_animation')
 	$wire = @(Get-S40WireRows $trace.FullName $wireNames)
 
 	$lavaCase = @($cases | Where-Object { $_.case -eq 'lava' })[0]
@@ -10033,7 +10046,18 @@ function Invoke-S58 {
 		return $v
 	}
 
-	# 1. Lava: feet in the lava column.
+	# 1. Cactus: A stands against the cactus at (x+2). 1 damage per 10 ticks.
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's58-cactus-tp' `
+			([string]::Format($inv, 'tp {0} {1} {2}', ($x + 1.9), 201.0, ($z + 0.5))))
+	Start-Sleep -Milliseconds 500
+	$cactusBefore = (Invoke-TestCmd $portA (New-VitalsCmd 's58-cactus-before')).result
+	Start-Sleep -Seconds 2
+	$cactusAfter = (Invoke-TestCmd $portA (New-VitalsCmd 's58-cactus-after')).result
+	Add-Check $Result 'S58: the cactus damages the player' `
+		([double]$cactusAfter.health -le ([double]$cactusBefore.health - 2.0)) `
+		("health {0} -> {1}" -f $cactusBefore.health, $cactusAfter.health)
+
+	# 2. Lava: feet in the lava column.
 	$null = Invoke-TestCmd $portA (New-CommandCmd 's58-lava-tp' `
 			([string]::Format($inv, 'tp {0} {1} {2}', ($x + 0.5), 201.25, ($z + 0.5))))
 	$lavaDead = Wait-Dead 's58-lava'

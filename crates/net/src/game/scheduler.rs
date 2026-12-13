@@ -753,6 +753,7 @@ impl Scheduler {
                 let head_y = (position.y + 1.62).floor() as i32;
                 let in_lava = store.is_lava_at(x, feet_y, z) || store.is_lava_at(x, head_y, z);
                 let in_fire = is_named(&store, x, feet_y, z, "minecraft:fire");
+                let in_cactus = touches_cactus(&store, position);
                 if in_lava {
                     player.set_fire_ticks(300);
                 } else if player.fire_ticks() > 0 {
@@ -767,6 +768,10 @@ impl Scheduler {
                     hits.push((id, 4.0, "death.attack.lava"));
                 } else if burning {
                     hits.push((id, 1.0, "death.attack.inFire"));
+                } else if in_cactus {
+                    // Contact damage; the captured series (~1 per 0.4 s) does not
+                    // name a death key, so `death.attack.cactus` is `unverified`.
+                    hits.push((id, 1.0, "death.attack.cactus"));
                 } else if position.y < f64::from(MIN_Y) {
                     hits.push((id, 4.0, "death.attack.outOfWorld"));
                 }
@@ -1691,4 +1696,26 @@ fn is_named(store: &ChunkStore, x: i32, y: i32, z: i32, name: &str) -> bool {
         .block(x, y, z)
         .and_then(|state| store.blocks().block_name(state))
         .is_some_and(|block| block == name)
+}
+
+/// Whether the player's 0.6-wide box overlaps a `minecraft:cactus` cell
+/// (Шаг 65b): the box half-width is 0.3, so a neighbouring cell only counts
+/// when the fractional position is within 0.3 of that border.
+fn touches_cactus(store: &ChunkStore, position: super::region::PlayerPos) -> bool {
+    let fx = position.x - position.x.floor();
+    let fz = position.z - position.z.floor();
+    let x = position.x.floor() as i32;
+    let z = position.z.floor() as i32;
+    let feet = position.y.floor() as i32;
+    let candidates = [
+        (fx > 0.7, x + 1, z),
+        (fx < 0.3, x - 1, z),
+        (fz > 0.7, x, z + 1),
+        (fz < 0.3, x, z - 1),
+    ];
+    candidates.iter().any(|&(overlap, nx, nz)| {
+        overlap
+            && (is_named(store, nx, feet, nz, "minecraft:cactus")
+                || is_named(store, nx, feet + 1, nz, "minecraft:cactus"))
+    })
 }
