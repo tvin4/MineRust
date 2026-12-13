@@ -62,9 +62,16 @@ const PLAYER_HEIGHT: f64 = 1.8;
 ///
 /// SOURCE: the S17 trace's `replace-short-grass`, `replace-snow` and
 /// `replace-water` cases (the placed stone won the cell), plus the three air
-/// blocks the report and the break code already use. Flowers and tall grass
-/// are **not** in the trace; they stay debt instead of being guessed at.
-const REPLACEABLE: [&str; 3] = ["minecraft:water", "minecraft:short_grass", "minecraft:snow"];
+/// blocks the report and the break code already use. Water and lava both carry
+/// the vanilla "replaceable" property (Шаг 68c), so a block may be placed into
+/// either fluid. Flowers and tall grass are **not** in the trace; they stay
+/// debt instead of being guessed at.
+const REPLACEABLE: [&str; 4] = [
+    "minecraft:water",
+    "minecraft:lava",
+    "minecraft:short_grass",
+    "minecraft:snow",
+];
 
 /// Applies one creative pick (Шаг 24a): the selected slot and, when the item
 /// was not in the hotbar, the new slot content.
@@ -260,7 +267,13 @@ pub(super) fn place<W: std::io::Write>(
         );
         return;
     }
-    if !is_replaceable(blocks, target_state) {
+    // A slab target is not "replaceable" in the fluid/plant sense, but the
+    // same slab item may fill it into a double slab (Шаг 68c); that is decided
+    // once the held item is known.
+    let target_is_slab = blocks
+        .block_name(target_state)
+        .is_some_and(|name| name.ends_with("_slab"));
+    if !is_replaceable(blocks, target_state) && !target_is_slab {
         // A non-replaceable target is not a placement at all (the client
         // would show the block's own use); only the ack is certain.
         ack(scheduler, id, sequence);
@@ -284,19 +297,31 @@ pub(super) fn place<W: std::io::Write>(
         return;
     };
     let lookup = |cell: Position| store.block(cell.x, cell.y, cell.z);
-    let Some(new_state) = placed_state(
-        blocks,
-        &lookup,
-        item_name,
-        face,
-        cursor.1,
-        player.position().yaw,
-        target,
-        target_state,
-        clicked_replaceable,
-    ) else {
+    // Шаг 68c: a slab item on its own slab fills the cell (double slab)
+    // instead of being refused as a non-replaceable target.
+    let new_state = if let Some(filled) = slab_double(blocks, target_state, item_name) {
+        filled
+    } else if target_is_slab {
+        // A different item (or a slab already double) on a slab is not a
+        // placement; the interaction belongs to the block, so only the ack.
         ack(scheduler, id, sequence);
         return;
+    } else {
+        let Some(state) = placed_state(
+            blocks,
+            &lookup,
+            item_name,
+            face,
+            cursor.1,
+            player.position().yaw,
+            target,
+            target_state,
+            clicked_replaceable,
+        ) else {
+            ack(scheduler, id, sequence);
+            return;
+        };
+        state
     };
     match store.set_block(target.x, target.y, target.z, new_state) {
         Ok(_) => {
@@ -345,6 +370,31 @@ pub(super) fn place<W: std::io::Write>(
             ack(scheduler, id, sequence);
         }
     }
+}
+
+/// The state of a slab filled into a double slab (Шаг 68c).
+///
+/// Vanilla's slab rule: clicking a slab item on its own not-yet-double slab
+/// fills that cell (the type becomes double, waterlogged false) instead of
+/// placing a second block; the item and the block share a name here.
+fn slab_double(blocks: &BlockStates, target_state: i32, item_name: &str) -> Option<i32> {
+    if !item_name.ends_with("_slab") {
+        return None;
+    }
+    let name = blocks.block_name(target_state)?;
+    if name != item_name {
+        return None;
+    }
+    let properties = blocks.properties(target_state)?;
+    if properties.get("type").map(String::as_str) == Some("double") {
+        return None;
+    }
+    let mut overrides = Properties::new();
+    overrides.insert("type".to_owned(), "double".to_owned());
+    if properties.contains_key("waterlogged") {
+        overrides.insert("waterlogged".to_owned(), "false".to_owned());
+    }
+    blocks.state_id_with_overrides(name, &overrides)
 }
 
 /// The cell a click on `position` with `face` places into.
@@ -936,6 +986,7 @@ mod tests {
               "minecraft:air": {"states": [{"id": 0, "default": true}]},
               "minecraft:stone": {"states": [{"id": 1, "default": true}]},
               "minecraft:water": {"states": [{"id": 89, "default": true}]},
+              "minecraft:lava": {"states": [{"id": 90, "default": true}]},
               "minecraft:short_grass": {"states": [{"id": 98, "default": true}]},
               "minecraft:snow": {"states": [{"id": 4000, "default": true}]},
               "minecraft:oak_log": {"states": [
@@ -947,7 +998,8 @@ mod tests {
                 {"id": 15180, "default": true, "properties": {"type": "bottom", "waterlogged": "false"}},
                 {"id": 15181, "properties": {"type": "top", "waterlogged": "false"}},
                 {"id": 15182, "properties": {"type": "bottom", "waterlogged": "true"}},
-                {"id": 15183, "properties": {"type": "top", "waterlogged": "true"}}
+                {"id": 15183, "properties": {"type": "top", "waterlogged": "true"}},
+                {"id": 15184, "properties": {"type": "double", "waterlogged": "false"}}
               ]},
               "minecraft:oak_stairs": {"states": [
                 {"id": 5494, "default": true, "properties": {"facing": "south", "half": "bottom", "shape": "straight", "waterlogged": "false"}},
@@ -1040,6 +1092,34 @@ mod tests {
         )
         .expect("a slab state");
         assert_eq!(high, 15181);
+    }
+
+    /// Шаг 68c: a block may be placed into lava, as into water (both fluids
+    /// carry the vanilla `replaceable` property).
+    #[test]
+    fn a_block_replaces_lava_and_water() {
+        let blocks = blocks();
+        assert!(is_replaceable(&blocks, 89), "water is replaceable");
+        assert!(is_replaceable(&blocks, 90), "lava is replaceable");
+        assert!(!is_replaceable(&blocks, 1), "stone is not");
+        assert!(is_replaceable(&blocks, 98), "short grass is (trace)");
+    }
+
+    /// Шаг 68c: the same slab item on a not-yet-double slab fills that cell
+    /// (double, waterlogged false); another item or an already-double slab
+    /// yields nothing.
+    #[test]
+    fn a_slab_on_its_own_slab_becomes_double() {
+        let blocks = blocks();
+        // The bottom, the top and the waterlogged bottom all fill to double.
+        assert_eq!(slab_double(&blocks, 15180, OAK_SLAB), Some(15184));
+        assert_eq!(slab_double(&blocks, 15181, OAK_SLAB), Some(15184));
+        assert_eq!(slab_double(&blocks, 15182, OAK_SLAB), Some(15184));
+        // Already double: nothing.
+        assert_eq!(slab_double(&blocks, 15184, OAK_SLAB), None);
+        // A different item or a different block: nothing.
+        assert_eq!(slab_double(&blocks, 15180, "minecraft:stone"), None);
+        assert_eq!(slab_double(&blocks, 1, OAK_SLAB), None);
     }
 
     /// The S17 `stairs-south-view` and `stairs-west-view` cases: yaw picks the
