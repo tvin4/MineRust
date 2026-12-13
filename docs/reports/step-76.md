@@ -76,5 +76,5 @@ NBT). Тесты: `cells_decode_through_the_palette_and_packed_data`,
 ## Коммиты
 
 - `8729ab8` — docs: промпт шага 76 и порядок после AUDIT.
-- (итоговый) — 76a/76b/76d: `world::snapshot`, `world-snapshot`,
+- `222c277` — 76a/76b/76d: `world::snapshot`, `world-snapshot`,
   `probe-oracle.ps1`, `docs/WORLD-SNAPSHOT.md`, отчёт.
