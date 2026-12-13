@@ -1,21 +1,26 @@
 # tools/testclient/probe-oracle.ps1 - one command series on the vanilla stand for
-# the world-state oracle (Шаг 76b).
+# the world-state oracle (Шаг 76b/76e).
 #
 # Starts the owner's vanilla server jar in $VanillaDir, waits for "Done (",
-# writes a short series of console commands (forceload, setblock, fill,
-# tick freeze/step, save-all flush) and stops it. The caller snapshots the
-# world with `world-snapshot` before and after and diffs the two files.
+# optionally copies a base world into `$VanillaDir\world` first, writes a short
+# series of console commands (forceload, setblock, fill, tick freeze/step,
+# save-all flush) and stops it. The caller snapshots the world with
+# `world-snapshot` after the flush and diffs the files.
 #
-# Storage policy (class B, research data): the world under $VanillaDir is
-# written by the vanilla server itself (it is the living stand world); logs
-# stay under its own `logs/`. Nothing is written into the repository.
+# Storage policy (class B, research data): the run directory and its world copy
+# live under %MINERUST_DATA%; the world is written by the vanilla server
+# itself. Nothing is written into the repository.
 #
 # Usage:
-#   powershell -File tools/testclient/probe-oracle.ps1
+#   powershell -File tools/testclient/probe-oracle.ps1 -VanillaDir <dir> -WorldSource <template> -Series blocks
+#   powershell -File tools/testclient/probe-oracle.ps1 -VanillaDir <dir> -Series none
 [CmdletBinding()]
 param(
 	[string]$VanillaDir = 'E:\MineRust-data\vanilla',
 	[string]$Jar = '',
+	[string]$WorldSource = '',
+	[ValidateSet('none', 'blocks')]
+	[string]$Series = 'blocks',
 	[int]$TimeoutSec = 180
 )
 $ErrorActionPreference = 'Stop'
@@ -30,7 +35,17 @@ $jar = if ($Jar) { $Jar } else {
 	$candidates | Select-Object -First 1
 }
 if (-not $jar) { throw "no server jar under $VanillaDir" }
+
+if ($WorldSource) {
+	if (-not (Test-Path -LiteralPath $WorldSource)) { throw "no base world at $WorldSource" }
+	$target = Join-Path $VanillaDir 'world'
+	if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+	& robocopy $WorldSource $target /E /NFL /NDL /NJH /NJS /NP | Out-Null
+	if ($LASTEXITCODE -ge 8) { throw "robocopy failed with $LASTEXITCODE" }
+	Write-Host ("probe-oracle: base world copied from {0}" -f $WorldSource)
+}
 $log = Join-Path (Join-Path $VanillaDir 'logs') 'latest.log'
+if (-not (Test-Path (Join-Path $VanillaDir 'logs'))) { New-Item -ItemType Directory -Path (Join-Path $VanillaDir 'logs') | Out-Null }
 if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue }
 
 $info = New-Object System.Diagnostics.ProcessStartInfo
@@ -60,15 +75,16 @@ try {
 	}
 	if (-not $ready) { throw "vanilla did not report Done within $TimeoutSec s" }
 
-	$commands = @(
-		'forceload add 96 -60 128 -40',
-		'setblock 100 210 -50 minecraft:stone',
-		'fill 102 210 -50 105 210 -50 minecraft:oak_planks',
-		'setblock 100 210 -50 minecraft:dirt',
-		'tick freeze',
-		'tick step 5',
-		'save-all flush'
-	)
+	$commands = @('forceload add 96 -60 128 -40')
+	if ($Series -eq 'blocks') {
+		$commands += @(
+			'setblock 100 210 -50 minecraft:stone',
+			'fill 102 210 -50 105 210 -50 minecraft:oak_planks',
+			'tick freeze',
+			'tick step 2'
+		)
+	}
+	$commands += 'save-all flush'
 	foreach ($command in $commands) {
 		$process.StandardInput.WriteLine($command)
 		$process.StandardInput.Flush()
@@ -81,7 +97,7 @@ try {
 		$process.Kill()
 		throw 'vanilla did not stop within 120 s'
 	}
-	Write-Host ("probe-oracle: series done, log {0}" -f $log)
+	Write-Host ("probe-oracle: series={0} done, log {1}" -f $Series, $log)
 } finally {
 	if (-not $process.HasExited) { $process.Kill() }
 }

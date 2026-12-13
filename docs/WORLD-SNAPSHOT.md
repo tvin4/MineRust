@@ -45,7 +45,7 @@ u32 chunk_count
 
 ```powershell
 # снимок диапазона чанков региона (ваниль после save-all flush или шаблон)
-target\debug\world-snapshot.exe --region <...\region> --from 0 -4 --to 8 -2 --out snap.bin
+target\release\world-snapshot.exe --region <...\region> --from 0 -4 --to 8 -2 --blocks <reports\blocks.json> --out snap.bin
 
 # адресный дифф двух снимков (клетки/свет/карты/сущности)
 target\debug\world-snapshot.exe diff snap-a.bin snap-b.bin [--limit 32]

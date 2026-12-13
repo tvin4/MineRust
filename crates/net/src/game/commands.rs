@@ -1335,7 +1335,10 @@ fn build_snapshot(
     Ok(chunks)
 }
 
-/// The canonical text of a state id: `name` or `name[key=value,...]`.
+/// The canonical text of a state id: `name` or `name[key=value,...]` with the
+/// **full** property set (Шаг 76e: the disk palette stores only some
+/// properties, so the snapshot bin resolves the stored entries through the same
+/// report and prints the full set too).
 fn state_text(blocks: &data::BlockStates, state: i32) -> String {
     let Some(name) = blocks.block_name(state) else {
         return "minecraft:unknown".to_owned();

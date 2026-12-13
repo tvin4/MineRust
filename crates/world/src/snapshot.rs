@@ -46,6 +46,10 @@ pub enum SnapshotError {
 /// One decoded block state, canonical text `name[key=value,...]`.
 pub type StateText = String;
 
+/// The caller's canonical text for one stored palette entry (name + explicitly
+/// stored properties); Шаг 76e resolves both sides through the block report.
+pub type CanonicalState = dyn Fn(&str, Option<&BTreeMap<String, String>>) -> String;
+
 /// One section of a chunk: cells and the stored light arrays.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SectionSnapshot {
@@ -99,12 +103,23 @@ pub struct Snapshot {
 impl Snapshot {
     /// Builds a snapshot from stored chunks (any order; the result is sorted).
     pub fn from_chunks(chunks: &[Chunk]) -> Result<Self, SnapshotError> {
+        Self::from_chunks_with(chunks, &|name, properties| stored_text(name, properties))
+    }
+
+    /// Builds a snapshot with a caller-supplied canonical text for a palette
+    /// entry, e.g. the **full** property set resolved through the block report
+    /// (Шаг 76e: the disk stores only some properties, the wire expands all of
+    /// them, so both sides must print the same canonical form).
+    pub fn from_chunks_with(
+        chunks: &[Chunk],
+        canonical: &CanonicalState,
+    ) -> Result<Self, SnapshotError> {
         let mut out: Vec<ChunkSnapshot> = Vec::with_capacity(chunks.len());
         for chunk in chunks {
             let mut sections = Vec::with_capacity(chunk.sections.len());
             for section in &chunk.sections {
                 let states = match &section.block_states {
-                    Some(tag) => decode_cells(tag)?,
+                    Some(tag) => decode_cells(tag, canonical)?,
                     None => vec!["minecraft:air".to_owned(); CELLS_PER_SECTION],
                 };
                 sections.push(SectionSnapshot {
@@ -470,7 +485,7 @@ fn bytes(values: &[i8]) -> Vec<u8> {
 }
 
 /// Decodes the 4096 cells of a `block_states` compound.
-fn decode_cells(tag: &NbtTag) -> Result<Vec<StateText>, SnapshotError> {
+fn decode_cells(tag: &NbtTag, canonical: &CanonicalState) -> Result<Vec<StateText>, SnapshotError> {
     let NbtTag::Compound(map) = tag else {
         return Err(SnapshotError::Shape(
             "block_states is not a compound".into(),
@@ -484,7 +499,10 @@ fn decode_cells(tag: &NbtTag) -> Result<Vec<StateText>, SnapshotError> {
     }
     let entries: Vec<StateText> = palette
         .iter()
-        .map(canonical_state)
+        .map(|entry| {
+            let (name, properties) = palette_entry(entry)?;
+            Ok::<StateText, SnapshotError>(canonical(&name, properties.as_ref()))
+        })
         .collect::<Result<_, _>>()?;
     let Some(NbtTag::LongArray(words)) = map.get("data") else {
         if entries.len() == 1 {
@@ -524,14 +542,13 @@ fn bits_for(len: usize) -> usize {
     bits
 }
 
-/// The canonical text of one palette entry: `name` or `name[key=value,...]`.
-///
-/// The template mixes three stored shapes (the same three `wire_section`
-/// reads): a plain name string, a compound with the name under `id`, `Name`
-/// or the empty key, and properties under `properties` (or `Properties`).
-fn canonical_state(tag: &NbtTag) -> Result<StateText, SnapshotError> {
-    let (name, properties) = match tag {
-        NbtTag::String(name) => (name.clone(), None),
+/// One palette entry: the name and the explicitly stored properties (the disk
+/// stores the three shapes `wire_section` reads).
+fn palette_entry(
+    tag: &NbtTag,
+) -> Result<(String, Option<BTreeMap<String, String>>), SnapshotError> {
+    match tag {
+        NbtTag::String(name) => Ok((name.clone(), None)),
         NbtTag::Compound(map) => {
             let name = ["id", "Name", ""]
                 .iter()
@@ -542,35 +559,47 @@ fn canonical_state(tag: &NbtTag) -> Result<StateText, SnapshotError> {
                 .ok_or_else(|| SnapshotError::Shape("palette entry has no name".into()))?;
             let properties = match map.get("properties").or_else(|| map.get("Properties")) {
                 None => None,
-                Some(NbtTag::Compound(values)) => Some(values),
+                Some(NbtTag::Compound(values)) => {
+                    let mut out = BTreeMap::new();
+                    for (key, value) in values {
+                        let NbtTag::String(value) = value else {
+                            return Err(SnapshotError::Shape(
+                                "property value is not a string".into(),
+                            ));
+                        };
+                        out.insert(key.clone(), value.clone());
+                    }
+                    Some(out)
+                }
                 Some(_) => {
                     return Err(SnapshotError::Shape(
                         "property values are not a compound".into(),
                     ))
                 }
             };
-            (name, properties)
+            Ok((name, properties))
         }
-        _ => return Err(SnapshotError::Shape("palette entry is not a name".into())),
-    };
-    let mut text = name;
+        _ => Err(SnapshotError::Shape("palette entry is not a name".into())),
+    }
+}
+
+/// The stored palette text: `name` or `name[key=value,...]` as written on disk.
+fn stored_text(name: &str, properties: Option<&BTreeMap<String, String>>) -> String {
+    let mut text = name.to_owned();
     if let Some(properties) = properties {
-        let mut parts = Vec::with_capacity(properties.len());
-        for (key, value) in properties {
-            let NbtTag::String(value) = value else {
-                return Err(SnapshotError::Shape(
-                    "property value is not a string".into(),
-                ));
-            };
-            parts.push(format!("{key}={value}"));
-        }
-        if !parts.is_empty() {
+        if !properties.is_empty() {
             text.push('{');
-            text.push_str(&parts.join(","));
+            text.push_str(
+                &properties
+                    .iter()
+                    .map(|(key, value)| format!("{key}={value}"))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
             text.push('}');
         }
     }
-    Ok(text)
+    text
 }
 
 /// One stored block entity record.

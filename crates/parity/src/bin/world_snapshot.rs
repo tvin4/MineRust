@@ -13,6 +13,7 @@
 
 use std::path::PathBuf;
 
+use data::BlockStates;
 use world::{diff, load_region, Chunk, Snapshot};
 
 fn main() {
@@ -28,10 +29,11 @@ fn main() {
     }
 }
 
-/// `--region <dir> [--from X Z] [--to X Z] --out <file>`.
+/// `--region <dir> [--from X Z] [--to X Z] --out <file> [--blocks <report>]`.
 fn snapshot_mode(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let mut region: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
+    let mut blocks_report: Option<PathBuf> = None;
     let mut from = (-2, -2);
     let mut to = (2, 2);
     let mut index = 0;
@@ -42,6 +44,9 @@ fn snapshot_mode(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             }
             "--out" => {
                 out = Some(PathBuf::from(take(args, &mut index)?));
+            }
+            "--blocks" => {
+                blocks_report = Some(PathBuf::from(take(args, &mut index)?));
             }
             "--from" => {
                 from = (number(args, &mut index)?, number(args, &mut index)?);
@@ -55,11 +60,18 @@ fn snapshot_mode(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     }
     let region = region.ok_or("--region is required")?;
     let out = out.ok_or("--out is required")?;
+    let canonical = match &blocks_report {
+        Some(path) => Some(canonicaliser(path)?),
+        None => None,
+    };
     let chunks = load_chunks(&region, from, to)?;
     if chunks.is_empty() {
         return Err(format!("no chunks in {region:?} for {from:?}..={to:?}").into());
     }
-    let snapshot = Snapshot::from_chunks(&chunks)?;
+    let snapshot = match &canonical {
+        Some(canonical) => Snapshot::from_chunks_with(&chunks, canonical.as_ref())?,
+        None => Snapshot::from_chunks(&chunks)?,
+    };
     snapshot.write_zlib(&out)?;
     let hash = hex(&snapshot.hash());
     let cells: usize = snapshot
@@ -137,6 +149,59 @@ fn diff_mode(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         println!("worlds match");
     }
     Ok(())
+}
+
+/// A canonicaliser that prints the **full** property set of a stored palette
+/// entry, resolved through the block report (Шаг 76e: the disk stores only some
+/// properties, the wire expands all of them).
+fn canonicaliser(
+    report: &PathBuf,
+) -> Result<Box<world::CanonicalState>, Box<dyn std::error::Error>> {
+    let text = std::fs::read_to_string(report)?;
+    let blocks = BlockStates::parse(&text, report.display().to_string())?;
+    let closure = move |name: &str, stored: Option<&std::collections::BTreeMap<String, String>>| {
+        let overrides = stored.cloned().unwrap_or_default();
+        let id = blocks.state_id_with_overrides(name, &overrides);
+        let Some(properties) = id.and_then(|id| blocks.properties(id)) else {
+            return stored_text(name, stored);
+        };
+        let mut out = name.to_owned();
+        if !properties.is_empty() {
+            out.push('{');
+            out.push_str(
+                &properties
+                    .iter()
+                    .map(|(key, value)| format!("{key}={value}"))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+            out.push('}');
+        }
+        out
+    };
+    Ok(Box::new(closure))
+}
+
+/// The stored text, used when the report does not know the entry.
+fn stored_text(
+    name: &str,
+    properties: Option<&std::collections::BTreeMap<String, String>>,
+) -> String {
+    let mut text = name.to_owned();
+    if let Some(properties) = properties {
+        if !properties.is_empty() {
+            text.push('{');
+            text.push_str(
+                &properties
+                    .iter()
+                    .map(|(key, value)| format!("{key}={value}"))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+            text.push('}');
+        }
+    }
+    text
 }
 
 /// Loads and filters the chunks of `region` in `from..=to`.
