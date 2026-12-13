@@ -173,7 +173,8 @@ fn start(
         // The instant break of Шаг 18: the start removes the block and
         // announces it, with no timer and no crack stages.
         stop_dig(scheduler, id, None);
-        break_block::break_blocks(scheduler, store, id, position, state, drops);
+        let effective = drops_for(scheduler, rules, store, state, id, drops);
+        break_block::break_blocks(scheduler, store, id, position, state, effective);
         wear(scheduler, id);
         ack(scheduler, id, sequence);
         return;
@@ -190,6 +191,18 @@ fn start(
         ack(scheduler, id, sequence);
         return;
     };
+    // Шаг 67c: vanilla also breaks on the *start* when one tick already
+    // completes the block (`progress >= 1`), not only when the hardness is
+    // zero: a fast tool on a soft block (e.g. 8/0.2/30 = 1.33) destroys it
+    // with no crack timer, and the client sends no finish.
+    if step >= 1.0 {
+        stop_dig(scheduler, id, None);
+        let effective = drops_for(scheduler, rules, store, state, id, drops);
+        break_block::break_blocks(scheduler, store, id, position, state, effective);
+        wear(scheduler, id);
+        ack(scheduler, id, sequence);
+        return;
+    }
     if dig::current(scheduler, id).is_some_and(|dig| dig.position == position) {
         ack(scheduler, id, sequence);
         return;
@@ -206,6 +219,32 @@ fn start(
         },
     );
     ack(scheduler, id, sequence);
+}
+
+/// The drop rules a break may use (Шаг 67c).
+///
+/// Vanilla ties two things to the same flag (`hasCorrectToolForDrops`): the
+/// `/30` divisor and whether the block drops at all. A bare hand on stone
+/// therefore mines at `/100` *and* leaves nothing. A missing report keeps the
+/// old trust (the drops are passed through).
+fn drops_for<'a>(
+    scheduler: &Scheduler,
+    rules: DigRules<'_>,
+    store: &ChunkStore,
+    state: i32,
+    id: PlayerId,
+    drops: DropRules<'a>,
+) -> DropRules<'a> {
+    let Some(report) = rules.hardness else {
+        return drops;
+    };
+    let Some(name) = store.blocks().block_name(state) else {
+        return drops;
+    };
+    if report.requires_tool(state) && !scheduler.held_mining(id, name).correct {
+        return DropRules::none();
+    }
+    drops
 }
 
 /// Whether the report marks `state` as an instant block (`hardness = 0`).
@@ -363,7 +402,8 @@ fn finish(
             return;
         }
     }
-    break_block::break_blocks(scheduler, store, id, position, state, drops);
+    let effective = drops_for(scheduler, rules, store, state, id, drops);
+    break_block::break_blocks(scheduler, store, id, position, state, effective);
     wear(scheduler, id);
     ack(scheduler, id, sequence);
 }

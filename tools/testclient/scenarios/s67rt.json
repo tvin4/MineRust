@@ -1,0 +1,19 @@
+{
+  "tags": ["world"],
+  "id": "s67rt",
+  "title": "random ticks: a cactus age advances under /tick step (67.0)",
+  "playerA": "RandA",
+  "controlPortA": 25571,
+  "settleMs": 700,
+  "ticks": 400,
+  "standX": 118,
+  "standZ": -50,
+  "standY": 201.0,
+  "geometry": [
+    "fill 94 199 -60 126 199 -40 minecraft:bedrock",
+    "fill 94 200 -60 126 200 -40 minecraft:stone",
+    "fill 94 201 -60 126 205 -40 minecraft:air",
+    "fill 100 201 -58 115 201 -43 minecraft:cactus"
+  ],
+  "notes": "Both targets (step 67.0). A 16x16 field of 256 cacti on a stone floor at y=201 sits next to the player (stand 118,201,-50). The client reads the age of 16 diagonal cells with the mod's `block` command (client-side state, updated by block_update), so both targets are observed the same way. Vanilla: RCON `gamerule random_tick_speed 0` + `tick freeze` + `tick step 400` must leave every age at 0 (control); then speed 3 and 400 more steps must age at least one of the 16 (expected ~4: 400 ticks x 3 attempts / 4096 cells per section). Ours: the geometry comes from -OursDevGeometry and the runner sets random_tick_speed 3; `/tick freeze` + `/tick step 400` through the client command must age at least one cell. The per-cell age semantics (one random tick = +1, growth at 15, ceiling 3) is covered by unit tests; this scenario confirms the live dispatch and rate. SOURCE: docs/specs-notes/random-ticks.md (vanilla code read locally, 13.12.2026)."
+}

@@ -1564,6 +1564,105 @@ fn a_survival_break_spawns_the_drop_item_and_the_pass_streams_it() {
     assert!(scheduler.refresh_entities().is_empty());
 }
 
+/// Шаг 67c: the drops and the `/30` divisor follow the same "right tool" flag
+/// in vanilla. A bare hand on stone mines at `/100` and leaves nothing; the
+/// block is still removed.
+#[test]
+fn a_bare_hand_break_of_a_tool_block_drops_nothing() {
+    let store = store_with_traced_chunk();
+    let hardness = test_hardness_with_tool(1.5);
+    let (mut scheduler, _receiver_a, _receiver_b) = two_players();
+    scheduler.set_block_tools(Some(test_block_tools()));
+    let registries = drop_registries();
+    let loot = drop_loot();
+    let drops = DropRules {
+        loot: Some(&loot),
+        registries: Some(&registries),
+    };
+    let mut replay = Replay::<Vec<u8>>::new(None);
+    block_action::apply(
+        &mut scheduler,
+        &mut replay,
+        0,
+        Some(&store),
+        super::dig::DigRules {
+            hardness: Some(&hardness),
+            tolerance_ticks: None,
+        },
+        drops,
+        BlockAction {
+            id: 1,
+            action: PlayerAction::ACTION_FINISH,
+            position: traced_position(),
+            sequence: 5,
+        },
+    );
+    assert_eq!(
+        store.block(93, 123, -22),
+        Some(0),
+        "the block is still removed"
+    );
+    assert_eq!(
+        scheduler
+            .region(SINGLE_REGION)
+            .expect("the region")
+            .item_count(),
+        0,
+        "no drop without the right tool"
+    );
+}
+
+/// Шаг 67c: vanilla breaks on the *start* when one tick already completes the
+/// block (`progress >= 1`), not only when the hardness is zero. A diamond
+/// pickaxe on a 0.1-hardness block is 8/0.1/30 = 2.67 per tick, so no crack
+/// timer starts and no finish is needed.
+#[test]
+fn a_fast_tool_on_a_soft_block_breaks_on_the_start() {
+    let store = store_with_traced_chunk();
+    let hardness = test_hardness(0.1);
+    let (mut scheduler, mut receiver_a, _receiver_b) = two_players();
+    scheduler.set_block_tools(Some(test_block_tools()));
+    let registries = Arc::new(
+        data::registries_from_json(
+            r#"{"minecraft:item": {"entries": {"minecraft:diamond_pickaxe": {"protocol_id": 1052}}}}"#,
+        )
+        .expect("valid registries"),
+    );
+    scheduler.set_registries(Some(registries));
+    scheduler
+        .region_mut(SINGLE_REGION)
+        .expect("the region")
+        .get_mut(1)
+        .expect("the digger")
+        .inventory_mut()
+        .set_creative(36, ItemStack::new(1052, 1));
+    let mut replay = Replay::<Vec<u8>>::new(None);
+    block_action::apply(
+        &mut scheduler,
+        &mut replay,
+        0,
+        Some(&store),
+        super::dig::DigRules {
+            hardness: Some(&hardness),
+            tolerance_ticks: None,
+        },
+        DropRules::none(),
+        BlockAction {
+            id: 1,
+            action: PlayerAction::ACTION_START,
+            position: traced_position(),
+            sequence: 9,
+        },
+    );
+    expect_block_update(&mut receiver_a, traced_position());
+    expect_ack(&mut receiver_a, 9);
+    assert_eq!(
+        store.block(93, 123, -22),
+        Some(0),
+        "one tick completes the block"
+    );
+}
+
 /// Two breaks get rising ids and different uuids, and the same seed replays
 /// the same scatter (Шаг 51b + 52c).
 #[test]

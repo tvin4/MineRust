@@ -50,12 +50,15 @@ pub enum Tier {
     Wood = 0,
     /// Stone (level 1); `minecraft:needs_stone_tool`.
     Stone = 1,
-    /// Iron (level 2); `minecraft:needs_iron_tool`.
-    Iron = 2,
-    /// Diamond (level 3); `minecraft:needs_diamond_tool`.
-    Diamond = 3,
-    /// Netherite (level 4).
-    Netherite = 4,
+    /// Copper (level 2, Шаг 67c): the copper tools of 26.3 sit between
+    /// stone and iron (speed 5, durability 190).
+    Copper = 2,
+    /// Iron (level 3); `minecraft:needs_iron_tool`.
+    Iron = 3,
+    /// Diamond (level 4); `minecraft:needs_diamond_tool`.
+    Diamond = 4,
+    /// Netherite (level 5).
+    Netherite = 5,
 }
 
 /// One tool kind from the `minecraft:mineable/<kind>` tags.

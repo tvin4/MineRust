@@ -286,8 +286,9 @@ pub struct GameConfig {
     /// derives its per-chunk streams from it (Шаг 66f).
     pub hashed_seed: i64,
     /// `random_tick_speed` of the random-tick pilot (Шаг 66f): attempts per
-    /// ticking chunk section per tick. `0` (the default) keeps the world
-    /// exactly as before the pilot; vanilla's own default is 3, see
+    /// ticking chunk section per tick. The default is `3`, vanilla's own value
+    /// (Шаг 67.0); a profile that needs no random ticks sets `0` (the test
+    /// harness does so for every scenario but the random-tick one). See
     /// `docs/specs-notes/random-ticks.md`.
     pub random_tick_speed: i32,
     /// Simulation distance in chunks (the radius of the chunks that tick).
@@ -329,7 +330,7 @@ impl Default for GameConfig {
             ops: Vec::new(),
             keep_inventory: false,
             hashed_seed: 0,
-            random_tick_speed: 0,
+            random_tick_speed: 3,
             simulation_distance: 10,
         }
     }

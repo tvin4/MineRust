@@ -45,6 +45,7 @@ pub fn tool_of(item_name: &str) -> Option<(ToolKind, f64)> {
         ("diamond_", 8.0),
         ("golden_", 12.0),
         ("iron_", 6.0),
+        ("copper_", 5.0),
         ("stone_", 4.0),
         ("wooden_", 2.0),
     ];
@@ -80,6 +81,7 @@ pub fn tier_of(item_name: &str) -> Option<data::Tier> {
         ("netherite_", data::Tier::Netherite),
         ("diamond_", data::Tier::Diamond),
         ("iron_", data::Tier::Iron),
+        ("copper_", data::Tier::Copper),
         ("golden_", data::Tier::Wood),
         ("stone_", data::Tier::Stone),
         ("wooden_", data::Tier::Wood),
@@ -114,11 +116,15 @@ pub fn mining(
     let tier = held_name.and_then(tier_of);
     let kind_ok = matches!(tool, Some((kind, _)) if Some(kind) == wanted);
     let tier_ok = min_tier.is_none_or(|required_tier| tier.is_some_and(|t| t >= required_tier));
-    if kind_ok && tier_ok {
+    // Шаг 67c: the mining speed of a tool comes from the block being in the
+    // tool's `mineable/*` tag, not from the tier gate. A wooden pickaxe on
+    // obsidian is still twice as fast as a bare hand (speed 2, divisor 100)
+    // and only its drops are denied; the tier gate shows in `correct` alone.
+    if kind_ok {
         if let Some((_, speed)) = tool {
             return Mining {
                 speed,
-                correct: true,
+                correct: tier_ok,
             };
         }
     }
@@ -223,10 +229,10 @@ mod tests {
                 Some(data::Tier::Diamond)
             ),
             Mining {
-                speed: 1.0,
+                speed: 2.0,
                 correct: false
             },
-            "wood (level 0) is below the diamond requirement"
+            "wood (level 0) is below the diamond requirement but still mines at 2"
         );
         assert_eq!(
             mining(
@@ -258,12 +264,36 @@ mod tests {
                 Some(data::Tier::Iron)
             ),
             Mining {
-                speed: 1.0,
+                speed: 2.0,
                 correct: false
             }
         );
-        // tier_of: golden shares wood level 0.
+        // Шаг 67c: copper tools exist in 26.3 and sit between stone and iron.
+        assert_eq!(
+            mining(
+                Some("minecraft:copper_pickaxe"),
+                Some(ToolTag::Pickaxe),
+                Some(data::Tier::Stone)
+            ),
+            Mining {
+                speed: 5.0,
+                correct: true
+            }
+        );
+        assert_eq!(
+            mining(
+                Some("minecraft:copper_pickaxe"),
+                Some(ToolTag::Pickaxe),
+                Some(data::Tier::Iron)
+            ),
+            Mining {
+                speed: 5.0,
+                correct: false
+            }
+        );
+        // tier_of: golden shares wood level 0; copper is its own level.
         assert_eq!(tier_of("minecraft:golden_pickaxe"), Some(data::Tier::Wood));
+        assert_eq!(tier_of("minecraft:copper_axe"), Some(data::Tier::Copper));
         assert_eq!(tier_of("minecraft:stone"), None);
     }
 

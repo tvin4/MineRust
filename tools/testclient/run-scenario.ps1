@@ -92,6 +92,11 @@ param(
 	[int]$VanillaOpsLevel = -1,
 	[string]$VanillaOpsPlayer = '',
 	[string]$OursOps = '',
+	# Шаг 67.0: `random_tick_speed` written into our generated config. The
+	# server's own default is 3 (vanilla); the runner injects 0 for every
+	# scenario so a live run stays deterministic, and 3 only for the
+	# random-tick scenario (s67rt) through run-all's `$extra`.
+	[int]$OursRandomTickSpeed = 0,
 	[switch]$KeepStand,
 	# Step 27b: golden baselines. The vanilla run stores its per-case sample
 	# artifact under <GoldenDir>\<scenario>\<key>; the ours run compares against
@@ -244,7 +249,11 @@ function Get-CrateSourceStamp {
 function Assert-RunnerBinaries {
 	param([string[]]$Exes, [switch]$Release, [switch]$Build)
 	if ($Build) {
-		$releaseArg = if ($Release) { @('--release') } else { @() }
+		# PowerShell 5.1 unrolls `$x = if (...) { @('--release') }` into a string,
+		# and splatting a string spreads its characters (`- - r e l ...`), which
+		# cargo rejects as "unexpected argument '-'". Build the array explicitly.
+		$releaseArg = @()
+		if ($Release) { $releaseArg = @('--release') }
 		& cargo build -p server @releaseArg
 		if ($LASTEXITCODE -ne 0) { throw 'cargo build -p server failed' }
 		& cargo build -p parity --bin mcproxy --bin trace-dump @releaseArg
@@ -715,6 +724,14 @@ function Start-Stand {
 			} else {
 				$config = $config.TrimEnd() + "`r`nlight_budget_cells = $OursLightBudget`r`n"
 			}
+		}
+		# Шаг 67.0: the runner owns the random-tick rule of a live run. The
+		# server defaults to 3 (vanilla); every scenario gets 0 so its world
+		# stands still, and only the random-tick scenario asks for 3.
+		if ($config -match '(?m)^random_tick_speed\s*=') {
+			$config = $config -replace '(?m)^random_tick_speed\s*=.*$', "random_tick_speed = $OursRandomTickSpeed"
+		} else {
+			$config = $config.TrimEnd() + "`r`nrandom_tick_speed = $OursRandomTickSpeed`r`n"
 		}
 		if ($OursSaveDir) {
 			# Player saves (РЁР°Рі 19a): the root is generated per run, never the
@@ -2899,6 +2916,13 @@ function Write-DevGeometryFile {
 		# Шаг 64d: the lava column and the void drop.
 		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's58-*.json' | Select-Object -First 1
 		if (-not $scenarioFile) { throw 'no s58 scenario file to build the geometry from' }
+		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
+		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
+	}
+	if ($Scenarios -contains 's67rt') {
+		# Шаг 67.0: the 16x16 cactus field of the random-tick oracle.
+		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's67rt-*.json' | Select-Object -First 1
+		if (-not $scenarioFile) { throw 'no s67rt scenario file to build the geometry from' }
 		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
 		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
@@ -10013,6 +10037,192 @@ function Invoke-S51drop {
 # respawn returns A alive and the stone is picked up again (debt 55d).
 # S57 (step 60a/b/d/e): non-lethal fall (set_health only), death message,
 # respawn without /tp and the re-sent chunk window.
+# S67rt (step 67.0): the live random-tick oracle. A 16x16 field of cacti is
+# placed next to the player; the client reads the age of 16 diagonal cells
+# through its own `block` command, so vanilla and ours are observed the same
+# way. Vanilla is the source of the rule: speed 0 + 400 steps must leave every
+# age at 0, speed 3 + 400 steps must age at least one cell (expected ~4 of 16:
+# 400 ticks x 3 attempts / 4096 cells of the section). Ours must age at least
+# one cell under the same 400 steps; the exact +1/growth semantics is covered
+# by the unit tests of `random_tick.rs`.
+function Invoke-S67rt {
+	param($Cfg, $Result)
+	$portA = [int]$Cfg.controlPortA
+	$nickA = [string]$Cfg.playerA
+	$settle = [int]$Cfg.settleMs
+	$ticks = [int]$Cfg.ticks
+	$x = [int]$Cfg.standX
+	$z = [int]$Cfg.standZ
+	$y = [double]$Cfg.standY
+	$inv = [Globalization.CultureInfo]::InvariantCulture
+
+	# The 16 sampled cells: the diagonal of the 16x16 field at y=201.
+	$samples = @()
+	for ($i = 0; $i -lt 16; $i++) {
+		$samples += , @((100 + $i), 201, (-58 + $i))
+	}
+
+	$watermark = Get-Date
+	$null = Start-Client $nickA $portA $watermark
+	$playable = Wait-ClientPlayable $portA
+	Add-Check $Result 'S67rt: the client reached the playable state' ([bool]$playable.playable) `
+		("playable={0} reads={1}" -f $playable.playable, $playable.reads)
+	if (-not $playable.playable) { return }
+	Start-Sleep -Milliseconds $settle
+
+	function Get-Ages {
+		$ages = @()
+		foreach ($cell in $samples) {
+			$block = $null
+			try {
+				$block = (Invoke-TestCmd $portA (New-BlockCmd ("s67rt-{0}-{1}" -f $cell[0], $cell[2]) $cell[0] $cell[1] $cell[2])).result.block
+			} catch {
+				$block = $null
+			}
+			if ($null -eq $block -or [string]$block.id -ne 'minecraft:cactus') {
+				$ages += -1
+				continue
+			}
+			$age = $block.properties.age
+			$ages += $(if ($null -ne $age) { [int]$age } else { -1 })
+		}
+		return $ages
+	}
+
+	# Waits until the client's own pose reports the field's neighbourhood: the
+	# server teleport is applied by the client's tick, and until then the camera
+	# (and its loaded chunks) may still be at the old place.
+	function Wait-Arrival {
+		param([int]$TimeoutSec = 40)
+		$deadline = (Get-Date).AddSeconds($TimeoutSec)
+		while ((Get-Date) -lt $deadline) {
+			try {
+				$obs = (Invoke-TestCmd $portA (New-VitalsCmd 's67rt-arrive') 3000).result
+				if ($obs -and
+					[math]::Abs([double]$obs.pos.x - $x) -lt 2.0 -and
+					[math]::Abs([double]$obs.pos.z - $z) -lt 2.0) {
+					return $true
+				}
+			} catch { }
+			Start-Sleep -Milliseconds 500
+		}
+		return $false
+	}
+
+	# Waits until the client has the whole field in its own loaded world: a
+	# chunk the client has not received yet reads as air, so the first reads
+	# after a teleport are -1/0 for a moment.
+	function Wait-Field {
+		param([int]$TimeoutSec = 120)
+		$deadline = (Get-Date).AddSeconds($TimeoutSec)
+		$ages = Get-Ages
+		while ((Get-Date) -lt $deadline) {
+			if (@($ages | Where-Object { $_ -ge 0 }).Count -eq 16) { return $ages }
+			Start-Sleep -Seconds 1
+			$ages = Get-Ages
+		}
+		return $ages
+	}
+
+	$teleport = [string]::Format($inv, 'tp {0} {1} {2}', ($x + 0.5), $y, ($z + 0.5))
+	# Vanilla `/tp` needs the target; ours accepts the three-number self form
+	# (the shape S57 uses).
+	$teleportVanilla = [string]::Format($inv, 'tp {0} {1} {2} {3}', $nickA, ($x + 0.5), $y, ($z + 0.5))
+
+	if ($isVanilla) {
+		Connect-StandRcon
+		try {
+			# Forceload first: chunks that no player stands in are unloaded, and
+			# `/fill` refuses them ("That position is not loaded"). The template
+			# world has no terrain at the field, so the floor is built while the
+			# chunks are pinned, then the player is teleported onto it.
+			Send-StandRcon 'forceload add 94 -60 126 -40' | Out-Null
+			Start-Sleep -Seconds 3
+			$replies = @()
+			foreach ($cmd in @($Cfg.geometry)) { $replies += (Send-StandRcon $cmd) }
+			$tpReply = Send-StandRcon $teleportVanilla
+			Start-Sleep -Seconds 1
+			$arrived = Wait-Arrival
+			Add-Check $Result 'S67rt vanilla: the client applied the teleport' $arrived 'the client pose is near the field'
+			$visible = Wait-Field
+			$posReply = Send-StandRcon ("data get entity {0} Pos" -f $nickA)
+			$dimReply = Send-StandRcon ("data get entity {0} Dimension" -f $nickA)
+			$feet = $null
+			try { $feet = (Invoke-TestCmd $portA (New-BlockCmd 's67rt-feet' 118 200 -50)).result.block } catch { $feet = $null }
+			Add-Info $Result 'S67rt vanilla: teleport and client position' `
+				("tp reply='{0}' pos={1} dim={2} feet={3}" -f $tpReply, (($posReply -split '\r?\n' | Where-Object { $_ }) -join ' '), (($dimReply -split '\r?\n' | Where-Object { $_ }) -join ' '), $(if ($feet) { $feet.id } else { 'none' }))
+			$visibleCount = @($visible | Where-Object { $_ -ge 0 }).Count
+			Add-Check $Result 'S67rt vanilla: the client sees the 16 cactus cells' ($visibleCount -eq 16) `
+				("cacti={0}/16 ages={1}" -f $visibleCount, ($visible -join ','))
+			if ($visibleCount -ne 16) {
+				Add-Info $Result 'S67rt vanilla: the geometry replies' (($replies | Where-Object { $_ }) -join ' | ')
+				$raw = ''
+				try { $raw = (Invoke-TestCmd $portA (New-BlockCmd 's67rt-raw' 100 201 -58)) | ConvertTo-Json -Compress -Depth 6 } catch { $raw = "error: $($_.Exception.Message)" }
+				Add-Info $Result 'S67rt vanilla: the first cell as the client sees it' $raw
+				return
+			}
+
+			$null = Set-VanillaGamerule 'random_tick_speed' '0'
+			Send-StandRcon 'tick freeze' | Out-Null
+			Start-Sleep -Milliseconds 300
+			Send-StandRcon ("tick step {0}" -f $ticks) | Out-Null
+			Start-Sleep -Seconds 3
+			$control = Get-Ages
+			$controlAged = @($control | Where-Object { $_ -gt 0 }).Count
+			Add-Check $Result 'S67rt vanilla: speed 0 leaves every cactus at age 0' ($controlAged -eq 0) `
+				("aged={0}/16 ages={1}" -f $controlAged, ($control -join ','))
+
+			$null = Set-VanillaGamerule 'random_tick_speed' '3'
+			Send-StandRcon ("tick step {0}" -f $ticks) | Out-Null
+			Start-Sleep -Seconds 3
+			$aged = Get-Ages
+			$agedCount = @($aged | Where-Object { $_ -gt 0 }).Count
+			$lost = @($aged | Where-Object { $_ -lt 0 }).Count
+			Add-Check $Result 'S67rt vanilla: speed 3 gives random ticks (age > 0 somewhere)' `
+				($agedCount -ge 1 -and $lost -eq 0) ("aged={0}/16 ages={1}" -f $agedCount, ($aged -join ','))
+			Add-Info $Result 'S67rt vanilla: sampled aged cacti after one step run' `
+				("{0}/16 after {1} ticks at speed 3; expected ~4 (3 attempts / 4096 cells per tick)" -f $agedCount, $ticks)
+			Send-StandRcon 'tick unfreeze' | Out-Null
+		} finally {
+			Close-StandRcon
+		}
+		return
+	}
+
+	if (-not $OursDevGeometry) {
+		Add-Check $Result 'S67rt needs the geometry file' $false 'pass -OursDevGeometry'
+		return
+	}
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's67rt-tp' $teleport)
+	$arrived = Wait-Arrival
+	Add-Check $Result 'S67rt ours: the client applied the teleport' $arrived 'the client pose is near the field'
+	$visible = Wait-Field
+	$visibleCount = @($visible | Where-Object { $_ -ge 0 }).Count
+	Add-Check $Result 'S67rt ours: the client sees the 16 cactus cells' ($visibleCount -eq 16) `
+		("cacti={0}/16 ages={1}" -f $visibleCount, ($visible -join ','))
+	if ($visibleCount -ne 16) { return }
+
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's67rt-freeze' 'tick freeze')
+	Start-Sleep -Milliseconds 300
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's67rt-step' ("tick step {0}" -f $ticks))
+	# 400 ticks at 20 TPS = 20 s; the client applies the block updates as the
+	# server sends them, so poll the field until an age moves (90 s cap).
+	$aged = $visible
+	$deadline = (Get-Date).AddSeconds(90)
+	while ((Get-Date) -lt $deadline) {
+		Start-Sleep -Seconds 2
+		$aged = Get-Ages
+		if (@($aged | Where-Object { $_ -gt 0 }).Count -ge 1) { break }
+	}
+	$agedCount = @($aged | Where-Object { $_ -gt 0 }).Count
+	$lost = @($aged | Where-Object { $_ -lt 0 }).Count
+	Add-Check $Result 'S67rt ours: speed 3 gives random ticks (age > 0 somewhere)' `
+		($agedCount -ge 1 -and $lost -eq 0) ("aged={0}/16 ages={1}" -f $agedCount, ($aged -join ','))
+	Add-Info $Result 'S67rt ours: sampled aged cacti after one step run' `
+		("{0}/16 after {1} ticks at speed 3" -f $agedCount, $ticks)
+	$null = Invoke-TestCmd $portA (New-CommandCmd 's67rt-unfreeze' 'tick unfreeze')
+}
+
 # S58 (step 64b/64d): lava and void damage, death keys. Ours-only.
 function Invoke-S58 {
 	param($Cfg, $Result)
@@ -11748,10 +11958,10 @@ try {
 	# Step 30a: S17 needs its setblock/fill fixture too; without it our run
 	# stops at the "fixture blocks reached our store" check and reports a
 	# harness error instead of a placement result (seen in step30-live-r2).
-	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53') -or ($Scenarios -contains 's54') -or ($Scenarios -contains 's55') -or ($Scenarios -contains 's56') -or ($Scenarios -contains 's57') -or ($Scenarios -contains 's58'))) {
+	if (-not $isVanilla -and (-not $OursDevGeometry) -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53') -or ($Scenarios -contains 's54') -or ($Scenarios -contains 's55') -or ($Scenarios -contains 's56') -or ($Scenarios -contains 's57') -or ($Scenarios -contains 's58') -or ($Scenarios -contains 's67rt'))) {
 		$OursDevGeometry = Join-Path $RunDir ("{0}-dev-geometry.txt" -f ($Scenarios -join '-'))
 	}
-	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53') -or ($Scenarios -contains 's54') -or ($Scenarios -contains 's55') -or ($Scenarios -contains 's56') -or ($Scenarios -contains 's57') -or ($Scenarios -contains 's58'))) {
+	if (-not $isVanilla -and $OursDevGeometry -and (($Scenarios -contains 's10') -or ($Scenarios -contains 's11') -or ($Scenarios -contains 's12') -or ($Scenarios -contains 's14') -or ($Scenarios -contains 's17') -or ($Scenarios -contains 's18') -or ($Scenarios -contains 's22') -or ($Scenarios -contains 's26b') -or ($Scenarios -contains 's27a') -or ($Scenarios -contains 's27b') -or ($Scenarios -contains 's50') -or ($Scenarios -contains 's51') -or ($Scenarios -contains 's52') -or ($Scenarios -contains 's53') -or ($Scenarios -contains 's54') -or ($Scenarios -contains 's55') -or ($Scenarios -contains 's56') -or ($Scenarios -contains 's57') -or ($Scenarios -contains 's58') -or ($Scenarios -contains 's67rt'))) {
 		Write-DevGeometryFile $OursDevGeometry
 	}
 	# Step 27b: fail fast on stale binaries, then fill a missing golden baseline
@@ -12010,6 +12220,7 @@ try {
 			's56' { Invoke-S56 $cfg $result }
 			's57' { Invoke-S57 $cfg $result }
 			's58' { Invoke-S58 $cfg $result }
+			's67rt' { Invoke-S67rt $cfg $result }
 
 			default { throw "unknown scenario '$($cfg.id)'" }
 		}

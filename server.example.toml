@@ -193,9 +193,10 @@ client_jar = "path/to/client.jar"
 # advance_time = true
 
 # Random-tick pilot (Шаг 66f): attempts per ticking chunk section per tick,
-# around every player within `simulation_distance`. 0 (the default) disables
-# the pass; vanilla's own default is 3. The pilot only knows the cactus; the
-# rest of the vanilla set, the weather branch and the template's
+# around every player within `simulation_distance`. The default is 3,
+# vanilla's own value (Шаг 67.0); 0 disables the pass (the test harness sets 0
+# for every scenario but the random-tick one). The pilot only knows the
+# cactus; the rest of the vanilla set, the weather branch and the template's
 # `game_rules.dat` are documented debts (docs/specs-notes/random-ticks.md).
 # random_tick_speed = 3
 

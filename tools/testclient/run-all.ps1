@@ -523,6 +523,7 @@ try {
 					$gameMode = 0
 					@('-OursOps', 'LavaA')
 				}
+				's67rt' { @('-OursRandomTickSpeed', '3') }
 				default { @() }
 			}
 			$base = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner,

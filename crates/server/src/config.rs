@@ -56,14 +56,12 @@ fn default_advance_time() -> bool {
     true
 }
 
-/// Serde default of `random_tick_speed` (Шаг 66f): `0`, the pilot off.
-///
-/// Vanilla's own default is `3`; the pilot keeps the previous behaviour of
-/// this server (no random ticks) unless a run asks for it, and the template's
-/// `game_rules.dat` is still not read — both recorded in
-/// `docs/specs-notes/random-ticks.md`.
+/// Serde default of `random_tick_speed` (Шаг 66f/67.0): `3`, the vanilla
+/// default. A run that needs the old behaviour (no random ticks) sets `0`
+/// explicitly; the test harness injects `0` into every generated profile and
+/// `3` only for the random-tick scenario (`-OursRandomTickSpeed`).
 fn default_random_tick_speed() -> i32 {
-    0
+    3
 }
 
 /// Serde default of `world_autosave_ticks` (Шаг 22b): the same five minutes
@@ -246,8 +244,10 @@ pub struct ServerConfig {
     #[serde(default = "default_advance_time")]
     pub advance_time: bool,
     /// `random_tick_speed` of the random-tick pilot (Шаг 66f): attempts per
-    /// ticking chunk section per tick. `0` (the default) disables the pass;
-    /// vanilla's own default is `3` (see `docs/specs-notes/random-ticks.md`).
+    /// ticking chunk section per tick. The default is `3`, vanilla's own value
+    /// (Шаг 67.0); a profile that needs no random ticks sets `0`, which the
+    /// test harness does for every scenario but the random-tick one. See
+    /// `docs/specs-notes/random-ticks.md`.
     #[serde(default = "default_random_tick_speed")]
     pub random_tick_speed: i32,
     /// Optional finish-time tolerance of the mining timer, in ticks (Шаг 16a.3).

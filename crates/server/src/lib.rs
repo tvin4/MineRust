@@ -908,7 +908,7 @@ mod tests {
             light_recalc: false,
             light_budget_cells: config::DEFAULT_LIGHT_BUDGET_CELLS,
             advance_time: true,
-            random_tick_speed: 0,
+            random_tick_speed: 3,
             dig_tolerance_ticks: None,
             world_dir: None,
             vanilla_server_jar: None,
