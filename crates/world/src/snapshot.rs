@@ -339,6 +339,13 @@ pub struct Diff {
     pub heightmaps: Vec<(i32, i32, String)>,
     /// Block entities that differ, as `(chunk_x, chunk_z, position, id)`.
     pub block_entities: Vec<(i32, i32, i32, i32, i32, String)>,
+    /// Sections whose light is not comparable (one side has no array).
+    pub light_skipped: usize,
+    /// Heightmaps not carried by the wire chunk (`OCEAN_FLOOR`).
+    pub heightmaps_skipped: usize,
+    /// Block entities at the same position/id whose NBT payload differs (the
+    /// wire update tag vs the disk save tag; Шаг 76f).
+    pub entity_payload_skipped: usize,
 }
 
 impl Diff {
@@ -353,6 +360,17 @@ impl Diff {
             && self.block_entities.is_empty()
     }
 }
+
+/// The heightmaps the wire chunk carries (Шаг 76f).
+///
+/// The disk stores `OCEAN_FLOOR` as well, but the chunk packet has never sent
+/// it in the recordings (ids 4, 5, 1), so a snapshot on our side cannot carry
+/// it; the diff counts it as "not comparable" instead of a difference.
+pub const WIRE_HEIGHTMAPS: [&str; 3] = [
+    "WORLD_SURFACE",
+    "MOTION_BLOCKING",
+    "MOTION_BLOCKING_NO_LEAVES",
+];
 
 /// Compares two snapshots cell by cell, keeping at most `limit` block samples.
 pub fn diff(a: &Snapshot, b: &Snapshot, limit: usize) -> Diff {
@@ -404,11 +422,15 @@ pub fn diff(a: &Snapshot, b: &Snapshot, limit: usize) -> Diff {
                     }
                 }
             }
-            if sa.sky_light != sb.sky_light {
-                out.sky_light.push((key.0, key.1, *y));
+            match (&sa.sky_light, &sb.sky_light) {
+                (Some(a), Some(b)) if a != b => out.sky_light.push((key.0, key.1, *y)),
+                (None, _) | (_, None) => out.light_skipped += 1,
+                _ => {}
             }
-            if sa.block_light != sb.block_light {
-                out.block_light.push((key.0, key.1, *y));
+            match (&sa.block_light, &sb.block_light) {
+                (Some(a), Some(b)) if a != b => out.block_light.push((key.0, key.1, *y)),
+                (None, _) | (_, None) => out.light_skipped += 1,
+                _ => {}
             }
         }
         let names_a: BTreeMap<&str, &Vec<i64>> = first
@@ -422,7 +444,21 @@ pub fn diff(a: &Snapshot, b: &Snapshot, limit: usize) -> Diff {
             .map(|(n, w)| (n.as_str(), w))
             .collect();
         for (name, words) in &names_a {
-            if names_b.get(name) != Some(words) {
+            if !WIRE_HEIGHTMAPS.contains(name) {
+                out.heightmaps_skipped += 1;
+                continue;
+            }
+            let same = match names_b.get(name) {
+                None => false,
+                Some(other) => {
+                    other == words
+                        || match (heightmap_columns(words), heightmap_columns(other)) {
+                            (Some(a), Some(b)) => a == b,
+                            _ => false,
+                        }
+                }
+            };
+            if !same {
                 out.heightmaps.push((key.0, key.1, (*name).to_owned()));
             }
         }
@@ -431,24 +467,34 @@ pub fn diff(a: &Snapshot, b: &Snapshot, limit: usize) -> Diff {
                 out.heightmaps.push((key.0, key.1, (*name).to_owned()));
             }
         }
-        let entities_a: BTreeMap<&BlockEntitySnapshot, ()> =
-            first.block_entities.iter().map(|e| (e, ())).collect();
-        let entities_b: BTreeMap<&BlockEntitySnapshot, ()> =
-            second.block_entities.iter().map(|e| (e, ())).collect();
-        for entity in entities_a.keys() {
-            if !entities_b.contains_key(entity) {
-                out.block_entities.push((
+        let addressing =
+            |entity: &BlockEntitySnapshot| (entity.x, entity.y, entity.z, entity.id.clone());
+        let entities_a: BTreeMap<(i32, i32, i32, String), &BlockEntitySnapshot> = first
+            .block_entities
+            .iter()
+            .map(|entity| (addressing(entity), entity))
+            .collect();
+        let entities_b: BTreeMap<(i32, i32, i32, String), &BlockEntitySnapshot> = second
+            .block_entities
+            .iter()
+            .map(|entity| (addressing(entity), entity))
+            .collect();
+        for (address, entity) in &entities_a {
+            match entities_b.get(address) {
+                None => out.block_entities.push((
                     key.0,
                     key.1,
                     entity.x,
                     entity.y,
                     entity.z,
                     entity.id.clone(),
-                ));
+                )),
+                Some(other) if other.nbt_hash != entity.nbt_hash => out.entity_payload_skipped += 1,
+                Some(_) => {}
             }
         }
-        for entity in entities_b.keys() {
-            if !entities_a.contains_key(entity) {
+        for (address, entity) in &entities_b {
+            if !entities_a.contains_key(address) {
                 out.block_entities.push((
                     key.0,
                     key.1,
@@ -477,6 +523,43 @@ fn root_field<'a>(chunk: &'a Chunk, name: &str) -> Option<&'a NbtTag> {
         NbtTag::Compound(map) => map.get(name),
         _ => None,
     }
+}
+
+/// SHA-256 of an entity's NBT **without** its position and id (Шаг 76f).
+///
+/// The disk record carries `x`/`y`/`z`/`id` inside the compound, the wire
+/// carries them as separate fields; hashing the rest makes both sides equal.
+pub fn entity_nbt_hash(tag: &NbtTag) -> [u8; 32] {
+    let NbtTag::Compound(map) = tag else {
+        return [0u8; 32];
+    };
+    let mut rest = map.clone();
+    for key in ["x", "y", "z", "id"] {
+        rest.remove(key);
+    }
+    match NbtTag::Compound(rest).to_disk_bytes("") {
+        Ok(bytes) => Sha256::digest(bytes).into(),
+        Err(_) => [0u8; 32],
+    }
+}
+
+/// The 256 column heights of a stored heightmap (9 bits per column), or `None`
+/// when the words are too short (Шаг 76f: compare values, not padding).
+pub fn heightmap_columns(words: &[i64]) -> Option<Vec<u16>> {
+    const BITS: usize = 9;
+    const COLUMNS: usize = 256;
+    const PER_WORD: usize = 64 / BITS;
+    if words.len() * PER_WORD < COLUMNS {
+        return None;
+    }
+    let mask = (1u64 << BITS) - 1;
+    let mut out = Vec::with_capacity(COLUMNS);
+    for column in 0..COLUMNS {
+        let word = column / PER_WORD;
+        let offset = (column % PER_WORD) * BITS;
+        out.push((((*words.get(word)? as u64) >> offset) & mask) as u16);
+    }
+    Some(out)
 }
 
 /// A stored nibble array as unsigned bytes.
@@ -615,13 +698,12 @@ fn block_entity(tag: &NbtTag) -> Result<Option<BlockEntitySnapshot>, SnapshotErr
     let Some(NbtTag::String(id)) = map.get("id") else {
         return Ok(None);
     };
-    let nbt = NbtTag::Compound(map.clone()).to_disk_bytes("")?;
     Ok(Some(BlockEntitySnapshot {
         x: *x,
         y: *y,
         z: *z,
         id: id.clone(),
-        nbt_hash: Sha256::digest(nbt).into(),
+        nbt_hash: entity_nbt_hash(&NbtTag::Compound(map.clone())),
     }))
 }
 

@@ -36,7 +36,8 @@ pub use level::{
 pub use region::{load_region, region_coords, ChunkPos, StoredChunk};
 pub use send::{load_sendable_chunk, ChunkUnavailable};
 pub use snapshot::{
-    diff, BlockDiff, BlockEntitySnapshot, CanonicalState, ChunkSnapshot, Diff, SectionSnapshot,
-    Snapshot, SnapshotError, StateText, CELLS_PER_SECTION, LIGHT_BYTES,
+    diff, entity_nbt_hash, heightmap_columns, BlockDiff, BlockEntitySnapshot, CanonicalState,
+    ChunkSnapshot, Diff, SectionSnapshot, Snapshot, SnapshotError, StateText, CELLS_PER_SECTION,
+    LIGHT_BYTES, WIRE_HEIGHTMAPS,
 };
 pub use wire::{WireError, WireRefs};

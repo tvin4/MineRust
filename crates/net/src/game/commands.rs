@@ -1307,13 +1307,7 @@ fn build_snapshot(
                     .to_owned();
                 let nbt_hash = protocol::NbtTag::decode_network(&entity.nbt)
                     .ok()
-                    .and_then(|(tag, _)| tag.to_disk_bytes("").ok())
-                    .map(|bytes| {
-                        use sha2::Digest;
-                        let mut hash = [0u8; 32];
-                        hash.copy_from_slice(&sha2::Sha256::digest(&bytes));
-                        hash
-                    })
+                    .map(|(tag, _)| world::entity_nbt_hash(&tag))
                     .unwrap_or([0u8; 32]);
                 block_entities.push(world::BlockEntitySnapshot {
                     x: chunk_x * 16 + i32::from(entity.local_x),
