@@ -91,4 +91,5 @@ poi/playerdata/data; идентичность — DataVersion/имя/seed); ге
 ## Коммиты
 
 - `f8df26c` — docs: промпт шага 75.
-- (итоговый) — 75a–75e, отчёт с общим счётчиком AUDIT.
+- `5a06fba` — 75a–75e: `docs/audit/world-clock.md`, сводка AUDIT (67–75),
+  MECHANICS/BACKLOG/SOURCES, отчёт.
