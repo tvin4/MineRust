@@ -28,7 +28,7 @@ param(
 # -Full (every scenario). Standard reuses the live path with a fixed scenario
 # list, so L0/build/golden/replay still run. Шаг 62a adds -Smoke: L0 + hygiene +
 # the three shortest live scenarios, no replay/vanilla traces (goal <= 5 min).
-$standardIds = @('s1', 's12', 's17', 's21-time', 's27a', 's29', 's36', 's37', 's50', 's51', 's52', 's53', 's54', 's55', 's56', 's57', 's58')
+$standardIds = @('s1', 's12', 's17', 's21-time', 's27a', 's29', 's36', 's37', 's50', 's51', 's52', 's53', 's54', 's55', 's56', 's57', 's58', 's76')
 $smokeIds = @('s36', 's56', 's58')
 if ($Smoke) {
 	$Full = $true
@@ -524,6 +524,7 @@ try {
 					@('-OursOps', 'LavaA')
 				}
 				's67rt' { @('-OursRandomTickSpeed', '3') }
+				's76' { @('-OursOps', 'OracleA') }
 				default { @() }
 			}
 			$base = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner,

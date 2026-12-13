@@ -1,0 +1,9 @@
+{
+  "tags": ["world"],
+  "id": "s76",
+  "title": "world-state oracle: our snapshot of an idempotent series (76c)",
+  "playerA": "OracleA",
+  "controlPortA": 25571,
+  "settleMs": 700,
+  "notes": "Ours-only (step 76c). A is op; the runner passes -OursOps OracleA and -OursLightRecalc. Three snapshots of the same box (chunks 6..7, z -4..-3): C before the series, A after it, B after repeating it. The series is setblock+fill (5 changed cells) plus /tick freeze|step. Checks: C-A is non-empty and names the five touched cells; A-B is empty (idempotent, deterministic). The diff is produced by the release `world-snapshot` binary on the server's own files. SOURCE: docs/WORLD-SNAPSHOT.md (76a/76b/76d results)."
+}

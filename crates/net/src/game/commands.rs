@@ -443,6 +443,11 @@ pub fn apply(scheduler: &mut Scheduler, tick: u64, id: PlayerId, text: &str) {
         "say" if level >= OP_LEVEL => say(scheduler, id, &args),
         "tick" if level >= OP_LEVEL => tick_command(scheduler, id, text, &args),
         "give" if level >= OP_LEVEL => give(scheduler, id, &actor, &args),
+        // Шаг 76c: the world-oracle dev commands (op only, not in the tree):
+        // edit blocks and write the canonical snapshot of a range.
+        "setblock" if level >= OP_LEVEL => setblock(scheduler, id, &args),
+        "fill" if level >= OP_LEVEL => fill(scheduler, id, &args),
+        "snapshot" if level >= OP_LEVEL => snapshot_command(scheduler, id, &args),
         // Vanilla hides commands above the player's level from the tree and
         // answers them exactly like a misspelt command (S21 non-op, `/op` at
         // level 2).
@@ -1047,6 +1052,367 @@ fn centre(text: &str, value: f64) -> f64 {
     } else {
         value + 0.5
     }
+}
+
+/// `/setblock <x> <y> <z> <block[name=value,...]>` (Шаг 76c, op only).
+///
+/// The world-oracle series needs a way to change the world through the server;
+/// vanilla's own `/setblock` has the same job. The block spec is a registry
+/// name, optionally with `[key=value,...]` overrides laid over the default
+/// state (the same resolution `/setblock` uses elsewhere). Every player gets
+/// the `block_update`, exactly as a break writes one.
+fn setblock(scheduler: &mut Scheduler, id: PlayerId, args: &[&str]) {
+    if args.len() < 4 {
+        reply(
+            scheduler,
+            id,
+            NbtTag::String("/setblock <x> <y> <z> <block>".into()),
+        );
+        return;
+    }
+    let (Some(x), Some(y), Some(z)) = (
+        args[0].parse::<i32>().ok(),
+        args[1].parse::<i32>().ok(),
+        args[2].parse::<i32>().ok(),
+    ) else {
+        reply(
+            scheduler,
+            id,
+            NbtTag::String("/setblock needs three integer coordinates".into()),
+        );
+        return;
+    };
+    let spec = args[3..].join(" ");
+    let Some(store) = scheduler.chunk_store().cloned() else {
+        reply(scheduler, id, NbtTag::String("no world".into()));
+        return;
+    };
+    let Some(state) = resolve_state(store.blocks(), &spec) else {
+        reply(
+            scheduler,
+            id,
+            NbtTag::String(format!("unknown block state {spec}")),
+        );
+        return;
+    };
+    let position = protocol::Position { x, y, z };
+    if store.set_block(x, y, z, state).is_err() {
+        reply(scheduler, id, NbtTag::String("outside the world".into()));
+        return;
+    }
+    announce_block(scheduler, position, state);
+    reply(
+        scheduler,
+        id,
+        NbtTag::String(format!("setblock {x} {y} {z} {spec}")),
+    );
+}
+
+/// `/fill <x1> <y1> <z1> <x2> <y2> <z2> <block>` (Шаг 76c, op only).
+///
+/// The volume is capped at 32768 cells (vanilla's limit for a command fill);
+/// a larger box is refused instead of silently filling part of it.
+fn fill(scheduler: &mut Scheduler, id: PlayerId, args: &[&str]) {
+    if args.len() < 7 {
+        reply(
+            scheduler,
+            id,
+            NbtTag::String("/fill <x1> <y1> <z1> <x2> <y2> <z2> <block>".into()),
+        );
+        return;
+    }
+    let mut values = [0_i32; 6];
+    for (slot, text) in args[..6].iter().enumerate() {
+        let Ok(value) = text.parse::<i32>() else {
+            reply(
+                scheduler,
+                id,
+                NbtTag::String("/fill needs integer coordinates".into()),
+            );
+            return;
+        };
+        values[slot] = value;
+    }
+    let spec = args[6..].join(" ");
+    let volume = (i64::from(values[3] - values[0]) + 1)
+        * (i64::from(values[4] - values[1]) + 1)
+        * (i64::from(values[5] - values[2]) + 1);
+    if volume.abs() > 32_768 {
+        reply(
+            scheduler,
+            id,
+            NbtTag::String("fill volume is too large".into()),
+        );
+        return;
+    }
+    let Some(store) = scheduler.chunk_store().cloned() else {
+        reply(scheduler, id, NbtTag::String("no world".into()));
+        return;
+    };
+    let Some(state) = resolve_state(store.blocks(), &spec) else {
+        reply(
+            scheduler,
+            id,
+            NbtTag::String(format!("unknown block state {spec}")),
+        );
+        return;
+    };
+    let (x1, y1, z1, x2, y2, z2) = (
+        values[0].min(values[3]),
+        values[1].min(values[4]),
+        values[2].min(values[5]),
+        values[0].max(values[3]),
+        values[1].max(values[4]),
+        values[2].max(values[5]),
+    );
+    let mut filled = 0_u32;
+    for x in x1..=x2 {
+        for y in y1..=y2 {
+            for z in z1..=z2 {
+                if store.set_block(x, y, z, state).is_ok() {
+                    filled += 1;
+                    announce_block(scheduler, protocol::Position { x, y, z }, state);
+                }
+            }
+        }
+    }
+    reply(
+        scheduler,
+        id,
+        NbtTag::String(format!("filled {filled} block(s) with {spec}")),
+    );
+}
+
+/// `/snapshot <x1> <y1> <z1> <x2> <y2> <z2> <path>` (Шаг 76c, op only).
+///
+/// Builds the canonical world-state snapshot of every loaded chunk that
+/// contains the box from the **live** store (blocks, effective light,
+/// heightmaps, block entities), writes it zlib-compressed and answers with the
+/// canonical SHA-256, so two runs are compared by hash or by `world-snapshot
+/// diff`.
+fn snapshot_command(scheduler: &mut Scheduler, id: PlayerId, args: &[&str]) {
+    if args.len() < 7 {
+        reply(
+            scheduler,
+            id,
+            NbtTag::String("/snapshot <x1> <y1> <z1> <x2> <y2> <z2> <path>".into()),
+        );
+        return;
+    }
+    let mut values = [0_i32; 6];
+    for (slot, text) in args[..6].iter().enumerate() {
+        let Ok(value) = text.parse::<i32>() else {
+            reply(
+                scheduler,
+                id,
+                NbtTag::String("/snapshot needs integer coordinates".into()),
+            );
+            return;
+        };
+        values[slot] = value;
+    }
+    let path = args[6..].join(" ");
+    let Some(store) = scheduler.chunk_store().cloned() else {
+        reply(scheduler, id, NbtTag::String("no world".into()));
+        return;
+    };
+    let registries = scheduler.registries().cloned();
+    let chunks = match build_snapshot(&store, registries.as_deref(), &values) {
+        Ok(chunks) => chunks,
+        Err(detail) => {
+            reply(
+                scheduler,
+                id,
+                NbtTag::String(format!("snapshot failed: {detail}")),
+            );
+            return;
+        }
+    };
+    let snapshot = world::Snapshot::from_parts(chunks);
+    let hash = snapshot.hash();
+    match snapshot.write_zlib(&path) {
+        Ok(()) => reply(
+            scheduler,
+            id,
+            NbtTag::String(format!(
+                "snapshot chunks={} cells={} hash={} path={}",
+                snapshot.chunks.len(),
+                snapshot
+                    .chunks
+                    .iter()
+                    .flat_map(|chunk| chunk.sections.iter())
+                    .map(|section| section.cells.len())
+                    .sum::<usize>(),
+                hex_hash(&hash),
+                path
+            )),
+        ),
+        Err(error) => reply(
+            scheduler,
+            id,
+            NbtTag::String(format!("snapshot write failed: {error}")),
+        ),
+    }
+}
+
+/// The chunk snapshots of the box's chunk range, from the live store.
+fn build_snapshot(
+    store: &crate::store::ChunkStore,
+    registries: Option<&data::RegistryIds>,
+    values: &[i32; 6],
+) -> Result<Vec<world::ChunkSnapshot>, String> {
+    let (x1, z1) = (values[0].min(values[3]) >> 4, values[2].min(values[5]) >> 4);
+    let (x2, z2) = (values[0].max(values[3]) >> 4, values[2].max(values[5]) >> 4);
+    let arc = store.snapshot();
+    let blocks = store.blocks();
+    let mut state_cache: BTreeMap<i32, String> = BTreeMap::new();
+    let mut chunks = Vec::new();
+    for chunk_x in x1..=x2 {
+        for chunk_z in z1..=z2 {
+            let Some(position) = store.position(chunk_x, chunk_z) else {
+                continue;
+            };
+            let Some(chunk) = arc.chunks().get(position) else {
+                continue;
+            };
+            let mut sections = Vec::with_capacity(chunk.sections.len());
+            for (slot, section) in chunk.sections.iter().enumerate() {
+                let y = (crate::store::MIN_SECTION_Y + slot as i32) as i8;
+                let mut cells = Vec::with_capacity(4096);
+                for cell in 0..4096 {
+                    let state = crate::store::container_state(&section.blocks, cell).unwrap_or(0);
+                    let text = state_cache
+                        .entry(state)
+                        .or_insert_with(|| state_text(blocks, state))
+                        .clone();
+                    cells.push(text);
+                }
+                sections.push(world::SectionSnapshot {
+                    y,
+                    cells,
+                    sky_light: Some(crate::light::sky_light_bytes(chunk, slot)),
+                    block_light: Some(crate::light::block_light_bytes(chunk, slot)),
+                });
+            }
+            let heightmaps = chunk
+                .heightmaps
+                .iter()
+                .map(|record| (heightmap_name(record.id), record.words.clone()))
+                .collect();
+            let mut block_entities = Vec::new();
+            for entity in &chunk.block_entities {
+                let id = registries
+                    .and_then(|ids| ids.entry_name("minecraft:block_entity_type", entity.type_id))
+                    .unwrap_or("minecraft:unknown")
+                    .to_owned();
+                let nbt_hash = protocol::NbtTag::decode_network(&entity.nbt)
+                    .ok()
+                    .and_then(|(tag, _)| tag.to_disk_bytes("").ok())
+                    .map(|bytes| {
+                        use sha2::Digest;
+                        let mut hash = [0u8; 32];
+                        hash.copy_from_slice(&sha2::Sha256::digest(&bytes));
+                        hash
+                    })
+                    .unwrap_or([0u8; 32]);
+                block_entities.push(world::BlockEntitySnapshot {
+                    x: chunk_x * 16 + i32::from(entity.local_x),
+                    y: i32::from(entity.y),
+                    z: chunk_z * 16 + i32::from(entity.local_z),
+                    id,
+                    nbt_hash,
+                });
+            }
+            chunks.push(world::ChunkSnapshot {
+                x: chunk_x,
+                z: chunk_z,
+                sections,
+                heightmaps,
+                block_entities,
+            });
+        }
+    }
+    Ok(chunks)
+}
+
+/// The canonical text of a state id: `name` or `name[key=value,...]`.
+fn state_text(blocks: &data::BlockStates, state: i32) -> String {
+    let Some(name) = blocks.block_name(state) else {
+        return "minecraft:unknown".to_owned();
+    };
+    let mut text = name.to_owned();
+    if let Some(properties) = blocks.properties(state) {
+        if !properties.is_empty() {
+            text.push('{');
+            text.push_str(
+                &properties
+                    .iter()
+                    .map(|(key, value)| format!("{key}={value}"))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+            text.push('}');
+        }
+    }
+    text
+}
+
+/// The canonical heightmap name of a wire record id.
+fn heightmap_name(id: i32) -> String {
+    match id {
+        1 => "WORLD_SURFACE".to_owned(),
+        4 => "MOTION_BLOCKING".to_owned(),
+        5 => "MOTION_BLOCKING_NO_LEAVES".to_owned(),
+        other => format!("id:{other}"),
+    }
+}
+
+/// A block spec `name[key=value,...]` as a state id, resolved through the
+/// report (the default state when no properties are given).
+fn resolve_state(blocks: &data::BlockStates, spec: &str) -> Option<i32> {
+    let spec = spec.trim();
+    if spec.is_empty() {
+        return None;
+    }
+    let (name, overrides) = match spec.split_once('[') {
+        Some((name, rest)) => {
+            let rest = rest.strip_suffix(']').unwrap_or(rest);
+            let mut properties = data::Properties::new();
+            for pair in rest.split(',') {
+                let (key, value) = pair.split_once('=')?;
+                properties.insert(key.trim().to_owned(), value.trim().to_owned());
+            }
+            (name.trim().to_owned(), properties)
+        }
+        None => (spec.to_owned(), data::Properties::new()),
+    };
+    let name = if name.contains(':') {
+        name
+    } else {
+        format!("minecraft:{name}")
+    };
+    blocks.state_id_with_overrides(&name, &overrides)
+}
+
+/// Sends the `block_update` of a dev edit to every player.
+fn announce_block(scheduler: &mut Scheduler, position: protocol::Position, state: i32) {
+    let ids: Vec<PlayerId> = scheduler
+        .regions()
+        .iter()
+        .flat_map(|region| region.player_ids())
+        .collect();
+    for id in ids {
+        let _ = scheduler.deliver(id, ServerMessage::BlockUpdate { position, state });
+    }
+}
+
+/// Lower-case hex of a hash.
+fn hex_hash(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
 }
 
 /// Sends one `system_chat` line to a player.

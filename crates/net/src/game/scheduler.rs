@@ -703,6 +703,17 @@ impl Scheduler {
         self.frozen
     }
 
+    /// The live chunk store, for the dev commands that read or edit blocks
+    /// (Шаг 76c: `/snapshot`, `/setblock`, `/fill`).
+    pub(crate) fn chunk_store(&self) -> Option<&std::sync::Arc<ChunkStore>> {
+        self.store.as_ref()
+    }
+
+    /// The item/block registry ids, for a `/snapshot` block-entity name.
+    pub(crate) fn registries(&self) -> Option<&std::sync::Arc<data::RegistryIds>> {
+        self.registries.as_ref()
+    }
+
     /// Whether the next tick is paused (frozen with no step budget left).
     /// The game loop reads this **before** [`Self::tick`] to skip the world
     /// clock and the mining timer on the same ticks.

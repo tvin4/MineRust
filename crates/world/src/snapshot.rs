@@ -145,6 +145,14 @@ impl Snapshot {
         Ok(Self { chunks: out })
     }
 
+    /// Builds a snapshot from already assembled chunks (Шаг 76c: the server
+    /// command builds the parts from the live wire store). Chunks are sorted by
+    /// `(x, z)` here, so the caller's order never leaks into the bytes.
+    pub fn from_parts(mut chunks: Vec<ChunkSnapshot>) -> Self {
+        chunks.sort_by_key(|chunk| (chunk.x, chunk.z));
+        Self { chunks }
+    }
+
     /// The canonical uncompressed bytes of the snapshot.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();

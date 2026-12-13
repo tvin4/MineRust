@@ -830,6 +830,35 @@ fn sky_light_nibble(light: &LightData, slot: usize, cell: usize) -> u8 {
     }
 }
 
+/// The 2048 nibble bytes of one section's effective block light (Шаг 76c).
+///
+/// The world snapshot stores the same per-section arrays the disk carries; the
+/// server reads them through the light engine so a section the wire omits
+/// follows the engine's rule (dark below the terrain for block light, open sky
+/// above it for sky light) instead of becoming an accidental zero.
+pub fn block_light_bytes(chunk: &LevelChunkWithLight, slot: usize) -> Vec<u8> {
+    nibble_bytes(chunk, slot, false)
+}
+
+/// The 2048 nibble bytes of one section's effective sky light (Шаг 76c).
+pub fn sky_light_bytes(chunk: &LevelChunkWithLight, slot: usize) -> Vec<u8> {
+    nibble_bytes(chunk, slot, true)
+}
+
+/// Packs the 4096 nibbles of one section into 2048 bytes.
+fn nibble_bytes(chunk: &LevelChunkWithLight, slot: usize, sky: bool) -> Vec<u8> {
+    let mut bytes = vec![0u8; LIGHT_ARRAY_BYTES];
+    for cell in 0..4096 {
+        let nibble = if sky {
+            sky_light_nibble(&chunk.light, slot, cell)
+        } else {
+            block_light_nibble(&chunk.light, slot, cell)
+        };
+        bytes[cell >> 1] |= nibble << (((cell & 1) as u8) * 4);
+    }
+    bytes
+}
+
 /// The nibble of `bit`/`cell` in the array list of a mask whose bit is set.
 fn array_nibble(mask: &[u8], arrays: &[Vec<u8>], bit: usize, cell: usize) -> u8 {
     let index = array_index(mask, bit);
