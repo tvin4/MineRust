@@ -72,4 +72,5 @@ S17/S24b/S26b, 13.12.2026; оракул частично». Счётчик: **п
 ## Коммиты
 
 - `528cf7b` — docs: промпт шага 68 и долги 66f/67 в BACKLOG.
-- (итоговый) — 68a–68e, отчёт.
+- `b883798` — 68a–68e: `docs/audit/block-placing.md`, замена лавы и двойная
+  плита с тестами, MECHANICS/BACKLOG/SOURCES/SIMULATION-DESIGN, отчёт.
