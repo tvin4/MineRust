@@ -63,4 +63,5 @@
 ## Коммиты
 
 - `98806c4` — docs: промпт шага 74 и долг entity-sync.
-- (итоговый) — 74a–74e, отчёт.
+- `27a61a0` — 74a–74e: `docs/audit/commands-chat.md`, MECHANICS/BACKLOG/SOURCES,
+  отчёт.
