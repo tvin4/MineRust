@@ -10056,10 +10056,13 @@ function Invoke-S67rt {
 	$y = [double]$Cfg.standY
 	$inv = [Globalization.CultureInfo]::InvariantCulture
 
-	# The 16 sampled cells: the diagonal of the 16x16 field at y=201.
+	# The 16 sampled cells: the row z = -49 of the field at y=201, so every
+	# cell sits within 3..18 blocks of the player and in the two chunks the
+	# teleport itself loads (a diagonal reached 18 blocks out, where the
+	# client's own chunk window can end).
 	$samples = @()
 	for ($i = 0; $i -lt 16; $i++) {
-		$samples += , @((100 + $i), 201, (-58 + $i))
+		$samples += , @((100 + $i), 201, -49)
 	}
 
 	$watermark = Get-Date
@@ -10157,8 +10160,14 @@ function Invoke-S67rt {
 			if ($visibleCount -ne 16) {
 				Add-Info $Result 'S67rt vanilla: the geometry replies' (($replies | Where-Object { $_ }) -join ' | ')
 				$raw = ''
-				try { $raw = (Invoke-TestCmd $portA (New-BlockCmd 's67rt-raw' 100 201 -58)) | ConvertTo-Json -Compress -Depth 6 } catch { $raw = "error: $($_.Exception.Message)" }
+				try { $raw = (Invoke-TestCmd $portA (New-BlockCmd 's67rt-raw' 100 201 -49)) | ConvertTo-Json -Compress -Depth 6 } catch { $raw = "error: $($_.Exception.Message)" }
 				Add-Info $Result 'S67rt vanilla: the first cell as the client sees it' $raw
+				$near = ''
+				try { $near = (Invoke-TestCmd $portA (New-BlockCmd 's67rt-near' 115 201 -49)) | ConvertTo-Json -Compress -Depth 6 } catch { $near = "error: $($_.Exception.Message)" }
+				Add-Info $Result 'S67rt vanilla: the nearest cell as the client sees it' $near
+				$obs = ''
+				try { $obs = (Invoke-TestCmd $portA (New-ObserveCmd 's67rt-chunks')) | ConvertTo-Json -Compress -Depth 6 } catch { $obs = "error: $($_.Exception.Message)" }
+				Add-Info $Result 'S67rt vanilla: the client chunk count' $obs
 				return
 			}
 
