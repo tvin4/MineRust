@@ -72,3 +72,6 @@ server.toml.bak
 /save_dir/
 /world-template/
 node_modules/
+*.java
+/vanilla-src/
+/specs/

@@ -110,6 +110,19 @@ try {
 	$allow = Join-Path $tempBase 'allow.json'
 	Set-Content -LiteralPath $allow -Value '{ "paths": ["^assets/logo\\.png$"], "extensions": [] }'
 	Assert-Case 'allowlisted path passes' (Invoke-Check $d $allow) 0 'repo hygiene: OK'
+
+	# 8. `* .java` (vanilla source) is a forbidden extension (Шаг 66b).
+	$d = New-TestRepo 'javasrc'
+	Set-Content -LiteralPath (Join-Path $d 'Block.java') -Value 'class Block {}'
+	& git -C $d add -A
+	Assert-Case 'java source fails' (Invoke-Check $d) 1 'extension:'
+
+	# 9. a root `vanilla-src/` directory is forbidden (Шаг 66b).
+	$d = New-TestRepo 'vanillasrc'
+	New-Item -ItemType Directory -Path (Join-Path $d 'vanilla-src') | Out-Null
+	Set-Content -LiteralPath (Join-Path $d 'vanilla-src/readme.txt') -Value 'local only'
+	& git -C $d add -A
+	Assert-Case 'vanilla-src directory fails' (Invoke-Check $d) 1 'directory:'
 } finally {
 	Remove-Item -LiteralPath $tempBase -Recurse -Force -ErrorAction SilentlyContinue
 }

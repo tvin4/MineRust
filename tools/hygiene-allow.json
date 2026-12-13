@@ -1,6 +1,7 @@
 {
   "paths": [
-    "^tools/test-check-repo-hygiene\\.ps1$"
+    "^tools/test-check-repo-hygiene\\.ps1$",
+    "^tools/testclient/mod/.*\\.java$"
   ],
   "extensions": []
 }

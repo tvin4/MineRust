@@ -365,6 +365,11 @@ try {
 	}
 	if ($Full) {
 		Invoke-Step 'repo hygiene' 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path (Split-Path -Parent $here) 'check-repo-hygiene.ps1')) | Out-Null
+		# Шаг 66c/66e: reference n-gram report against the local vanilla sources
+		# (never a gate). One INFO line in the summary/digest.
+		$simOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path (Split-Path -Parent $here) 'similarity-check.ps1') 2>&1
+		$simLine = [string](@($simOut | Where-Object { $_ } | Select-Object -Last 1))
+		Add-StepResult 'vanilla similarity' 'INFO' $simLine 0
 		Invoke-Step 'cleanup path protection' 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path (Split-Path -Parent $here) 'test-cleanup-data.ps1')) | Out-Null
 		if (-not $SkipCargo) {
 			Invoke-Step 'L0 cargo fmt' 'cargo' @('fmt', '--all', '--check') | Out-Null

@@ -3,11 +3,13 @@
 #
 # Checks (on the *index*, so it works before a commit):
 #   * a tracked file larger than -MaxBytes (default 1 MiB);
-#   * a forbidden binary/game/archive extension (see $script:ForbiddenExt);
+#   * a forbidden binary/game/archive/decompiled-source extension (see
+#     $script:ForbiddenExt; `.java` is banned — vanilla code stays in
+#     `%MINERUST_DATA%\vanilla-src`, never in the repository);
 #   * a forbidden directory segment at the repository root (reports/,
 #     autotests/, golden/, clients/, save_dir/, target/, node_modules/,
-#     graphify-out/, world-template/). The match is anchored at the root, so
-#     `docs/reports/` (the step reports) is allowed;
+#     graphify-out/, world-template/, vanilla-src/, specs/). The match is
+#     anchored at the root, so `docs/reports/` (the step reports) is allowed;
 #   * a root `server.toml` / `server-ops.toml`;
 #   * a line matching a secret pattern (GitHub/AWS/Slack/private key/OpenAI).
 #
@@ -62,11 +64,12 @@ function Test-AllowedPath {
 $ForbiddenExt = @(
 	'exe', 'dll', 'jar', 'zip', 'tar', 'gz', 'tgz', '7z', 'rar',
 	'jsonl', 'mca', 'dat', 'nbt', 'pdb', 'class', 'so', 'dylib', 'bin',
+	'java',
 	'png', 'jpg', 'jpeg', 'gif', 'ico', 'mp3', 'ogg', 'wav', 'mp4',
 	'woff', 'woff2'
 ) | Where-Object { $allowExt -notcontains $_ }
 
-$ForbiddenDirs = '^(reports|autotests|golden|clients|save_dir|target|node_modules|graphify-out|world-template)(/|$)'
+$ForbiddenDirs = '^(reports|autotests|golden|clients|save_dir|target|node_modules|graphify-out|world-template|vanilla-src|specs)(/|$)'
 $ForbiddenRootFiles = '(^|/)server(-ops)?\.toml$'
 
 $SecretPatterns = @(

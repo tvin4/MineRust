@@ -160,7 +160,11 @@ The workspace is small crates (details in [`ARCHITECTURE.md`](ARCHITECTURE.md)):
 ## Legal
 
 - No Mojang/Microsoft code, assets or data are stored in this repository.
-- Behaviour is written from observation and public protocol documentation.
+- Behaviour is written from observation, public protocol documentation and
+  **rules read in the owner's own copy of the game, decompiled locally and kept
+  outside the repository** (conditions, formulas, constants, order). Only those
+  rules are used; no decompiled source, `.java` file or vanilla identifier
+  sequence is copied into this repository, its documents or its history.
 - The planned launcher would verify ownership only through the official
   Microsoft/Minecraft services; no authentication bypasses.
 
