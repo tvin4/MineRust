@@ -25,6 +25,14 @@ use protocol::{offline_uuid, Uuid};
 use super::messages::PlayerId;
 use super::region::{PlayerPos, Region, RegionId};
 
+/// Vanilla item tracking range in chunks (Шаг 73c).
+///
+/// Items are registered with a 6-chunk client tracking range (96 blocks) and a
+/// 20-tick update interval; the range is a distance around the item, and the
+/// player must still track the item's chunk, so a smaller view distance wins.
+/// SOURCE: the entity registry in the owner's jar (`ItemEntity` entry).
+pub const ITEM_TRACKING_CHUNKS: i32 = 6;
+
 /// Blocks of horizontal view radius per chunk of view distance.
 pub const BLOCKS_PER_CHUNK: f64 = 16.0;
 
@@ -50,6 +58,12 @@ pub const PLAYER_ENTITY_TYPE: i32 = 159;
 /// The horizontal radius a client with this view distance sees, in blocks.
 pub fn view_radius(view_distance: i32) -> f64 {
     f64::from(view_distance.max(0)) * BLOCKS_PER_CHUNK
+}
+
+/// The item streaming radius of a player: the smaller of the chunk window and
+/// the vanilla 6-chunk item tracking range (Шаг 73c).
+pub fn item_tracking_radius(view_distance: i32) -> f64 {
+    view_radius(view_distance).min(f64::from(ITEM_TRACKING_CHUNKS) * BLOCKS_PER_CHUNK)
 }
 
 /// Whether two players are mutually visible: the horizontal distance between
@@ -808,11 +822,12 @@ pub(crate) fn visibility_pass(regions: &mut [Region]) -> Vec<StreamEntities> {
 ///
 /// Items are seated in the region that owns their chunk, so they are snapshotted
 /// in `(region, id)` order and sorted by id: the output order is deterministic.
-/// An item is visible to a player while it is within that player's own view
-/// radius — the same distance the chunk window uses. The exact vanilla item
-/// tracking range is not traced, so this is a **[hypothesis]** recorded as debt;
-/// the s50 scenario checks the composition and order of the packets, not the
-/// range.
+/// An item is visible to a player while it is within that player's item
+/// tracking radius — `min(view distance, 6 chunks)` (Шаг 73c: the vanilla item
+/// entity tracks at 6 chunks = 96 blocks, independent of the view distance;
+/// the chunk window still has to contain the item's chunk, so a smaller view
+/// distance wins). The s50 scenario checks the composition and order of the
+/// packets; the range itself is now the registry value, not a hypothesis.
 ///
 /// The returned events carry only the `item_spawn`/`item_remove` fields; the
 /// caller merges them with the player pass by viewer. Unlike the player pass
@@ -888,7 +903,7 @@ pub(crate) fn item_visibility_pass(regions: &mut [Region]) -> Vec<StreamEntities
             };
             viewer_id.push(id);
             viewer_region.push(region.id());
-            viewer_radius.push(view_radius(player.view_distance()));
+            viewer_radius.push(item_tracking_radius(player.view_distance()));
             viewer_pos.push(player.position());
             before.push(player.visible_items().clone());
         }

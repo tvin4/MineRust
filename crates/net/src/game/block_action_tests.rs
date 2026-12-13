@@ -115,10 +115,16 @@ fn two_players_with_mode(
 /// steady-state gate in [`block_action::finish`] reads (`on_ground` bit and the
 /// store's fluid surface at the feet).
 fn set_digger_pose(scheduler: &mut Scheduler, x: f64, y: f64, z: f64, flags: u8) {
+    set_pose(scheduler, 1, x, y, z, flags);
+}
+
+/// Puts any player at `(x, y, z)` with the given movement flags (Шаг 73c: tests
+/// that need two viewers inside a tracking radius).
+fn set_pose(scheduler: &mut Scheduler, id: PlayerId, x: f64, y: f64, z: f64, flags: u8) {
     let player = scheduler
         .region_mut(SINGLE_REGION)
-        .and_then(|region| region.get_mut(1))
-        .expect("the digger is in the region");
+        .and_then(|region| region.get_mut(id))
+        .expect("the player is in the region");
     player.apply_move(&MoveUpdate {
         x: Some(x),
         y: Some(y),
@@ -1483,6 +1489,10 @@ fn drop_loot() -> data::LootTables {
 fn a_survival_break_spawns_the_drop_item_and_the_pass_streams_it() {
     let store = store_with_traced_chunk();
     let (mut scheduler, mut receiver_a, mut receiver_b) = two_players();
+    // Шаг 73c: items are tracked at 6 chunks (96 blocks); the traced break is
+    // ~113 blocks from the spawn, so both viewers are moved next to it.
+    set_pose(&mut scheduler, 1, 93.5, 123.0, -20.5, MoveUpdate::ON_GROUND);
+    set_pose(&mut scheduler, 2, 93.5, 123.0, -20.5, MoveUpdate::ON_GROUND);
     let registries = drop_registries();
     let loot = drop_loot();
     let drops = DropRules {

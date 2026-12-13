@@ -827,14 +827,43 @@ fn an_item_enters_and_leaves_a_viewers_zone() {
         .is_empty());
 }
 
-/// An item outside the viewer's own view radius is not streamed (Шаг 53a; the
-/// exact vanilla item tracking range is untraced, see `item_visibility_pass`).
+/// An item outside the viewer's item tracking radius is not streamed (Шаг 53a;
+/// Шаг 73c: the radius is the vanilla 6-chunk range, 96 blocks).
 #[test]
 fn an_item_outside_the_view_radius_is_not_streamed() {
     let mut scheduler = Scheduler::new(vec![region_with(&[(1, (0, 64, 0))])]);
     // Default test view distance is 10 chunks = 160 blocks.
     scheduler.insert_item(dropped_item(5, 200.5, 64.0, 0.5));
     assert!(scheduler.refresh_entities().is_empty());
+}
+
+/// Шаг 73c: the item range is capped at 6 chunks even when the view distance is
+/// larger — an item 100 blocks away is outside it, one 90 blocks away is inside.
+#[test]
+fn the_item_tracking_range_is_capped_at_six_chunks() {
+    let mut scheduler = Scheduler::new(vec![region_with(&[(1, (0, 64, 0))])]);
+    // 200 blocks out: outside.
+    scheduler.insert_item(dropped_item(5, 200.5, 64.0, 0.5));
+    // 90 blocks out: inside the 96-block item range.
+    scheduler.insert_item(dropped_item(6, 90.5, 64.0, 0.5));
+    let events = scheduler.refresh_entities();
+    let event = event_of(&events, 1).expect("the viewer");
+    let ids: Vec<i32> = event.item_spawn.iter().map(|spawn| spawn.id).collect();
+    assert_eq!(ids, vec![6], "only the 90-block item is streamed");
+}
+
+/// Шаг 73c: a smaller view distance still wins over the 6-chunk item range.
+#[test]
+fn a_small_view_distance_still_limits_items() {
+    let mut region = Region::new(SINGLE_REGION);
+    let (join, _slot, _receiver) = super::test_support::join_view(1, "player-1", 4, (0, 64, 0));
+    region.insert(join);
+    let mut scheduler = Scheduler::new(vec![region]);
+    scheduler.insert_item(dropped_item(5, 80.5, 64.0, 0.5));
+    assert!(
+        scheduler.refresh_entities().is_empty(),
+        "80 blocks is outside the 4-chunk window"
+    );
 }
 
 /// Two viewers see the same item; when one leaves the zone it gets the
