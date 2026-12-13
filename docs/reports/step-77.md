@@ -68,4 +68,5 @@
 ## Коммиты
 
 - `ef6c3cb` — docs: промпт шага 77 и долг 76g/h.
-- (итоговый) — 77a/77b: очередь, тесты, документы, отчёт.
+- `da5eb66` — 77a/77b: `docs/audit/neighbor-updates.md`, `ScheduledTicks` с
+  тестами, дренаж в `tick`, MECHANICS/BACKLOG/PROGRESS, отчёт.
