@@ -18,7 +18,7 @@
 //! M4.3 ships the mechanism; `region_side = 0` (default) keeps the whole world
 //! in [`SINGLE_REGION`], so the live server behaves as before.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use tracing::warn;
@@ -134,6 +134,13 @@ pub struct Scheduler {
     step_budget: u32,
     /// Which tool a block wants (Шаг 63a), from the block tags report.
     block_tools: Option<std::sync::Arc<data::BlockTools>>,
+    /// `random_tick_speed` of the random-tick pilot (Шаг 66f): attempts per
+    /// ticking chunk section per tick; `0` (the default) disables the pass.
+    random_tick_speed: i32,
+    /// Simulation distance in chunks: the radius of the chunks that tick.
+    /// The random-tick pass visits the chunks this close to a player, the
+    /// same set vanilla calls the block-ticking chunks.
+    simulation_distance: i32,
 }
 
 impl Scheduler {
@@ -196,6 +203,8 @@ impl Scheduler {
             frozen: false,
             step_budget: 0,
             block_tools: None,
+            random_tick_speed: 0,
+            simulation_distance: 10,
         }
     }
 
@@ -446,6 +455,9 @@ impl Scheduler {
         // regions so a block that breaks now is the one the tick broadcasts.
         super::break_block::tick_pending(self, tick);
         let mut outcome = self.tick_core(tick, now);
+        // Шаг 66f: the random-tick pilot runs after the region ticks, so a
+        // block it changes this tick is what the visibility pass broadcasts.
+        self.random_ticks(tick);
         // M4.5 Шаг 3: the visibility pass sees the final owner and positions,
         // so a player that crossed a boundary this tick is already in its new
         // region. Entity streaming is transport state: it never touches the
@@ -522,6 +534,72 @@ impl Scheduler {
                 }
             }
         }
+    }
+
+    /// Runs one random-tick pass over the chunks that tick around players
+    /// (Шаг 66f).
+    ///
+    /// The chunk list is a sorted set, so the pass is deterministic; the
+    /// per-chunk position stream is counter-based, so the result does not
+    /// depend on the order the chunks are visited in. Every block change
+    /// goes out as a `block_update` to all players, like a break does.
+    fn random_ticks(&mut self, tick: u64) {
+        if self.random_tick_speed <= 0 {
+            return;
+        }
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let mut changes = Vec::new();
+        for (chunk_x, chunk_z) in self.ticking_chunks(&store) {
+            super::random_tick::tick_chunk(
+                &store,
+                chunk_x,
+                chunk_z,
+                self.hashed_seed,
+                tick,
+                self.random_tick_speed,
+                &mut changes,
+            );
+        }
+        if changes.is_empty() {
+            return;
+        }
+        let ids: Vec<PlayerId> = self.regions.iter().flat_map(Region::player_ids).collect();
+        for (position, state) in changes {
+            for id in &ids {
+                let _ = self.deliver(*id, ServerMessage::BlockUpdate { position, state });
+            }
+        }
+    }
+
+    /// The chunks close enough to a player to tick, sorted by `(x, z)`.
+    ///
+    /// The radius is the simulation distance, the same set the vanilla rule
+    /// calls its block-ticking chunks; a chunk that is not in the store
+    /// (outside the loaded world) is skipped.
+    fn ticking_chunks(&self, store: &ChunkStore) -> Vec<(i32, i32)> {
+        let radius = self.simulation_distance;
+        let mut chunks = BTreeSet::new();
+        for region in &self.regions {
+            for id in region.player_ids() {
+                let Some(player) = region.get(id) else {
+                    continue;
+                };
+                let position = player.position();
+                let center_x = (position.x.floor() as i32) >> 4;
+                let center_z = (position.z.floor() as i32) >> 4;
+                for dx in -radius..=radius {
+                    for dz in -radius..=radius {
+                        let (chunk_x, chunk_z) = (center_x + dx, center_z + dz);
+                        if store.position(chunk_x, chunk_z).is_some() {
+                            chunks.insert((chunk_x, chunk_z));
+                        }
+                    }
+                }
+            }
+        }
+        chunks.into_iter().collect()
     }
 
     /// Steps every dropped item's physics once (Шаг 54a–54c).
@@ -604,6 +682,13 @@ impl Scheduler {
         block_tools: Option<std::sync::Arc<data::BlockTools>>,
     ) {
         self.block_tools = block_tools;
+    }
+
+    /// Sets the random-tick pilot parameters (Шаг 66f): the rule value and
+    /// the chunk radius that ticks around every player.
+    pub(crate) fn set_random_ticks(&mut self, speed: i32, simulation_distance: i32) {
+        self.random_tick_speed = speed;
+        self.simulation_distance = simulation_distance.max(0);
     }
 
     /// Whether the world is frozen by `/tick freeze` (Шаг 61d).

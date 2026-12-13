@@ -98,4 +98,11 @@ try {
 } finally {
 	Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
 }
+# The search index: every decompiled source path, sorted. `rg` searches the
+# directory itself; the index makes the tree browsable without a walk.
+$index = Join-Path $env:MINERUST_DATA 'vanilla-src.index.txt'
+Get-ChildItem -LiteralPath $Out -Recurse -File -Filter '*.java' -ErrorAction SilentlyContinue |
+	ForEach-Object { $_.FullName.Substring($Out.Length).TrimStart('\', '/') } |
+	Sort-Object | Set-Content -LiteralPath $index -Encoding utf8
+Write-Host ("vanilla-src: index -> {0}" -f $index)
 Write-Host ("vanilla-src: done -> {0} (local only; never commit it)" -f $Out)

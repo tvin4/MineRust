@@ -37,7 +37,32 @@ if (-not (Test-Path -LiteralPath $VanillaSrc -PathType Container)) {
 }
 
 # FNV-1a over the joined window; a long key keeps collisions negligible.
-$script:Sep = [char]1
+#
+# The hash runs in C# (compiled once by Add-Type): PowerShell promotes an
+# overflowing `uint64` multiplication to `double`, which made the first
+# PowerShell version of this file fail on the first long window. C# arithmetic
+# wraps, as FNV-1a needs.
+Add-Type -TypeDefinition @'
+public static class MinerustNgram {
+    public static ulong[] Hashes(string[] tokens, int n) {
+        int count = tokens.Length - n + 1;
+        if (count <= 0) return new ulong[0];
+        ulong[] result = new ulong[count];
+        for (int i = 0; i < count; i++) {
+            ulong h = 14695981039346656037UL;
+            for (int k = 0; k < n; k++) {
+                string token = tokens[i + k];
+                for (int c = 0; c < token.Length; c++) {
+                    h = (h ^ (ulong)token[c]) * 1099511628211UL;
+                }
+                h = (h ^ 1UL) * 1099511628211UL;
+            }
+            result[i] = h;
+        }
+        return result;
+    }
+}
+'@
 
 function Get-Tokens {
 	param([string]$Text)
@@ -46,41 +71,34 @@ function Get-Tokens {
 	$t = [regex]::Replace($t, '//[^\r\n]*', ' ')
 	$t = [regex]::Replace($t, '"(\\.|[^"\\])*"', ' ', 'Singleline')
 	$t = [regex]::Replace($t, "'(\\.|[^'\\])*'", ' ')
-	return [regex]::Matches($t, '[A-Za-z_][A-Za-z0-9_]*|[0-9]+') | ForEach-Object { $_.Value }
-}
-
-function Get-WindowHash {
-	param([string[]]$Tokens, [int]$Start)
-	[uint64]$h = 14695981039346656037
-	for ($i = 0; $i -lt $N; $i++) {
-		foreach ($ch in $Tokens[$Start + $i].ToCharArray()) {
-			$h = ($h -bxor [uint64][int]$ch) * 1099511628211
-		}
-		$h = ($h -bxor [uint64][int]$script:Sep) * 1099511628211
-	}
-	return $h
+	return [string[]]@([regex]::Matches($t, '[A-Za-z_][A-Za-z0-9_]*|[0-9]+') | ForEach-Object { $_.Value })
 }
 
 # 1) Vanilla side: every N-gram hash.
 $vanilla = [System.Collections.Generic.HashSet[uint64]]::new()
-$vanillaFiles = Get-ChildItem -LiteralPath $VanillaSrc -Recurse -File -Filter '*.java' -ErrorAction SilentlyContinue
+$vanillaFiles = @(Get-ChildItem -LiteralPath $VanillaSrc -Recurse -File -Filter '*.java' -ErrorAction SilentlyContinue)
 foreach ($file in $vanillaFiles) {
-	$tokens = @(Get-Tokens ([System.IO.File]::ReadAllText($file.FullName)))
-	for ($i = 0; $i + $N -le $tokens.Count; $i++) {
-		[void]$vanilla.Add((Get-WindowHash $tokens $i))
-	}
+	$tokens = Get-Tokens ([System.IO.File]::ReadAllText($file.FullName))
+	foreach ($hash in [MinerustNgram]::Hashes($tokens, $N)) { [void]$vanilla.Add($hash) }
 }
 
 # 2) Our side: look up each N-gram.
 $matches = New-Object System.Collections.Generic.List[object]
-$ourFiles = Get-ChildItem -LiteralPath (Join-Path $repo 'crates') -Recurse -File -Filter '*.rs' -ErrorAction SilentlyContinue
+$ourFiles = @(Get-ChildItem -LiteralPath (Join-Path $repo 'crates') -Recurse -File -Filter '*.rs' -ErrorAction SilentlyContinue)
 foreach ($file in $ourFiles) {
-	$tokens = @(Get-Tokens ([System.IO.File]::ReadAllText($file.FullName)))
+	$tokens = Get-Tokens ([System.IO.File]::ReadAllText($file.FullName))
+	$hashes = [MinerustNgram]::Hashes($tokens, $N)
 	$hits = 0
-	for ($i = 0; $i + $N -le $tokens.Count; $i++) {
-		if ($vanilla.Contains((Get-WindowHash $tokens $i))) {
+	for ($i = 0; $i -lt $hashes.Length; $i++) {
+		if ($vanilla.Contains($hashes[$i])) {
 			$hits++
-			if ($hits -le 3) { $matches.Add([pscustomobject]@{ file = $file.FullName; token = $i; sample = ($tokens[$i..($i + $N - 1)] -join ' ') }) | Out-Null }
+			if ($hits -le 3) {
+				$matches.Add([pscustomobject]@{
+						file   = $file.FullName
+						token  = $i
+						sample = ($tokens[$i..($i + $N - 1)] -join ' ')
+					}) | Out-Null
+			}
 		}
 	}
 }

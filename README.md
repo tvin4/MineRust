@@ -99,7 +99,8 @@ server.
 All keys are documented in [`server.example.toml`](server.example.toml). The most
 important ones: `listen`, `motd`, `max_players`, `client_jar`,
 `protocol_version`, `version_name`, `world_dir`, `save_dir`, `view_distance`,
-`simulation_distance`, `light_recalc`, `light_report`, `advance_time`.
+`simulation_distance`, `light_recalc`, `light_report`, `advance_time`,
+`random_tick_speed`.
 `server.toml` is gitignored; never commit your real paths or version values.
 
 ## Testing

@@ -30,6 +30,7 @@ mod movement;
 mod placing;
 mod playerdata;
 mod pool;
+mod random_tick;
 mod region;
 mod replay;
 mod rng;
@@ -281,8 +282,16 @@ pub struct GameConfig {
     /// s33/s59fall traces.
     pub keep_inventory: bool,
     /// Hashed world seed the `respawn` packet reports (Шаг 60c); the same value
-    /// `LoginPlay` carries. Zero without a world.
+    /// `LoginPlay` carries. Zero without a world. The random-tick pilot also
+    /// derives its per-chunk streams from it (Шаг 66f).
     pub hashed_seed: i64,
+    /// `random_tick_speed` of the random-tick pilot (Шаг 66f): attempts per
+    /// ticking chunk section per tick. `0` (the default) keeps the world
+    /// exactly as before the pilot; vanilla's own default is 3, see
+    /// `docs/specs-notes/random-ticks.md`.
+    pub random_tick_speed: i32,
+    /// Simulation distance in chunks (the radius of the chunks that tick).
+    pub simulation_distance: i32,
 }
 
 /// Operator level an operator joins with.
@@ -320,6 +329,8 @@ impl Default for GameConfig {
             ops: Vec::new(),
             keep_inventory: false,
             hashed_seed: 0,
+            random_tick_speed: 0,
+            simulation_distance: 10,
         }
     }
 }
@@ -561,6 +572,7 @@ fn game_loop(
     scheduler.set_keep_inventory(config.keep_inventory);
     scheduler.set_hashed_seed(config.hashed_seed);
     scheduler.set_block_tools(config.block_tools.clone());
+    scheduler.set_random_ticks(config.random_tick_speed, config.simulation_distance);
     scheduler.set_clock(Arc::clone(&config.clock));
     let mut recorder = Recorder::new(config.period);
     let mut replay = Replay::new(open_replay());

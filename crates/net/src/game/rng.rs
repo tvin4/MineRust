@@ -52,9 +52,117 @@ impl DropRng {
     }
 }
 
+/// The position stream of one chunk's random ticks (Шаг 66f).
+///
+/// The derivation of a position from the stream state is the vanilla rule,
+/// read locally and written down in `docs/specs-notes/random-ticks.md`:
+/// a 32-bit wrapping `state = state * 3 + 1013904223`, then `state >> 2` cut
+/// into three 4-bit offsets — x from bits 2..5, z from bits 10..13, y from
+/// bits 18..21. The initial state is ours (counter-based, see
+/// [`random_tick_seed`]); vanilla seeds it from a thread-local random long,
+/// so the exact series is not reproducible even across two vanilla runs.
+#[derive(Debug, Clone, Default)]
+pub struct PosStream {
+    state: i32,
+}
+
+impl PosStream {
+    /// A stream from a 32-bit initial state.
+    pub fn new(seed: u32) -> Self {
+        Self { state: seed as i32 }
+    }
+
+    /// The next `(dx, dz, dy)` offsets inside a 16×16×16 section.
+    pub fn next(&mut self) -> (i32, i32, i32) {
+        self.state = self.state.wrapping_mul(3).wrapping_add(1_013_904_223);
+        let value = self.state >> 2;
+        (value & 15, (value >> 8) & 15, (value >> 16) & 15)
+    }
+}
+
+/// The stream seed of one chunk on one tick: counter-based, so the value
+/// depends only on `(world seed, tick, chunk)` and never on which worker
+/// ticks the chunk or in which order the chunks are visited (Шаг 66f).
+pub fn random_tick_seed(world_seed: i64, tick: u64, chunk_x: i32, chunk_z: i32) -> u32 {
+    let counter = (world_seed as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ tick.wrapping_mul(0xD1B5_4A32_D192_ED03)
+        ^ ((chunk_x as u32 as u64) << 32)
+        ^ (chunk_z as u32 as u64);
+    mix64(counter) as u32
+}
+
+/// The SplitMix64 finaliser over one word.
+fn mix64(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The two rules of a random-tick position stream (Шаг 66f): the same
+    /// `(seed, tick, chunk)` always yields the same series, and a different
+    /// tick or chunk yields a different one.
+    #[test]
+    fn the_same_counter_yields_the_same_position_series() {
+        let mut a = PosStream::new(random_tick_seed(7, 100, 3, -4));
+        let mut b = PosStream::new(random_tick_seed(7, 100, 3, -4));
+        for _ in 0..64 {
+            assert_eq!(a.next(), b.next());
+        }
+        let first = random_tick_seed(7, 100, 3, -4);
+        assert_ne!(first, random_tick_seed(7, 101, 3, -4), "tick matters");
+        assert_ne!(first, random_tick_seed(7, 100, 4, -4), "chunk x matters");
+        assert_ne!(first, random_tick_seed(7, 100, 3, -3), "chunk z matters");
+        assert_ne!(first, random_tick_seed(8, 100, 3, -4), "world seed matters");
+    }
+
+    /// The offsets stay inside the 16×16×16 section.
+    #[test]
+    fn position_offsets_stay_inside_the_section() {
+        let mut stream = PosStream::new(12345);
+        for _ in 0..10_000 {
+            let (x, z, y) = stream.next();
+            assert!((0..16).contains(&x), "x offset {x}");
+            assert!((0..16).contains(&z), "z offset {z}");
+            assert!((0..16).contains(&y), "y offset {y}");
+        }
+    }
+
+    /// A χ² goodness-of-fit check of the per-chunk streams (Шаг 66f): one
+    /// position drawn from each of 200 000 `(seed, tick, chunk)` counters,
+    /// 16 bins per axis. The 0.1 % critical value of χ² with 15 degrees of
+    /// freedom is 37.7; the bound below is 50, so a real bias fails the test.
+    #[test]
+    fn the_position_streams_are_uniform_in_every_axis() {
+        const SAMPLES: usize = 200_000;
+        let mut x_bins = [0usize; 16];
+        let mut z_bins = [0usize; 16];
+        let mut y_bins = [0usize; 16];
+        for k in 0..SAMPLES {
+            let tick = k as u64;
+            let chunk_x = (k / 64) as i32;
+            let chunk_z = (k % 4096) as i32;
+            let mut stream = PosStream::new(random_tick_seed(12345, tick, chunk_x, chunk_z));
+            let (x, z, y) = stream.next();
+            x_bins[x as usize] += 1;
+            z_bins[z as usize] += 1;
+            y_bins[y as usize] += 1;
+        }
+        let expected = SAMPLES as f64 / 16.0;
+        for (axis, bins) in [("x", x_bins), ("z", z_bins), ("y", y_bins)] {
+            let chi2: f64 = bins
+                .iter()
+                .map(|count| {
+                    let difference = *count as f64 - expected;
+                    difference * difference / expected
+                })
+                .sum();
+            assert!(chi2 < 50.0, "{axis} axis χ² = {chi2:.1}, expected < 50");
+        }
+    }
 
     #[test]
     fn the_same_seed_yields_the_same_series() {

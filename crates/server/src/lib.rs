@@ -719,6 +719,8 @@ pub async fn run(config: ServerConfig, game_data: Arc<GameData>) -> Result<(), R
         block_tools: load_block_tools(&config)?,
         ops: load_ops(&config)?,
         hashed_seed: world.hashed_seed,
+        random_tick_speed: config.random_tick_speed,
+        simulation_distance: config.simulation_distance,
         clock: Arc::clone(&clock),
         ..net::game::GameConfig::default()
     };
@@ -906,6 +908,7 @@ mod tests {
             light_recalc: false,
             light_budget_cells: config::DEFAULT_LIGHT_BUDGET_CELLS,
             advance_time: true,
+            random_tick_speed: 0,
             dig_tolerance_ticks: None,
             world_dir: None,
             vanilla_server_jar: None,

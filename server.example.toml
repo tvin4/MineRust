@@ -192,6 +192,13 @@ client_jar = "path/to/client.jar"
 # still resent). The clock is stored in world.json and restored on start.
 # advance_time = true
 
+# Random-tick pilot (Шаг 66f): attempts per ticking chunk section per tick,
+# around every player within `simulation_distance`. 0 (the default) disables
+# the pass; vanilla's own default is 3. The pilot only knows the cactus; the
+# rest of the vanilla set, the weather branch and the template's
+# `game_rules.dat` are documented debts (docs/specs-notes/random-ticks.md).
+# random_tick_speed = 3
+
 # Placeholders — replace with the real values from your game installation.
 protocol_version = 0
 version_name = "unknown"

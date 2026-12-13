@@ -56,6 +56,16 @@ fn default_advance_time() -> bool {
     true
 }
 
+/// Serde default of `random_tick_speed` (Шаг 66f): `0`, the pilot off.
+///
+/// Vanilla's own default is `3`; the pilot keeps the previous behaviour of
+/// this server (no random ticks) unless a run asks for it, and the template's
+/// `game_rules.dat` is still not read — both recorded in
+/// `docs/specs-notes/random-ticks.md`.
+fn default_random_tick_speed() -> i32 {
+    0
+}
+
 /// Serde default of `world_autosave_ticks` (Шаг 22b): the same five minutes
 /// at 20 TPS as the player save, but an independent setting.
 fn default_world_autosave_ticks() -> u64 {
@@ -235,6 +245,11 @@ pub struct ServerConfig {
     /// `false` freezes the time of day; the world age still grows.
     #[serde(default = "default_advance_time")]
     pub advance_time: bool,
+    /// `random_tick_speed` of the random-tick pilot (Шаг 66f): attempts per
+    /// ticking chunk section per tick. `0` (the default) disables the pass;
+    /// vanilla's own default is `3` (see `docs/specs-notes/random-ticks.md`).
+    #[serde(default = "default_random_tick_speed")]
+    pub random_tick_speed: i32,
     /// Optional finish-time tolerance of the mining timer, in ticks (Шаг 16a.3).
     ///
     /// Absent (the default) trusts the client about when a block is finished:
