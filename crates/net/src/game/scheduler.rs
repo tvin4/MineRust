@@ -144,6 +144,8 @@ pub struct Scheduler {
     /// `random_tick_speed` of the random-tick pilot (Шаг 66f): attempts per
     /// ticking chunk section per tick; `0` (the default) disables the pass.
     random_tick_speed: i32,
+    /// The scheduled-tick queue (Шаг 77b): the game thread owns it, no lock.
+    scheduled: super::scheduled::ScheduledTicks,
     /// Simulation distance in chunks: the radius of the chunks that tick.
     /// The random-tick pass visits the chunks this close to a player, the
     /// same set vanilla calls the block-ticking chunks.
@@ -211,6 +213,7 @@ impl Scheduler {
             step_budget: 0,
             block_tools: None,
             random_tick_speed: 0,
+            scheduled: super::scheduled::ScheduledTicks::new(),
             simulation_distance: 10,
         }
     }
@@ -465,6 +468,13 @@ impl Scheduler {
         // Шаг 66f: the random-tick pilot runs after the region ticks, so a
         // block it changes this tick is what the visibility pass broadcasts.
         self.random_ticks(tick);
+        // Шаг 77b: drain the scheduled ticks due at this tick. No mechanic
+        // consumes them yet (fluids/growth/pistons land next); the drain keeps
+        // the queue's contract and the order deterministic.
+        let due = self.scheduled.take_due(tick);
+        if !due.is_empty() {
+            tracing::debug!(count = due.len(), "scheduled ticks are due");
+        }
         // M4.5 Шаг 3: the visibility pass sees the final owner and positions,
         // so a player that crossed a boundary this tick is already in its new
         // region. Entity streaming is transport state: it never touches the
@@ -689,6 +699,23 @@ impl Scheduler {
         block_tools: Option<std::sync::Arc<data::BlockTools>>,
     ) {
         self.block_tools = block_tools;
+    }
+
+    /// Schedules a tick of `kind` at `position` for `due` (Шаг 77b). The
+    /// mechanics that use it (fluids, growth, piston/redstone) land in the
+    /// following steps; the queue itself is deterministic and tested.
+    pub fn schedule_tick(
+        &mut self,
+        due: u64,
+        position: protocol::Position,
+        kind: super::scheduled::TickKind,
+    ) {
+        self.scheduled.schedule(due, position, kind);
+    }
+
+    /// How many scheduled ticks are pending (metrics and tests).
+    pub fn scheduled_len(&self) -> usize {
+        self.scheduled.len()
     }
 
     /// Sets the random-tick pilot parameters (Шаг 66f): the rule value and

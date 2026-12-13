@@ -34,6 +34,7 @@ mod random_tick;
 mod region;
 mod replay;
 mod rng;
+pub mod scheduled;
 mod scheduler;
 pub(crate) mod tools;
 mod worldsave;
