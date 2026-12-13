@@ -107,3 +107,8 @@ seed мира: класс точности «распределение» (`ESCA
 - `4131ef9` — 66a/66b/66c/66d/66e: `vanilla-src.ps1`, гигиена `.java`/`vanilla-src`,
   `similarity-check.ps1`, `SOURCES.md`, DECISIONS/README, INFO-шаг в `run-all`,
   отчёт.
+- `536c202` — docs: промпт шага 67 (`docs/prompts/step-67.md`), блокер в BACKLOG.
+- `f62f9c3` — 66a/66f: Vineflower 1.12.0 и `vanilla-src` (+индекс,
+  `docs/VANILLA-SRC.md`), `random_tick.rs` и счётчиковый `PosStream`/
+  `random_tick_seed`, конфиг `random_tick_speed`, `docs/specs-notes/random-ticks.md`,
+  χ²/детерминизм-тесты, фикс `similarity-check` (C#-хеш), отчёт/PROGRESS/BACKLOG.
