@@ -19,6 +19,7 @@ mod level;
 mod nbt;
 mod region;
 mod send;
+mod snapshot;
 mod wire;
 mod wire_block_entity;
 mod wire_light;
@@ -34,4 +35,8 @@ pub use level::{
 };
 pub use region::{load_region, region_coords, ChunkPos, StoredChunk};
 pub use send::{load_sendable_chunk, ChunkUnavailable};
+pub use snapshot::{
+    diff, BlockDiff, BlockEntitySnapshot, ChunkSnapshot, Diff, SectionSnapshot, Snapshot,
+    SnapshotError, StateText, CELLS_PER_SECTION, LIGHT_BYTES,
+};
 pub use wire::{WireError, WireRefs};

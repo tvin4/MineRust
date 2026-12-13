@@ -10,4 +10,5 @@ publish = false
 [dependencies]
 protocol = { path = "../protocol" }
 flate2.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
