@@ -71,4 +71,6 @@
 ## Коммиты
 
 - `1465a13` — docs: промпт шага 73.
-- (итоговый) — 73a–73e, отчёт.
+- `efa6649` — 73a–73e: `docs/audit/entity-tracking.md`, дальность предметов
+  6 чанков (`ITEM_TRACKING_CHUNKS`, `item_tracking_radius`) с тестами,
+  MECHANICS/BACKLOG/SOURCES, отчёт.
