@@ -741,6 +741,11 @@ impl Scheduler {
         self.registries.as_ref()
     }
 
+    /// The block tags report (Шаг 77c: the shape rules ask for fences/gates).
+    pub(crate) fn block_tools(&self) -> Option<&std::sync::Arc<data::BlockTools>> {
+        self.block_tools.as_ref()
+    }
+
     /// Whether the next tick is paused (frozen with no step budget left).
     /// The game loop reads this **before** [`Self::tick`] to skip the world
     /// clock and the mining timer on the same ticks.

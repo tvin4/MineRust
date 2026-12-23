@@ -524,7 +524,7 @@ try {
 					@('-OursOps', 'LavaA')
 				}
 				's67rt' { @('-OursRandomTickSpeed', '3') }
-				's76' { @('-OursOps', 'OracleA') }
+				's76' { @('-OursOps', 'OracleA', '-BlockTagsReport', "$env:MINERUST_DATA\reports\block_tags.json") }
 				default { @() }
 			}
 			$base = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner,

@@ -46,23 +46,23 @@ param(
 	# the generated server-ours.toml as hardness_report, which switches the
 	# survival dig timer on. It is never committed (E:\MineRust-data).
 	[string]$HardnessReport = '',
-	# ÿ‡„ 41: item stats and 2x2 recipes for the container clicks. Both are
+	# –®–∞–≥ 41: item stats and 2x2 recipes for the container clicks. Both are
 	# written into the generated server config when set; without them the game
 	# thread ignores container clicks (items) and leaves the crafting result
 	# empty (recipes).
 	[string]$ItemsReport = '',
 	[string]$RecipesReport = '',
-	# ÿ‡„ 52a/53: block -> primary drop item (reports/loot_tables.json). Written
+	# –®–∞–≥ 52a/53: block -> primary drop item (reports/loot_tables.json). Written
 	# into the generated config as loot_report; the break then spawns the block's
-	# drop (ÿ‡„ 52c), which the item visibility streams (ÿ‡„ 53a). The item id is
+	# drop (–®–∞–≥ 52c), which the item visibility streams (–®–∞–≥ 53a). The item id is
 	# resolved through registries_report, which the server.toml template already
 	# carries; without this report a broken block leaves no item.
 	[string]$LootReport = '',
-	# ÿ‡„ 63a: which tool a block wants (reports/block_tags.json). Written into
+	# –®–∞–≥ 63a: which tool a block wants (reports/block_tags.json). Written into
 	# the generated config as block_tags_report; the mining speed then takes the
 	# tool kind from the block tags instead of a name heuristic.
 	[string]$BlockTagsReport = '',
-	# ÿ‡„ 32c: stage-1 block light. The report path is written into the
+	# –®–∞–≥ 32c: stage-1 block light. The report path is written into the
 	# generated config as light_report; the switch turns light_recalc on (our
 	# server recomputes the chunk-light arrays). Both stay optional.
 	[string]$OursLightReport = '',
@@ -76,7 +76,7 @@ param(
 	# period is in ticks (-1 leaves the config value).
 	[string]$OursSaveDir = '',
 	[int]$OursAutosaveTicks = -1,
-	# ÿ‡„ 23b: world autosave is independent from playerdata. A small value is
+	# –®–∞–≥ 23b: world autosave is independent from playerdata. A small value is
 	# used by S16b so the runner can prove a durable diff before a hard kill.
 	[int]$OursWorldAutosaveTicks = -1,
 	[ValidateSet('', 'true', 'false')]
@@ -84,7 +84,7 @@ param(
 	# –®–∞–≥ 19a: force_gamemode for the generated config ('' leaves it).
 	[ValidateSet('', 'true', 'false')]
 	[string]$OursForceGamemode = '',
-	# ÿ‡„ 25: operator rights for the vanilla stand. ops.json is read only at
+	# –®–∞–≥ 25: operator rights for the vanilla stand. ops.json is read only at
 	# server start, so the level is a run-level parameter, not a per-scenario
 	# one; -1 leaves the file untouched. Level 0 writes the empty list (the
 	# non-operator baseline). -OursOps mirrors it on our server: a comma
@@ -92,7 +92,7 @@ param(
 	[int]$VanillaOpsLevel = -1,
 	[string]$VanillaOpsPlayer = '',
 	[string]$OursOps = '',
-	# ÿ‡„ 67.0: `random_tick_speed` written into our generated config. The
+	# –®–∞–≥ 67.0: `random_tick_speed` written into our generated config. The
 	# server's own default is 3 (vanilla); the runner injects 0 for every
 	# scenario so a live run stays deterministic, and 3 only for the
 	# random-tick scenario (s67rt) through run-all's `$extra`.
@@ -111,7 +111,7 @@ param(
 	# Rebuild server/mcproxy/trace-dump before running; without it the runner
 	# refuses binaries older than the newest crates\**\*.rs source file.
 	[switch]$Build,
-	# ÿ‡„ 37e: run the schema:2 wrapper for s27b/s26b (validates the v2 document
+	# –®–∞–≥ 37e: run the schema:2 wrapper for s27b/s26b (validates the v2 document
 	# and its plan, then the legacy logic on the same golden).
 	[switch]$Unified,
 	# Step 30a.3/30a.4: the live light probe. `-LightPoints` is the JSON file
@@ -147,7 +147,7 @@ $serverJar = "$env:MINERUST_DATA\server.jar"
 $blocksReportPath = "$env:MINERUST_DATA\reports\blocks.json"
 $buildProfile = if ($Release) { 'release' } else { 'debug' }
 $mcproxyExe = "E:\projects\MineRust\target\$buildProfile\mcproxy.exe"
-# ÿ‡„ 27a: packet field decoder used instead of hand-decoding trace bytes.
+# –®–∞–≥ 27a: packet field decoder used instead of hand-decoding trace bytes.
 $traceDumpExe = "E:\projects\MineRust\target\$buildProfile\trace-dump.exe"
 $script:traceDumpExe = $traceDumpExe
 # Stage G target: our own Rust server (workspace server.toml, listen patched
@@ -157,7 +157,7 @@ $serverExe = "E:\projects\MineRust\target\$buildProfile\server.exe"
 $repoServerToml = 'E:\projects\MineRust\server.toml'
 $isVanilla = ($Target -eq 'vanilla')
 if (-not $RunDir) { $RunDir = Join-Path "$env:MINERUST_DATA\autotests" (Get-Date -Format 'yyyy-MM-dd_HHmm') }
-# ÿ‡„ 36a.3: test output must not land inside the repository.
+# –®–∞–≥ 36a.3: test output must not land inside the repository.
 Assert-WriteOutsideRepo $RunDir 'RunDir'
 if ($GoldenDir) { Assert-WriteOutsideRepo $GoldenDir 'GoldenDir' }
 if ($OursSaveDir) { Assert-WriteOutsideRepo $OursSaveDir 'OursSaveDir' }
@@ -207,7 +207,7 @@ function Get-GoldenKeyForScenario {
 # unless -Build rebuilds them first. Only crates\**\*.rs sources count: editing
 # a PowerShell script or docs must not invalidate the binaries.
 #
-# The check is dependency-aware (ÿ‡„ 37): server.exe is compared against the
+# The check is dependency-aware (–®–∞–≥ 37): server.exe is compared against the
 # server crate and its path dependencies, and parity's binaries against parity
 # and its dependencies. Editing parity/dump.rs must not flag server.exe, which
 # does not depend on parity.
@@ -505,8 +505,8 @@ function Prepare-RunWorld {
 		throw "world template does not exist: $templateWorldDir"
 	}
 	if (-not $isVanilla) {
-		# ÿ‡„ 61c: our server opens the template read-only and writes every
-		# change (chunks, players) to save_dir ó open_playerdata/open_worldsave
+		# –®–∞–≥ 61c: our server opens the template read-only and writes every
+		# change (chunks, players) to save_dir ‚Äî open_playerdata/open_worldsave
 		# refuse a save_dir inside the world, so the per-run copy of the 61 MB
 		# template is not needed. The template also carries no run state.
 		$script:activeWorldDir = $templateWorldDir
@@ -516,7 +516,7 @@ function Prepare-RunWorld {
 	if ([string]::Equals($script:activeWorldDir, $templateWorldDir, [StringComparison]::OrdinalIgnoreCase)) {
 		throw 'refusing to replace the source world template'
 	}
-	# ÿ‡„ 61c: mirror the template over the previous vanilla world (robocopy
+	# –®–∞–≥ 61c: mirror the template over the previous vanilla world (robocopy
 	# copies changed files and deletes the run's extra ones), instead of
 	# renaming the old world away and copying all 61 MB again. Robocopy codes
 	# below 8 are success (0 = nothing to do); 8+ is a real error.
@@ -552,7 +552,7 @@ function Prepare-RunWorld {
 
 function Start-Stand {
 	if ($isVanilla) {
-		# ÿ‡„ 25: ops.json is read once at start, so S21 gets its operator level
+		# –®–∞–≥ 25: ops.json is read once at start, so S21 gets its operator level
 		# from here. A level of 0 (or the empty player) writes the vanilla empty
 		# list, which keeps every other scenario a non-operator run.
 		if ($VanillaOpsLevel -ge 0) {
@@ -666,7 +666,7 @@ function Start-Stand {
 			}
 		}
 		if ($ItemsReport) {
-			# ÿ‡„ 41: max stack size and durability for the container clicks.
+			# –®–∞–≥ 41: max stack size and durability for the container clicks.
 			$itemsPath = $ItemsReport -replace '\\', '/'
 			if ($config -match '(?m)^items_report\s*=') {
 				$config = $config -replace '(?m)^items_report\s*=.*$', "items_report = `"$itemsPath`""
@@ -675,7 +675,7 @@ function Start-Stand {
 			}
 		}
 		if ($RecipesReport) {
-			# ÿ‡„ 41: the 2x2 crafting recipes (vanilla data pack report).
+			# –®–∞–≥ 41: the 2x2 crafting recipes (vanilla data pack report).
 			$recipesPath = $RecipesReport -replace '\\', '/'
 			if ($config -match '(?m)^recipes_report\s*=') {
 				$config = $config -replace '(?m)^recipes_report\s*=.*$', "recipes_report = `"$recipesPath`""
@@ -684,7 +684,7 @@ function Start-Stand {
 			}
 		}
 		if ($LootReport) {
-			# ÿ‡„ 52a/53: block -> drop item, so a survival break spawns one.
+			# –®–∞–≥ 52a/53: block -> drop item, so a survival break spawns one.
 			$lootPath = $LootReport -replace '\\', '/'
 			if ($config -match '(?m)^loot_report\s*=') {
 				$config = $config -replace '(?m)^loot_report\s*=.*$', "loot_report = `"$lootPath`""
@@ -693,7 +693,7 @@ function Start-Stand {
 			}
 		}
 		if ($BlockTagsReport) {
-			# ÿ‡„ 63a: block -> wanted tool (data-pack block tags).
+			# –®–∞–≥ 63a: block -> wanted tool (data-pack block tags).
 			$toolsPath = $BlockTagsReport -replace '\\', '/'
 			if ($config -match '(?m)^block_tags_report\s*=') {
 				$config = $config -replace '(?m)^block_tags_report\s*=.*$', "block_tags_report = `"$toolsPath`""
@@ -702,7 +702,7 @@ function Start-Stand {
 			}
 		}
 		if ($OursLightReport) {
-			# ÿ‡„ 32c: the block-light rules and (with the switch) the store's
+			# –®–∞–≥ 32c: the block-light rules and (with the switch) the store's
 			# recalculation. Path outside the repository, forward slashes.
 			$lightPath = $OursLightReport -replace '\\', '/'
 			if ($config -match '(?m)^light_report\s*=') {
@@ -725,7 +725,7 @@ function Start-Stand {
 				$config = $config.TrimEnd() + "`r`nlight_budget_cells = $OursLightBudget`r`n"
 			}
 		}
-		# ÿ‡„ 67.0: the runner owns the random-tick rule of a live run. The
+		# –®–∞–≥ 67.0: the runner owns the random-tick rule of a live run. The
 		# server defaults to 3 (vanilla); every scenario gets 0 so its world
 		# stands still, and only the random-tick scenario asks for 3.
 		if ($config -match '(?m)^random_tick_speed\s*=') {
@@ -772,7 +772,7 @@ function Start-Stand {
 			}
 		}
 		if ($OursOps) {
-			# ÿ‡„ 25b: the operator list our server reads at join.
+			# –®–∞–≥ 25b: the operator list our server reads at join.
 			$items = ($OursOps.Split(',') | ForEach-Object { '"' + $_.Trim() + '"' }) -join ', '
 			if ($config -match '(?m)^ops\s*=') {
 				$config = $config -replace '(?m)^ops\s*=.*$', "ops = [$items]"
@@ -871,7 +871,7 @@ function Invoke-VanillaConsole {
 }
 
 # Waits for a regex to appear in a log file after the byte offset `From`.
-# Returns the Match or $null (ÿ‡„ 37a).
+# Returns the Match or $null (–®–∞–≥ 37a).
 function Wait-LogMatch {
 	param([string]$Path, [long]$From, [string]$Pattern, [int]$TimeoutSec = 5)
 	$deadline = (Get-Date).AddSeconds($TimeoutSec)
@@ -896,7 +896,7 @@ function Wait-LogMatch {
 	return $null
 }
 
-# Sets one vanilla gamerule and verifies it (ÿ‡„ 37a). 26.3 rejects the old
+# Sets one vanilla gamerule and verifies it (–®–∞–≥ 37a). 26.3 rejects the old
 # names (doMobSpawning, randomTickSpeed, ...); a command whose reply is not read
 # silently does nothing, so this reads both the set reply and the value back and
 # throws on any mismatch.
@@ -1700,8 +1700,8 @@ function Send-S22Teleport {
 	$before = Get-Date
 	# Both targets take the same wire path: TpA's own chat command through the
 	# mod's control port (S21's New-CommandCmd). Vanilla's console cannot run
-	# a coordinate `/tp` at all ó run 2026-11-29 vanilla r2 got seven
-	# "An entity is required to run this command here" and zero teleports ó
+	# a coordinate `/tp` at all ‚Äî run 2026-11-29 vanilla r2 got seven
+	# "An entity is required to run this command here" and zero teleports ‚Äî
 	# while a player source works on both servers and keeps the serverbound
 	# side of the trace identical for the comparison.
 	$reply = Invoke-TestCmd $script:s22ControlPort (New-CommandCmd $Id $Command)
@@ -2854,7 +2854,7 @@ function Write-DevGeometryFile {
 		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
 	if ($Scenarios -contains 's50') {
-		# ÿ‡„ 53c: the stone floor, the cleared pocket and the single target
+		# –®–∞–≥ 53c: the stone floor, the cleared pocket and the single target
 		# stone A breaks; the drop is what both players must see.
 		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's50-*.json' | Select-Object -First 1
 		if (-not $scenarioFile) { throw 'no s50 scenario file to build the geometry from' }
@@ -2862,7 +2862,7 @@ function Write-DevGeometryFile {
 		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
 	if ($Scenarios -contains 's51') {
-		# ÿ‡„ 54f: the same fixture as s50; A breaks the target stone and the
+		# –®–∞–≥ 54f: the same fixture as s50; A breaks the target stone and the
 		# drop's fall/slide/rest is read from the wire.
 		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's51-*.json' | Select-Object -First 1
 		if (-not $scenarioFile) { throw 'no s51 scenario file to build the geometry from' }
@@ -2870,7 +2870,7 @@ function Write-DevGeometryFile {
 		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
 	if ($Scenarios -contains 's52') {
-		# ÿ‡„ 55e: the same fixture as s50/s51; A breaks the target and picks the
+		# –®–∞–≥ 55e: the same fixture as s50/s51; A breaks the target and picks the
 		# drop up.
 		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's52-*.json' | Select-Object -First 1
 		if (-not $scenarioFile) { throw 'no s52 scenario file to build the geometry from' }
@@ -2878,49 +2878,49 @@ function Write-DevGeometryFile {
 		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
 	if ($Scenarios -contains 's53') {
-		# ÿ‡„ 56c: two adjacent target stones; the drops must stay apart.
+		# –®–∞–≥ 56c: two adjacent target stones; the drops must stay apart.
 		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's53-*.json' | Select-Object -First 1
 		if (-not $scenarioFile) { throw 'no s53 scenario file to build the geometry from' }
 		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
 		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
 	if ($Scenarios -contains 's54') {
-		# ÿ‡„ 57c: the target stone over a lava cell; the drop dies in the lava.
+		# –®–∞–≥ 57c: the target stone over a lava cell; the drop dies in the lava.
 		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's54-*.json' | Select-Object -First 1
 		if (-not $scenarioFile) { throw 'no s54 scenario file to build the geometry from' }
 		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
 		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
 	if ($Scenarios -contains 's55') {
-		# ÿ‡„ 58d: the glass + stone targets; the tools come from /give.
+		# –®–∞–≥ 58d: the glass + stone targets; the tools come from /give.
 		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's55-*.json' | Select-Object -First 1
 		if (-not $scenarioFile) { throw 'no s55 scenario file to build the geometry from' }
 		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
 		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
 	if ($Scenarios -contains 's56') {
-		# ÿ‡„ 59e: the fall platform; the item comes from /give.
+		# –®–∞–≥ 59e: the fall platform; the item comes from /give.
 		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's56-*.json' | Select-Object -First 1
 		if (-not $scenarioFile) { throw 'no s56 scenario file to build the geometry from' }
 		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
 		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
 	if ($Scenarios -contains 's57') {
-		# ÿ‡„ 60e: the same fall platform as s56.
+		# –®–∞–≥ 60e: the same fall platform as s56.
 		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's57-*.json' | Select-Object -First 1
 		if (-not $scenarioFile) { throw 'no s57 scenario file to build the geometry from' }
 		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
 		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
 	if ($Scenarios -contains 's58') {
-		# ÿ‡„ 64d: the lava column and the void drop.
+		# –®–∞–≥ 64d: the lava column and the void drop.
 		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's58-*.json' | Select-Object -First 1
 		if (-not $scenarioFile) { throw 'no s58 scenario file to build the geometry from' }
 		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
 		foreach ($cmd in @($cfg.geometry)) { $lines.Add([string]$cmd) }
 	}
 	if ($Scenarios -contains 's67rt') {
-		# ÿ‡„ 67.0: the 16x16 cactus field of the random-tick oracle.
+		# –®–∞–≥ 67.0: the 16x16 cactus field of the random-tick oracle.
 		$scenarioFile = Get-ChildItem (Join-Path $here 'scenarios') -Filter 's67rt-*.json' | Select-Object -First 1
 		if (-not $scenarioFile) { throw 'no s67rt scenario file to build the geometry from' }
 		$cfg = Get-Content $scenarioFile.FullName -Raw | ConvertFrom-Json
@@ -4333,7 +4333,7 @@ function Invoke-S13Gamemode {
 	Start-Sleep -Seconds 2
 }
 
-# --- S16 (ÿ‡„ 23b): world-save restart and crash automation ---------------
+# --- S16 (–®–∞–≥ 23b): world-save restart and crash automation ---------------
 
 function Get-S16BlockId {
 	param([int]$Port, $Target, [string]$Id)
@@ -4605,7 +4605,7 @@ function Invoke-S16b {
 	try { $null = Invoke-TestCmd ([int]$Cfg.controlPortB) (New-SessionCmd 's16b-off-b' 'disconnect') } catch { }
 }
 
-# --- S17 (ÿ‡„ 23d): vanilla placement/inventory trace only -----------------
+# --- S17 (–®–∞–≥ 23d): vanilla placement/inventory trace only -----------------
 
 function Invoke-S17 {
 	param($Cfg, $Result)
@@ -4741,7 +4741,7 @@ function Invoke-S17 {
 		# - the occupied case stops on the player standing in the cell, so the
 		#   client sends `interact` and never asks the server to place;
 		# - the out-of-range case is a MISS, so the client sends `use_item`.
-		# SOURCE: 2026-11-18_s17-vanilla-step23-r2 ó `placeHit` ENTITY / MISS,
+		# SOURCE: 2026-11-18_s17-vanilla-step23-r2 ‚Äî `placeHit` ENTITY / MISS,
 		# serverbound interact 2 + use_item 2, use_item_on 12.
 		$aimAtSupport = ($null -ne $aim.hitBlock -and `
 			[int]$aim.hitBlock.x -eq [int]$support[0] -and [int]$aim.hitBlock.y -eq [int]$support[1] -and `
@@ -4781,7 +4781,7 @@ function Invoke-S17 {
 			($propsA -eq $propsExpected -and $propsB -eq $propsExpected) `
 			("A=[{0}] B=[{1}] expected=[{2}]" -f $propsA, $propsB, $propsExpected)
 		# Byte-exact wire rows and the final state id are the two acceptance
-		# criteria agreed with the owner (BLOCK-PLACING.md ß8.5).
+		# criteria agreed with the owner (BLOCK-PLACING.md ¬ß8.5).
 		$stateA = Resolve-BlockStateId $postA $postAResult.block.properties
 		$stateB = Resolve-BlockStateId $postB $postBResult.block.properties
 		$expectState = [int]$case.expectState
@@ -4846,7 +4846,7 @@ function Invoke-S17 {
 	Add-Check $Result ("{0}: the trace carries use_item_on/use_item placements" -f $prefix) ($useRows.Count -gt 0) "count=$($useRows.Count)"
 	# The two negative cases never ask the server to place (`interact` on the
 	# occupying player, `use_item` on a miss), so the placement packets are
-	# exactly the other cases ó the same 12/2/2 split as the vanilla r2 trace.
+	# exactly the other cases ‚Äî the same 12/2/2 split as the vanilla r2 trace.
 	Add-Check $Result ("{0}: only the in-range cases ask the server to place" -f $prefix) `
 		($placeRows.Count -eq $askedCases.Count) ("use_item_on={0} expected={1}" -f $placeRows.Count, $askedCases.Count)
 	Add-Info $Result ("{0}: no set_creative_mode_slot in the pick-block flow (observed, not required)" -f $prefix) `
@@ -5023,7 +5023,7 @@ function Invoke-S18 {
 	$script:s7Facts.Add(("S18: placed {0} blocks, graceful stop, restart on {1}" -f @($Cfg.placements).Count, $OursSaveDir))
 }
 
-# --- S24a (ÿ‡„ 24.0a/e): creative-menu item add and hotbar selection --------
+# --- S24a (–®–∞–≥ 24.0a/e): creative-menu item add and hotbar selection --------
 # Vanilla-only data collection: the real creative-inventory path
 # (`creative` -> MultiPlayerGameMode.handleCreativeModeItemAdd ->
 # serverbound set_creative_mode_slot) plus hotbar changes through the number
@@ -5142,7 +5142,7 @@ function Invoke-S24a {
 	$script:s7Facts.Add("S24a artifact: $artifactPath")
 }
 
-# --- S24b (ÿ‡„ 24.0b/c/d): placement limits, light, stairs shapes -----------
+# --- S24b (–®–∞–≥ 24.0b/c/d): placement limits, light, stairs shapes -----------
 # Vanilla-only data collection. The reach boundary, the player-own-cell refusal
 # and the waterlogged stair go through the real client use path (`use`); the
 # stair-shape variants are built with the vanilla server's own `setblock`, so
@@ -5851,7 +5851,7 @@ function Invoke-S15 {
 	Start-Sleep -Seconds 2
 }
 
-# --- S19-S21 (ÿ‡„ 25.0): chat, join/leave and commands ----------------------
+# --- S19-S21 (–®–∞–≥ 25.0): chat, join/leave and commands ----------------------
 # The packet names come from $env:MINERUST_DATA\reports\packets.json; the byte
 # layouts are never guessed here, the artifact keeps the raw hex per row and
 # the docs table is built from that hex.
@@ -6261,7 +6261,7 @@ function Invoke-S21 {
 				$level, $marks.Count, $aTrace.Name, $bTrace.Name))
 }
 
-# --- S24-Tab (ÿ‡„ 32a): live tab completion on the real client path ---------
+# --- S24-Tab (–®–∞–≥ 32a): live tab completion on the real client path ---------
 function Invoke-S24Tab {
 	param($Cfg, $Result)
 	$prefix = if ($isVanilla) { 'S24-Tab' } else { 'S24-Tab ours' }
@@ -6710,7 +6710,7 @@ function Invoke-S27a {
 	$lateB = Read-S27aLight $portB 'late-b'
 	Add-S27aRow 'B reconnected after the edit (late join)' $null $lateB 'fresh client loads the chunk from the server'
 
-	# 4b. Sky probe for stage 2 (ÿ‡„ 33c, data only): put the opaque stone
+	# 4b. Sky probe for stage 2 (–®–∞–≥ 33c, data only): put the opaque stone
 	# back and keep it, then reconnect B under the new roof. A fresh client
 	# trusts the server's sky array, so a fresh B that still reads 15 under the
 	# stone (vanilla recalculates sky and stores 0) shows that the server-side
@@ -8013,7 +8013,7 @@ function Invoke-S34 {
 	Start-Sleep -Seconds 3
 }
 
-# Data export (ÿ‡„ 41): every item's max stack size and max damage from the
+# Data export (–®–∞–≥ 41): every item's max stack size and max damage from the
 # public item API. The stack rules (merge cap, quick-move) need it and
 # registries.json has neither. Vanilla-only; the report stays outside the
 # repository and is not part of the parity golden.
@@ -8048,7 +8048,7 @@ function Invoke-S35 {
 	Start-Sleep -Seconds 3
 }
 
-# S3 on our server (ÿ‡„ 41): the same clicks as the vanilla s31 trace, checked
+# S3 on our server (–®–∞–≥ 41): the same clicks as the vanilla s31 trace, checked
 # by the client inventory state after each step and by the server's
 # `container_set_slot` answers. Ours-only: the click path needs `items_report`
 # and `recipes_report` (the run-all s36 extras), and the setup uses the creative
@@ -8351,7 +8351,7 @@ function Invoke-S37 {
 	Start-Sleep -Seconds 2
 }
 
-# S46a (step 46a): vanilla item data for topics Ê/Á/‚. Vanilla-only; drives the
+# S46a (step 46a): vanilla item data for topics –∂/–∑/–≤. Vanilla-only; drives the
 # server console over RCON (level 4) and freezes the tick for controlled steps.
 function Invoke-S46a {
 	param($Cfg, $Result)
@@ -8384,7 +8384,7 @@ function Invoke-S46a {
 	Rc 'kill @e[type=item,x=99,y=199,z=-51,dx=3,dy=5,dz=3]' | Out-Null
 	Start-Sleep -Milliseconds 300
 
-	# (Ê)+(Á): three plain summons issued back to back, then one with Motion.
+	# (–∂)+(–∑): three plain summons issued back to back, then one with Motion.
 	Rc 'summon minecraft:item 100 200 -49 {Item:{id:"minecraft:stone",count:1}}' | Out-Null
 	Rc 'summon minecraft:item 101 200 -49 {Item:{id:"minecraft:stone",count:1}}' | Out-Null
 	Rc 'summon minecraft:item 102 200 -49 {Item:{id:"minecraft:stone",count:1}}' | Out-Null
@@ -8397,7 +8397,7 @@ function Invoke-S46a {
 	$delay = Rc 'execute as @e[type=item] run data get entity @s PickupDelay'
 	Write-Host ('S46a items: ' + $items)
 
-	# (‚) merge: two stones at offsets 0.0 / 0.4 / 0.8 / 1.2, 40 frozen steps each.
+	# (–≤) merge: two stones at offsets 0.0 / 0.4 / 0.8 / 1.2, 40 frozen steps each.
 	Rc 'tick freeze' | Out-Null
 	$merge = [ordered]@{}
 	foreach ($off in @('0.0', '0.4', '0.8', '1.2')) {
@@ -8413,7 +8413,7 @@ function Invoke-S46a {
 		$merge[$off] = "$count | $stacks"
 		Write-Host ("S46a merge offset ${off}: " + $merge[$off])
 	}
-	# (‚) merge on the real drop path: Q one stone twice at the same spot.
+	# (–≤) merge on the real drop path: Q one stone twice at the same spot.
 	Rc 'kill @e[type=item]' | Out-Null
 	Start-Sleep -Milliseconds 200
 	$null = Invoke-TestCmd $portA (New-CreativeCmd 's46a-givem' 'minecraft:stone' 36 2)
@@ -8427,7 +8427,7 @@ function Invoke-S46a {
 	$dropMergeStacks = Rc 'execute as @e[type=item] run data get entity @s Item'
 	$merge['drop'] = "$dropMergeCount | $dropMergeStacks"
 	Write-Host ('S46a drop merge: ' + $merge['drop'])
-	# (‚) merge with the game running normally (not frozen/stepped): frozen steps
+	# (–≤) merge with the game running normally (not frozen/stepped): frozen steps
 	# do not run the merge, normal ticks do. Measure the distance threshold.
 	Rc 'tick unfreeze' | Out-Null
 	$normalMerge = [ordered]@{}
@@ -8446,7 +8446,7 @@ function Invoke-S46a {
 	$mergeNear = [string]$merge['0.0']
 	$mergeFar = [string]$merge['1.2']
 
-	# (‚) lifetime: start at Age 5995, ten steps must remove it at 6000.
+	# (–≤) lifetime: start at Age 5995, ten steps must remove it at 6000.
 	Rc 'kill @e[type=item]' | Out-Null
 	Start-Sleep -Milliseconds 200
 	Rc 'summon minecraft:item 100 200 -49 {Item:{id:"minecraft:stone",count:1},Age:5995s}' | Out-Null
@@ -8457,7 +8457,7 @@ function Invoke-S46a {
 	Write-Host ('S46a lifetime before: ' + $lifeBefore)
 	Write-Host ('S46a lifetime after: ' + $lifeAfter)
 
-	# (‚) player drop: Q from creative, read PickupDelay right away.
+	# (–≤) player drop: Q from creative, read PickupDelay right away.
 	Rc 'tick step 1' | Out-Null
 	$null = Invoke-TestCmd $portA (New-CreativeCmd 's46a-giveq' 'minecraft:stone' 36 1)
 	Start-Sleep -Milliseconds 500
@@ -8489,7 +8489,7 @@ function Invoke-S46a {
 	Start-Sleep -Seconds 2
 }
 
-# S46d (step 46a-‰): CLONE (creative middle click) and QUICK_CRAFT (drag) click
+# S46d (step 46a-–¥): CLONE (creative middle click) and QUICK_CRAFT (drag) click
 # sequences. Vanilla-only; the server answers are read from the trace.
 function Invoke-S46d {
 	param($Cfg, $Result)
@@ -10268,6 +10268,14 @@ function Invoke-S76 {
 		$commands = @(
 			'setblock 100 210 -50 minecraft:stone',
 			'fill 102 210 -50 105 210 -50 minecraft:oak_planks',
+			# –®–∞–≥ 77c: shapes driven by the neighbour cascade. The fences were
+			# placed as a straight run; vanilla's own update turns the
+			# connections on, and ours must do the same.
+			'setblock 106 210 -50 minecraft:oak_fence',
+			'setblock 107 210 -50 minecraft:oak_fence',
+			'setblock 108 210 -50 minecraft:oak_fence_gate[facing=north]',
+			'setblock 109 210 -50 minecraft:oak_stairs[facing=east,half=bottom]',
+			'setblock 110 210 -50 minecraft:oak_stairs[facing=west,half=bottom]',
 			'tick freeze',
 			'tick step 2'
 		)
@@ -10296,11 +10304,12 @@ function Invoke-S76 {
 	if (-not (Test-Path $snapC) -or -not (Test-Path $snapA) -or -not (Test-Path $snapB)) { return }
 
 	$change = Get-S76Diff $snapC $snapA
-	$namedCells = @('(100, 210, -50)', '(102, 210, -50)', '(103, 210, -50)', '(104, 210, -50)', '(105, 210, -50)')
+	$namedCells = @('(100, 210, -50)', '(102, 210, -50)', '(103, 210, -50)', '(104, 210, -50)', '(105, 210, -50)',
+		'(106, 210, -50)', '(107, 210, -50)', '(108, 210, -50)', '(109, 210, -50)', '(110, 210, -50)')
 	$named = @($namedCells | Where-Object { $change.text.Contains($_) }).Count
-	Add-Check $Result 'S76: the series changes the five touched cells' `
-		($change.exit -eq 0 -and $change.text.Contains('block (100, 210, -50)') -and $named -eq 5) `
-		("diff exit={0}; cells={1}/5; {2}" -f $change.exit, $named, ($change.text -split "`n" | Select-Object -First 1))
+	Add-Check $Result 'S76: the series changes the ten touched cells' `
+		($change.exit -eq 0 -and $change.text.Contains('block (100, 210, -50)') -and $named -eq 10) `
+		("diff exit={0}; cells={1}/10; {2}" -f $change.exit, $named, ($change.text -split "`n" | Select-Object -First 1))
 	$repeat = Get-S76Diff $snapA $snapB
 	Add-Check $Result 'S76: repeating the series changes nothing (deterministic)' `
 		($repeat.exit -eq 0 -and $repeat.text.Contains('worlds match')) `
@@ -10516,7 +10525,7 @@ function Invoke-S57 {
 	Add-Check $Result 'S57: the respawn re-sends the chunk window' ($chunksAfter -ge 1) `
 		("respawnSeq={0} chunksAfter={1}" -f $respawnSeq, $chunksAfter)
 
-	# /tick freeze|query|step|unfreeze (ÿ‡„ 61d): every subcommand answers.
+	# /tick freeze|query|step|unfreeze (–®–∞–≥ 61d): every subcommand answers.
 	$null = Invoke-TestCmd $portA (New-CommandCmd 's57-tick-freeze' 'tick freeze')
 	Start-Sleep -Milliseconds 300
 	$null = Invoke-TestCmd $portA (New-CommandCmd 's57-tick-query' 'tick query')
@@ -10664,7 +10673,7 @@ function Invoke-S55 {
 	$watermark = Get-Date
 	$null = Start-Client $nickA $portA $watermark
 
-	# ÿ‡„ 63b diagnosis moved to the end of the scenario (after the wear checks),
+	# –®–∞–≥ 63b diagnosis moved to the end of the scenario (after the wear checks),
 	# so the probe's extra items do not disturb slot 36.
 
 	function Aim-And-Break {
@@ -10742,7 +10751,7 @@ function Invoke-S55 {
 	Add-Check $Result 'the wooden pickaxe broke (slot 36 is empty)' $broke '58 + 1 = 59 = max'
 	Add-Check $Result 'the diamond pickaxe wore by one (slot 36 carries damage 1)' $worn 'the break sends the damaged tool'
 
-	# ÿ‡„ 63b: the hotbar number key is 1-based (`hotbar2` = the second slot).
+	# –®–∞–≥ 63b: the hotbar number key is 1-based (`hotbar2` = the second slot).
 	# The old scenario used `hotbar1` for slot 1 (off by one): the client stayed
 	# on slot 0 and sent no `set_carried_item`. Give a second tool into slot 37,
 	# tap `hotbar2`, and check the client switched and the packet went out.
@@ -11159,7 +11168,7 @@ function Invoke-S51 {
 	Start-Sleep -Seconds 2
 }
 
-# Decodes one LpVec3 at `offset` and returns the vector magnitude (ÿ‡„ 50a).
+# Decodes one LpVec3 at `offset` and returns the vector magnitude (–®–∞–≥ 50a).
 function Get-LpVec3Magnitude {
 	param([byte[]]$Bytes, [int]$Offset)
 	if ($Bytes[$Offset] -eq 0) { return 0.0 }
@@ -11469,7 +11478,7 @@ function Get-S50ItemShape {
 }
 
 
-# S47b (step 47b-‰): CLONE and QUICK_CRAFT with the client state id read first.
+# S47b (step 47b-–¥): CLONE and QUICK_CRAFT with the client state id read first.
 function Invoke-S47b {
 	param($Cfg, $Result)
 	if (-not $isVanilla) {
@@ -11548,7 +11557,7 @@ function Invoke-S47b {
 # The same script runs on vanilla; the vanilla readings are the reference the
 # stage-2 rules are checked against.
 # Reads the named packet rows from a **live** trace: opens with share-write so
-# the still-running mcproxy can keep appending (ÿ‡„ 37b).
+# the still-running mcproxy can keep appending (–®–∞–≥ 37b).
 function Read-S29TraceRows {
 	param([string]$Path, [string[]]$Names)
 	$lookup = @{}
@@ -11571,7 +11580,7 @@ function Read-S29TraceRows {
 	return $out
 }
 
-# Reads an unsigned LEB128 VarInt from `$Bytes` at `$At` (ÿ‡„ 37b trace decode).
+# Reads an unsigned LEB128 VarInt from `$Bytes` at `$At` (–®–∞–≥ 37b trace decode).
 function Read-S29VarInt {
 	param([byte[]]$Bytes, [ref]$At)
 	[long]$value = 0
@@ -11585,7 +11594,7 @@ function Read-S29VarInt {
 	}
 }
 
-# Decodes one `minecraft:set_time` payload (ÿ‡„ 37b).
+# Decodes one `minecraft:set_time` payload (–®–∞–≥ 37b).
 function Read-S29SetTime {
 	param([byte[]]$Bytes)
 	$game_time = [BitConverter]::ToInt64((ConvertFrom-BigEndian $Bytes 0 8), 0)
@@ -11602,7 +11611,7 @@ function Read-S29SetTime {
 	return [PSCustomObject]@{ game_time = $game_time; clocks = $clocks }
 }
 
-# S29 (ÿ‡„ 37b): the world clock on a live connection. Ours only.
+# S29 (–®–∞–≥ 37b): the world clock on a live connection. Ours only.
 function Invoke-S29 {
 	param($Cfg, $Result)
 	$ours = -not $isVanilla
@@ -11615,7 +11624,7 @@ function Invoke-S29 {
 	$settle = if ($null -ne $Cfg.settleMs) { [int]$Cfg.settleMs } else { 800 }
 	$waitMs = if ($null -ne $Cfg.ticks) { [int]$Cfg.ticks * 50 } else { 3000 }
 
-	# Reads the clock the real client sees (the mod `time` command, ÿ‡„ 38b).
+	# Reads the clock the real client sees (the mod `time` command, –®–∞–≥ 38b).
 	$readTime = {
 		param([string]$Tag)
 		$json = "{`"id`":`"$Tag`",`"cmd`":`"time`"}"
@@ -11978,7 +11987,7 @@ function Invoke-S27b {
 }
 
 $scenarioDir = Join-Path $here 'scenarios'
-# ÿ‡„ 36a.2: report duplicate ids, dead and unknown fields as warnings only;
+# –®–∞–≥ 36a.2: report duplicate ids, dead and unknown fields as warnings only;
 # a legacy run is never refused by the validator.
 $script:scenarioWarnings = Invoke-ScenarioWarnings -ScenarioDir $scenarioDir
 Write-Host ("scenario validation: {0} warning(s)" -f @($script:scenarioWarnings).Count)
@@ -12000,7 +12009,7 @@ try {
 	$s27aRequested = ($Scenarios -contains 's27a')
 	# Step 34a: S27b also restarts our server on the same save_dir.
 	$s27bRequested = ($Scenarios -contains 's27b')
-	# ÿ‡„ 37b: S29 restarts our server on the same save_dir (the clock persists).
+	# –®–∞–≥ 37b: S29 restarts our server on the same save_dir (the clock persists).
 	$s29Requested = ($Scenarios -contains 's29')
 	if (-not $isVanilla -and (($Scenarios -contains 's13') -or ($Scenarios -contains 's13-stop') -or ($Scenarios -contains 's13-gamemode') -or $s16Requested -or $s22Requested -or $lightRequested -or $s27aRequested -or $s27bRequested -or $s29Requested)) {
 		# –®–∞–≥ 19a: the player save root lives inside the run directory. The
@@ -12063,7 +12072,7 @@ try {
 			$parts = Get-GoldenKeyForScenario $id
 			if ($RefreshGolden -or $null -eq (Read-Golden $GoldenDir $id $parts.key)) {
 				if (-not $RefreshGolden) {
-					# ÿ‡„ 61f: a miss must name what changed the key.
+					# –®–∞–≥ 61f: a miss must name what changed the key.
 					$drift = Get-GoldenKeyDrift -GoldenDir $GoldenDir -ScenarioId $id -KeyParts $parts
 					if ($drift) {
 						Write-Host ("  golden: {0} {1}" -f $id, $drift)
@@ -12107,7 +12116,7 @@ try {
 		# Step 30a.1: the live run's vanilla settings. The console is ready as
 		# soon as Start-Stand returns; the gamerules are logged as facts so the
 		# summary can show they were applied.
-		# ÿ‡„ 37a: correct 26.3 names, each set command verified by reading back.
+		# –®–∞–≥ 37a: correct 26.3 names, each set command verified by reading back.
 		foreach ($rule in @(
 				@{ Name = 'random_tick_speed'; Value = '0' },
 				@{ Name = 'spawn_mobs'; Value = 'false' },
@@ -12358,7 +12367,7 @@ try {
 }
 
 $allChecks = @($allResults | ForEach-Object { $_.checks })
-# Assert vs INFO counts (ÿ‡„ 36a): only PASS/FAIL are real assertions.
+# Assert vs INFO counts (–®–∞–≥ 36a): only PASS/FAIL are real assertions.
 $counts = [PSCustomObject]@{
 	scenarios = @($allResults).Count
 	asserts   = @($allChecks | Where-Object { $_.status -ne 'INFO' }).Count

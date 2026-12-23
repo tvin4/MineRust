@@ -144,6 +144,8 @@ fn break_one(
             announce_level_event(scheduler, aimed, position, state);
             block_drop::spawn_block_drop(scheduler, drops, store, state, position);
             announce_block_update(scheduler, position, new_state);
+            // Шаг 77c: the neighbours of the broken block recheck their shapes.
+            super::neighbors::after_edit(scheduler, store, position);
             if is_kelp(store, state) {
                 queue_above(scheduler, store, position, next_due);
             }

@@ -93,6 +93,9 @@ pub struct BlockTools {
     by_block: BTreeMap<String, ToolTag>,
     /// The minimum tier the `minecraft:needs_*_tool` tags impose per block.
     tier: BTreeMap<String, Tier>,
+    /// Every tag of the report, resolved to its block names (Шаг 77c: the
+    /// shape rules ask for `fences`, `wooden_fences`, `fence_gates`, …).
+    tags: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// One raw tag: its listed entries (names or `#` references).
@@ -183,6 +186,17 @@ impl BlockTools {
             }
         }
 
+        // Шаг 77c: the whole tag set (resolved), so a mechanic can ask for any
+        // tag; a tag that only exists as a reference resolves to empty, like
+        // the tool tags above.
+        let mut tags: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let names: Vec<String> = raw.keys().cloned().collect();
+        for name in names {
+            if let Ok(blocks) = resolve_tag(&name, &raw, &mut resolved) {
+                tags.insert(name, blocks);
+            }
+        }
+
         let mut tier = BTreeMap::new();
         for (minimum, tag) in TIER_TAGS {
             if !raw.contains_key(tag) {
@@ -200,7 +214,11 @@ impl BlockTools {
                 }
             }
         }
-        Ok(Self { by_block, tier })
+        Ok(Self {
+            by_block,
+            tier,
+            tags,
+        })
     }
 
     /// The tool `block_name` wants, if the tags name one.
@@ -221,6 +239,18 @@ impl BlockTools {
     /// Number of blocks whose wanted tool is known.
     pub fn len(&self) -> usize {
         self.by_block.len()
+    }
+
+    /// Whether `block_name` is in `tag` (Шаг 77c: fence/wall shape rules).
+    pub fn tag_contains(&self, tag: &str, block_name: &str) -> bool {
+        self.tags
+            .get(tag)
+            .is_some_and(|blocks| blocks.contains(block_name))
+    }
+
+    /// The blocks of one tag, if the report carries it.
+    pub fn tag(&self, tag: &str) -> Option<&BTreeSet<String>> {
+        self.tags.get(tag)
     }
 }
 

@@ -1101,6 +1101,7 @@ fn setblock(scheduler: &mut Scheduler, id: PlayerId, args: &[&str]) {
         return;
     }
     announce_block(scheduler, position, state);
+    super::neighbors::after_edit(scheduler, &store, position);
     reply(
         scheduler,
         id,
@@ -1173,6 +1174,13 @@ fn fill(scheduler: &mut Scheduler, id: PlayerId, args: &[&str]) {
                     filled += 1;
                     announce_block(scheduler, protocol::Position { x, y, z }, state);
                 }
+            }
+        }
+    }
+    for x in x1..=x2 {
+        for y in y1..=y2 {
+            for z in z1..=z2 {
+                super::neighbors::after_edit(scheduler, &store, protocol::Position { x, y, z });
             }
         }
     }

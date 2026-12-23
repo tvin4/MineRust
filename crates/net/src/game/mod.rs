@@ -27,6 +27,7 @@ pub(crate) mod item_physics;
 mod messages;
 mod metrics;
 mod movement;
+mod neighbors;
 mod placing;
 mod playerdata;
 mod pool;

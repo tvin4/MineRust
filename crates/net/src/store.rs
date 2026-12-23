@@ -308,6 +308,11 @@ impl ChunkStore {
         Self::with_collisions(ready, blocks, Arc::new(CollisionShapes::default()))
     }
 
+    /// The light properties report, for the neighbour shape rules (Шаг 77c).
+    pub fn light(&self) -> Option<&Arc<LightProps>> {
+        self.light.as_ref()
+    }
+
     /// Like [`Self::new`], with the collision report the free-headroom query
     /// reads. Without it [`Self::free_headroom`] answers `None` and the forced
     /// crouch/crawl rule stays off.

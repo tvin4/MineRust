@@ -358,6 +358,10 @@ pub(super) fn place<W: std::io::Write>(
                 &neighbour_updates,
                 sequence,
             );
+            // Шаг 77c: the placed block and its neighbours recheck their shapes
+            // through the shared cascade (the traced stair special case above
+            // stays; fences are new here).
+            super::neighbors::after_edit(scheduler, store, target);
         }
         Err(err) => {
             warn!(
@@ -631,7 +635,7 @@ fn facing_of_yaw(yaw: f32) -> &'static str {
 /// (`b-north-e` → `outer_right`, `b-north-w` → `outer_left`); the inner shapes
 /// are measured as the re-computed shape of an already placed neighbour
 /// (`b-pair-ne`, `b-pair-we`, `a-*`) after the new stair changes its corner.
-fn stair_shape(
+pub(crate) fn stair_shape(
     blocks: &BlockStates,
     lookup: &dyn Fn(Position) -> Option<i32>,
     target: Position,
@@ -700,7 +704,7 @@ fn counter_clockwise(facing: &str) -> &'static str {
 }
 
 /// The `(facing, half)` of a stair state, or `None` for any other block.
-fn stairs_facing_half(blocks: &BlockStates, state: i32) -> Option<(&str, &str)> {
+pub(crate) fn stairs_facing_half(blocks: &BlockStates, state: i32) -> Option<(&str, &str)> {
     let name = blocks.block_name(state)?;
     if !name.ends_with("_stairs") {
         return None;

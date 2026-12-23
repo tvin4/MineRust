@@ -19,7 +19,7 @@ param(
 	[string]$VanillaDir = 'E:\MineRust-data\vanilla',
 	[string]$Jar = '',
 	[string]$WorldSource = '',
-	[ValidateSet('none', 'blocks')]
+	[ValidateSet('none', 'blocks', 'shapes')]
 	[string]$Series = 'blocks',
 	[int]$TimeoutSec = 180
 )
@@ -75,11 +75,26 @@ try {
 	}
 	if (-not $ready) { throw "vanilla did not report Done within $TimeoutSec s" }
 
-	$commands = @('forceload add 96 -60 128 -40')
+	# Random ticks off: the oracle compares the command series, not the grass
+	# the vanilla world would decay while the server runs (Шаг 77c).
+	$commands = @('forceload add 96 -60 128 -40', 'gamerule random_tick_speed 0')
 	if ($Series -eq 'blocks') {
 		$commands += @(
 			'setblock 100 210 -50 minecraft:stone',
 			'fill 102 210 -50 105 210 -50 minecraft:oak_planks',
+			'tick freeze',
+			'tick step 2'
+		)
+	}
+	if ($Series -eq 'shapes') {
+		$commands += @(
+			'setblock 100 210 -50 minecraft:stone',
+			'fill 102 210 -50 105 210 -50 minecraft:oak_planks',
+			'setblock 106 210 -50 minecraft:oak_fence',
+			'setblock 107 210 -50 minecraft:oak_fence',
+			'setblock 108 210 -50 minecraft:oak_fence_gate[facing=north]',
+			'setblock 109 210 -50 minecraft:oak_stairs[facing=east,half=bottom]',
+			'setblock 110 210 -50 minecraft:oak_stairs[facing=west,half=bottom]',
 			'tick freeze',
 			'tick step 2'
 		)
