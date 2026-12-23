@@ -38,28 +38,47 @@
    **5 034 МБ** (лог: `E:\MineRust-data\cleanup-20261224-022811.log`).
    Класс C (шаблон мира, `server.jar`, рабочие миры, players, golden, reports,
    docs, .git, исходники) не тронут.
-3. Класс B (исследовательские данные: `autotests`, `traces`) **не удалялся** —
-   по правилам проекта требуется отдельное решение владельца. Отчёт
-   `cleanup-data.ps1 -Report` предлагает к удалению 28 старых записей общим
-   объёмом ~692 МБ; крупные каталоги `step48a-*`, `live-repro-p2`, `clients`,
-   `testclient-natives` также относятся к B/воспроизводимым кэшам и оставлены.
+3. По решению владельца (24.12.2026, «максимально освободить, но оставить
+   возможность возобновления») удалены исследовательские данные и кэши:
+   - `E:\MineRust-data`: `autotests` (9 757 МБ), `testclient-natives`
+     (2 963 МБ), `clients` (841 МБ), `oracle-base`, все `step45…step65*`,
+     `live-repro*`, `world-v2-run*`, `world.stale-*` — **94 каталога,
+     20 011 МБ**; после чистки в data осталось **1 261 МБ**.
+   - `E:\projects\MineRust\target` (release-сборка) — **1 123 МБ**;
+     пересобирается `cargo` из локального кэша реестра.
+   - Сохранены для возобновления: `golden` (28 МБ), `reports` (17 МБ),
+     `world-template-v3`/v2/v1, `world`, `worlds`, `players`, `server.jar`
+     (59 МБ), `vanilla` (251 МБ), `vanilla-src` (38 МБ), `traces` (6 МБ),
+     `testclient-libs`, `gradle-home` (407 МБ), `gradle-dist` (274 МБ),
+     `deslop`, `tools`. В репозитории сохранён `graphify-out` (283 МБ) как
+     граф знаний для возобновления.
+   - `autotests/`, `clients/`, `testclient-natives/`, `oracle-base/`
+     пересоздаются харнессом (`New-ClientLaunch.ps1`, `probe-oracle.ps1`,
+     `run-scenario.ps1`); `target` — `cargo build --release`.
+4. Отчёт `cleanup-data.ps1 -Report` по классу B больше не актуален: его
+   кандидаты удалены в п. 3.
 
 ## Размеры после чистки (24.12.2026)
 
-- `repo 1 560 МБ, data 21 271 МБ, free 42.5 ГБ` (E:).
-- `target/debug` удалён; `target/release` (~900 МБ) оставлен для `run-all`.
+- `repo 437 МБ, data 1 261 МБ, free 90.9 ГБ` (E:).
+- `target/` удалён полностью; `target/release` восстанавливается при первой
+  сборке (`cargo build --release --workspace`).
 
 ## Как продолжить после разморозки
 
 1. Проверить `git status` и `git log --oneline -5`.
-2. Для сборки клиентского мода (если нужен `run-all`):
-   `GRADLE_USER_HOME=E:\MineRust-data\gradle-home`,
-   `E:\MineRust-data\gradle-dist\gradle-9.9.1\bin\gradle.bat --offline build`
-   в `tools/testclient/mod`.
-3. Следующий шаг — 77d (тест детерминизма/воркеров, оракул серий с формами,
+2. Собрать всё заново:
+   - `cargo build --release --workspace` (и `cargo test --workspace`);
+   - для клиентского мода: `GRADLE_USER_HOME=E:\MineRust-data\gradle-home`,
+     `E:\MineRust-data\gradle-dist\gradle-9.9.1\bin\gradle.bat --offline build`
+     в `tools/testclient/mod`.
+3. Первый же `run-all`/`probe-oracle` заново создаст `autotests/`, `clients/`,
+   `testclient-natives/`, `oracle-base/` (нужна установленная копия
+   ванильного клиента 26.3 в `%APPDATA%\ElyPrismLauncher`, как и раньше).
+4. Следующий шаг — 77d (тест детерминизма/воркеров, оракул серий с формами,
    golden) и закрытие 76g/76h; подробности в `docs/reports/step-77.md`,
    `docs/BACKLOG.md`, `docs/PROGRESS.md`.
-4. `cargo` может отсутствовать в PATH новой оболочки — использовать
+5. `cargo` может отсутствовать в PATH новой оболочки — использовать
    `C:\Users\Tvinch\.rustup\toolchains\stable-x86_64-pc-windows-msvc\bin`.
 
 ## Ссылки

@@ -1561,7 +1561,11 @@ blocks=0**, **после серии blocks=0** (ваниль 2c7ed1dd…, наш
   stairs (step 77c)`; `cargo fmt`/`clippy`/`test --workspace` зелёные.
 - `cleanup-data.ps1 -Apply -Class A`: освобождено **5 034 МБ** (`target/debug`,
   `mod/build`, логи клиентов), лог `E:\MineRust-data\cleanup-20261224-022811.log`.
-- Класс B (`autotests`, `traces`) не удалялся — нужно отдельное решение
-  владельца (план: 28 старых записей, ~692 МБ).
-- `repo 1 560 МБ, data 21 271 МБ, free 42.5 ГБ`.
+- По решению владельца дополнительно удалены исследования и кэши (24.12.2026):
+  в `E:\MineRust-data` — 94 каталога (`autotests`, `testclient-natives`,
+  `clients`, `oracle-base`, все `step*`, `live-repro*`, stale-миры) на
+  **20 011 МБ**; удалён `target` (**1 123 МБ**). Оставлено для возобновления:
+  шаблоны миров, `golden`, `reports`, `vanilla`, `vanilla-src`, `server.jar`,
+  `gradle-home`/`gradle-dist`, `traces`, `testclient-libs`, `deslop`, `tools`.
+- `repo 437 МБ, data 1 261 МБ, free 90.9 ГБ`.
 - Блокеры без изменений: `s67rt` (y=201 `minecraft:air`), остатки шага 65.
